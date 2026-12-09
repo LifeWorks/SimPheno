@@ -44,6 +44,8 @@ input, a latent bug, or a performance issue.
 | UB-8 | Low (latent) | `SetMap.Map.union` | Wrong key when the first map is shorter (unused by KaSim) |
 | UB-9 | Low (perf) | `ValMap.create` | Height computed with `min`, so trees are badly unbalanced |
 | UB-10 | Low | `Ast` JSON | `compil_of_json ∘ compil_to_json` loses `Absent` agent locations |
+| UB-11 | Medium | counters, signature inference | Two `%init` of an undeclared agent with counter values 4 and 0: `Stack overflow` |
+| UB-12 | Medium | counters, signature inference | Same with values 1 and 0: "Internal Error ... Link 2 is problematic! LKappa is either broken or unused!" |
 
 ---
 
@@ -200,6 +202,43 @@ input, a latent bug, or a performance issue.
   reader accepting `null`).
 - **Rust:** `rust/crates/kappa-grammar/src/ast.rs`
   (`parametric_agent_to_json` / `_of_json`).
+
+## UB-11: stack overflow on counters of an undeclared agent (Medium)
+
+- **Found:** Phase 3 baseline. KaSim's own snapshot outputs
+  (`tests/integration/compiler/counters_*/output/counter_perturbation.ka`)
+  trigger it when given back to KaSim.
+- **Repro** (no `%agent` line, so the signature is inferred):
+  ```
+  %init: 1 A(c{=4})
+  %init: 1 A(c{=0})
+  ```
+  `KaSim -l 1 t.ka -syntax 4` prints `Stack overflow` after "+ Sanity
+  checks" and exits with 3. A single `%init` works.
+- **Cause:** not yet analysed. It happens inside
+  `LKappa_compiler.compil_of_ast` (counter handling, `Counters_compiler`),
+  before `Eval`. To be pinned down while porting `Counters_compiler`.
+- **Fix:** to be determined. A counter without a declared bound should
+  probably be an error ("Invalid counter signature - have to specify
+  min/max bound", which KaSim already reports for declared agents).
+- **Rust:** to be decided while porting. Rust cannot overflow its stack
+  safely, so the port needs a recursion guard that reports what OCaml
+  reports.
+
+## UB-12: internal error on counters of an undeclared agent (Medium)
+
+- **Repro:**
+  ```
+  %init: 1 A(c{=1})
+  %init: 1 A(c{=0})
+  ```
+  KaSim exits with 3 and prints `Internal Error (please report): Bug: Link 2
+  is problematic! LKappa is either broken or unused! Please report.`
+- **Cause:** not yet analysed. Probably the same root cause as UB-11:
+  counter values are encoded as chains of linked agents, and the inferred
+  signature has no bounds.
+- **Fix:** same as UB-11.
+- **Rust:** to be decided while porting `Counters_compiler`.
 
 ---
 

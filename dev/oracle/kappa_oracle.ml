@@ -42,6 +42,170 @@ let random_ops rs ops =
       | _ -> failwith "unknown random op")
     ops
 
+
+(* ---- Phase 3: compilation (LKappa_compiler + Eval + Model) ---- *)
+
+(* Render a Format printer on one line (break hints become spaces): layout
+   is compared in Phase 5, the content here. *)
+let render_fmt (pr : Format.formatter -> unit) =
+  let b = Buffer.create 64 in
+  let f = Format.formatter_of_buffer b in
+  Format.pp_set_margin f 1_000_000;
+  Format.pp_set_max_indent f 999_999;
+  pr f;
+  Format.pp_print_flush f ();
+  esc_bytes (Buffer.contents b)
+
+let loc_json loc = `String (esc_bytes (Loc.to_string loc))
+
+(* LKappa.rule_mixture_to_json is not exported: go through rule_to_json *)
+let rule_mixture_to_json filenames m =
+  let r =
+    {
+      LKappa.r_mix = m;
+      r_created = [];
+      r_delta_tokens = [];
+      r_rate = Alg_expr.const Nbr.zero;
+      r_un_rate = None;
+      r_edit_style = false;
+    }
+  in
+  match LKappa.rule_to_json ~filenames None r with
+  | `Assoc l -> List.assoc "mixture" l
+  | _ -> assert false
+
+(* Pattern.cc is abstract: its 3rd field is recogn_nav *)
+let cc_recogn_nav (cc : Pattern.cc) : Navigation.abstract Navigation.t = Obj.obj (Obj.field (Obj.repr cc) 2)
+
+let compiled_compil_to_json (c : (_, _, _, _, _, _) Ast.compil) =
+  let files = Array.of_list ("" :: c.Ast.filenames) in
+  let filenames =
+    Tools.array_fold_lefti (fun i m x -> Mods.StringMap.add x i m) Mods.StringMap.empty files
+  in
+  let f_mix = rule_mixture_to_json filenames in
+  let f_var = JsonUtil.of_int in
+  let alg = Loc.yojson_of_annoted ~filenames (Alg_expr.e_to_yojson ~filenames f_mix f_var) in
+  let balg = Loc.yojson_of_annoted ~filenames (Alg_expr.bool_to_yojson ~filenames f_mix f_var) in
+  let pe = Primitives.print_expr_to_yojson ~filenames f_mix f_var in
+  let modif = function
+    | Ast.APPLY (a, (r, pos)) ->
+      `List [ `String "APPLY"; alg a; LKappa.rule_to_json ~filenames None r; Loc.yojson_of_annoted ~filenames (fun () -> `Null) ((), pos) ]
+    | Ast.UPDATE (id, a) -> `List [ `String "UPDATE"; Loc.yojson_of_annoted ~filenames f_var id; alg a ]
+    | Ast.STOP l -> `List (`String "STOP" :: List.map pe l)
+    | Ast.SNAPSHOT (raw, l) -> `List (`String (if raw then "RAW_SNAPSHOT" else "SNAPSHOT") :: List.map pe l)
+    | Ast.PRINT (file, e) -> `List [ `String "PRINT"; `List (List.map pe file); `List (List.map pe e) ]
+    | Ast.PLOTENTRY -> `String "PLOTENTRY"
+    | Ast.CFLOWLABEL (b, id) -> `List [ `String "CFLOWLABEL"; `Bool b; Loc.string_annoted_to_json ~filenames id ]
+    | Ast.CFLOWMIX (b, m) -> `List [ `String "CFLOW"; `Bool b; Loc.yojson_of_annoted ~filenames f_mix m ]
+    | Ast.DIN (k, file) -> `List [ `String "DIN"; Primitives.din_kind_to_yojson k; `List (List.map pe file) ]
+    | Ast.DINOFF file -> `List (`String "DINOFF" :: List.map pe file)
+    | Ast.SPECIES_OF (b, l, m) ->
+      `List [ `String "SPECIES_OF"; `Bool b; `List (List.map pe l); Loc.yojson_of_annoted ~filenames f_mix m ]
+  in
+  (* Ast.agent_sig_to_json is not exported: reuse the parsing compil's JSON *)
+  let sigs_json =
+    match Ast.compil_to_json { Ast.empty_compil with Ast.filenames = c.Ast.filenames; signatures = c.Ast.signatures } with
+    | `Assoc l -> List.assoc "signatures" l
+    | _ -> assert false
+  in
+  let init_t = function
+    | Ast.INIT_MIX m -> `List [ `String "mixture"; Loc.yojson_of_annoted ~filenames Raw_mixture.to_json m ]
+    | Ast.INIT_TOK t -> `List [ `String "token"; `List (List.map (Loc.yojson_of_annoted ~filenames f_var) t) ]
+  in
+  `Assoc
+    [
+      "filenames", JsonUtil.of_array JsonUtil.of_string files;
+      "signatures", sigs_json;
+      "tokens", JsonUtil.of_list (Loc.string_annoted_to_json ~filenames) c.Ast.tokens;
+      "variables", JsonUtil.of_list (JsonUtil.of_pair (Loc.string_annoted_to_json ~filenames) alg) c.Ast.variables;
+      ( "rules",
+        JsonUtil.of_list
+          (fun (lab, guard, (r, pos)) ->
+            `List
+              [
+                JsonUtil.of_option (Loc.string_annoted_to_json ~filenames) lab;
+                LKappa.rule_to_json ~filenames guard r;
+                Loc.yojson_of_annoted ~filenames (fun () -> `Null) ((), pos);
+              ])
+          c.Ast.rules );
+      "observables", JsonUtil.of_list alg c.Ast.observables;
+      ( "init",
+        JsonUtil.of_list
+          (fun (guard, a, i) ->
+            `List
+              [
+                LKappa.string_guard_option_to_json ~filenames guard;
+                alg a;
+                init_t i;
+              ])
+          c.Ast.init );
+      ( "perturbations",
+        JsonUtil.of_list
+          (Loc.yojson_of_annoted ~filenames (fun (alarm, pre, ms, post) ->
+               `List
+                 [
+                   JsonUtil.of_option Nbr.to_yojson alarm;
+                   JsonUtil.of_option balg pre;
+                   `List (List.map modif ms);
+                   JsonUtil.of_option balg post;
+                 ]))
+          c.Ast.perturbations );
+      ( "configurations",
+        JsonUtil.of_list
+          (JsonUtil.of_pair (Loc.string_annoted_to_json ~filenames)
+             (JsonUtil.of_list (Loc.string_annoted_to_json ~filenames)))
+          c.Ast.configurations );
+      "volumes", `List (List.map (fun (a, f, b) -> `List [ `String a; fbits f; `String b ]) c.Ast.volumes);
+      ( "guard_param_values",
+        Mods.StringMap.to_json JsonUtil.of_string JsonUtil.of_bool c.Ast.guard_param_values );
+      ( "conflicts",
+        JsonUtil.of_list
+          (JsonUtil.of_triple (Loc.yojson_of_annoted ~filenames f_var) (Loc.yojson_of_annoted ~filenames f_var)
+             (Loc.yojson_of_annoted ~filenames f_var))
+          c.Ast.conflicts );
+      ( "sequential_bonds",
+        JsonUtil.of_list
+          (JsonUtil.of_triple (Loc.yojson_of_annoted ~filenames f_var) (Loc.yojson_of_annoted ~filenames f_var)
+             (Loc.yojson_of_annoted ~filenames f_var))
+          c.Ast.sequential_bonds );
+    ]
+
+let ast_compiled_to_json (d : LKappa_compiler.ast_compiled_data) =
+  let files = Array.of_list ("" :: d.LKappa_compiler.result.Ast.filenames) in
+  let filenames =
+    Tools.array_fold_lefti (fun i m x -> Mods.StringMap.add x i m) Mods.StringMap.empty files
+  in
+  `Assoc
+    [
+      "agents_sig", Signature.to_json d.LKappa_compiler.agents_sig;
+      "contact_map", Contact_map.to_yojson d.LKappa_compiler.contact_map;
+      "counters_info", Counters_info.to_yojson ~filenames d.LKappa_compiler.counters_info;
+      "token_names", NamedDecls.to_json (fun () -> `Null) d.LKappa_compiler.token_names;
+      "alg_vars_finder", Mods.StringMap.to_json JsonUtil.of_string JsonUtil.of_int d.LKappa_compiler.alg_vars_finder;
+      "updated_alg_vars", `List (List.map (fun i -> `Int i) d.LKappa_compiler.updated_alg_vars);
+      "result", compiled_compil_to_json d.LKappa_compiler.result;
+    ]
+
+(* What Model.to_yojson leaves out. Pattern.Env.t is abstract; its fields
+   are (pattern.ml) sig_decl, counters_info, id_by_type, max_obs, domain,
+   elementaries, single_agent_points, and a point's first field is its cc. *)
+let model_extra_json ~filenames env =
+  let dom = Obj.repr (Model.domain env) in
+  let points : Obj.t array = Obj.obj (Obj.field dom 4) in
+  let singles : (Pattern.id * Operator.DepSet.t) option array = Obj.obj (Obj.field dom 6) in
+  `Assoc
+    [
+      ( "recogn_nav",
+        `List
+          (Array.to_list
+             (Array.map (fun p -> Navigation.to_yojson (cc_recogn_nav (Obj.obj (Obj.field p 0)))) points)) );
+      ( "single_agent_deps",
+        `List
+          (Array.to_list
+             (Array.map (function None -> `Null | Some (_, d) -> Operator.depset_to_yojson d) singles)) );
+      "counters_info", Counters_info.to_yojson ~filenames (Model.counters_info env);
+    ]
+
 let handle req =
   match field "cmd" req with
   | `String "random" ->
@@ -460,6 +624,110 @@ let handle req =
     | ExceptionDefn.Syntax_Error e -> `Assoc [ "errors", err_json [ e ] ]
     | ExceptionDefn.Internal_Error (msg, loc) ->
       `Assoc [ "internal_error", err_json [ (msg, loc) ] ])
+  | `String "compile" ->
+    (* Cli_init: parse, LKappa_compiler.compil_of_ast, Eval.compile, then
+       Model.overwrite_vars [] (interactive) and Model.propagate_constant
+       (batch). Every stage is dumped; the first exception stops. *)
+    let v4 = to_int (field "syntax" req) = 4 in
+    let files = List.map Yojson.Basic.Util.to_string (Yojson.Basic.Util.to_list (field "files" req)) in
+    let sharing =
+      match field "sharing" req with
+      | `String "none" -> Pattern.No_sharing
+      | `String "max" -> Pattern.Max_sharing
+      | _ -> Pattern.Compatible_patterns
+    in
+    let var_overwrite =
+      match field "var_overwrite" req with
+      | `List l ->
+        List.map
+          (function
+            | `List [ `String n; v ] -> n, Nbr.of_string (Yojson.Basic.Util.to_string v)
+            | _ -> failwith "var_overwrite")
+          l
+      | _ -> []
+    in
+    let opt_float k = match field k req with `Null -> None | j -> Some (to_float j) in
+    let opt_int k = match field k req with `Null -> None | j -> Some (to_int j) in
+    let warnings = ref [] in
+    let logs = ref [] in
+    let warning ~pos msg = warnings := `List [ `String (render_fmt msg); loc_json pos ] :: !warnings in
+    let outputs = function
+      | Data.Warning (pos, msg) ->
+        warnings :=
+          `List [ `String (render_fmt msg); (match pos with None -> `Null | Some p -> loc_json p) ] :: !warnings
+      | Data.Log s -> logs := `String (esc_bytes s) :: !logs
+      | Data.DIN _ | Data.DeltaActivities _ | Data.Plot _ | Data.Print _ | Data.TraceStep _ | Data.Snapshot _
+      | Data.Species _ ->
+        ()
+    in
+    let stages = ref [] in
+    let stage k v = stages := (k, v) :: !stages in
+    let exn_json e =
+      match e with
+      | ExceptionDefn.Malformed_Decl (m, l) -> `List [ `String "Malformed_Decl"; `String (esc_bytes m); loc_json l ]
+      | ExceptionDefn.Internal_Error (m, l) -> `List [ `String "Internal_Error"; `String (esc_bytes m); loc_json l ]
+      | ExceptionDefn.Syntax_Error (m, l) -> `List [ `String "Syntax_Error"; `String (esc_bytes m); loc_json l ]
+      | e -> `List [ `String "exn"; `String (esc_bytes (Printexc.to_string e)) ]
+    in
+    (try
+       let ast =
+         List.fold_left
+           (fun compil file ->
+             let ic = open_in_bin file in
+             let lexbuf = Lexing.from_channel ic in
+             lexbuf.Lexing.lex_curr_p <- { lexbuf.Lexing.lex_curr_p with Lexing.pos_fname = file };
+             let compil = { compil with Ast.filenames = file :: compil.Ast.filenames } in
+             let out =
+               if v4 then (
+                 let out, err = Klexer4.model lexbuf in
+                 (match err with e :: _ -> raise (ExceptionDefn.Syntax_Error e) | [] -> ());
+                 Cst.append_to_ast_compil out compil
+               ) else
+                 KappaParser.start_rule KappaLexer.token lexbuf compil
+             in
+             close_in ic;
+             out)
+           Ast.empty_compil files
+       in
+       let syntax_version = if v4 then Ast.V4 else Ast.V3 in
+       let _conf = Configuration.parse ast.Ast.configurations in
+       let d = LKappa_compiler.compil_of_ast ~warning ~debug_mode:false ~syntax_version ~var_overwrite ast in
+       stage "ast_compiled" (ast_compiled_to_json d);
+       let env, has_tracking, init_l =
+         Eval.compile ~outputs ~pause:(fun f -> f ()) ~return:(fun x -> x) ~debug_mode:false ~sharing
+           ~compile_mode_on:false d.LKappa_compiler.agents_sig d.LKappa_compiler.counters_info
+           d.LKappa_compiler.token_names d.LKappa_compiler.contact_map d.LKappa_compiler.result
+       in
+       let files_arr = Array.of_list ("" :: d.LKappa_compiler.result.Ast.filenames) in
+       let filenames =
+         Tools.array_fold_lefti (fun i m x -> Mods.StringMap.add x i m) Mods.StringMap.empty files_arr
+       in
+       stage "model" (Model.to_yojson env);
+       stage "model_extra" (model_extra_json ~filenames env);
+       stage "has_tracking" (`Bool has_tracking);
+       stage "init"
+         (`List
+            (List.map
+               (fun (a, r) ->
+                 `List
+                   [
+                     Alg_expr.e_to_yojson ~filenames
+                       (JsonUtil.of_list (JsonUtil.of_array Pattern.id_to_yojson))
+                       JsonUtil.of_int a;
+                     Primitives.rule_to_yojson ~filenames r;
+                   ])
+               init_l));
+       stage "dump_cc" (`String (Yojson.Basic.to_string (Pattern.Env.to_yojson (Model.domain env))));
+       stage "model_interactive" (Model.to_yojson (Model.overwrite_vars [] env));
+       let batch =
+         Model.propagate_constant ~warning ?max_time:(opt_float "max_time") ?max_events:(opt_int "max_events")
+           ~updated_vars:d.LKappa_compiler.updated_alg_vars ~alg_overwrite:[] env
+       in
+       stage "model_batch" (Model.to_yojson batch)
+     with e -> stage "error" (exn_json e));
+    `Assoc
+      (List.rev !stages
+      @ [ "warnings", `List (List.rev !warnings); "logs", `List (List.rev !logs) ])
   | `String "parse_trace" ->
     (* parse one file with Parsing.set_trace on: the engine trace goes to
        stderr (run in a fresh process); the result summarises the errors *)
@@ -508,6 +776,53 @@ let handle req =
         (Yojson.Basic.Util.to_list (field "ops" req))
     in
     `Assoc [ "results", `List res ]
+  | `String "format" ->
+    let to_s = Yojson.Basic.Util.to_string in
+    let buf = Buffer.create 256 in
+    let ppf = Format.formatter_of_buffer buf in
+    let res =
+      List.map
+        (fun op ->
+          (match Yojson.Basic.Util.to_list op with
+          | [ `String "margin"; n ] -> Format.pp_set_margin ppf (to_int n)
+          | [ `String "max_indent"; n ] -> Format.pp_set_max_indent ppf (to_int n)
+          | [ `String "max_boxes"; n ] -> Format.pp_set_max_boxes ppf (to_int n)
+          | [ `String "open"; `String k; n ] ->
+            let n = to_int n in
+            (match k with
+            | "h" -> Format.pp_open_hbox ppf ()
+            | "v" -> Format.pp_open_vbox ppf n
+            | "hv" -> Format.pp_open_hvbox ppf n
+            | "hov" -> Format.pp_open_hovbox ppf n
+            | _ -> Format.pp_open_box ppf n)
+          | [ `String "close" ] -> Format.pp_close_box ppf ()
+          | [ `String "str"; s ] -> Format.pp_print_string ppf (to_s s)
+          | [ `String "str_as"; n; s ] -> Format.pp_print_as ppf (to_int n) (to_s s)
+          | [ `String "break"; w; o ] -> Format.pp_print_break ppf (to_int w) (to_int o)
+          | [ `String "fnl" ] -> Format.pp_force_newline ppf ()
+          | [ `String "ifnl" ] -> Format.pp_print_if_newline ppf ()
+          | [ `String "flush" ] -> Format.pp_print_flush ppf ()
+          | [ `String "newline" ] -> Format.pp_print_newline ppf ()
+          | [ `String "topen" ] -> Format.pp_open_tbox ppf ()
+          | [ `String "tclose" ] -> Format.pp_close_tbox ppf ()
+          | [ `String "tbreak"; w; o ] -> Format.pp_print_tbreak ppf (to_int w) (to_int o)
+          | [ `String "stab" ] -> Format.pp_set_tab ppf ()
+          | [ `String "fmt"; f ] ->
+            Format.fprintf ppf (Scanf.format_from_string (to_s f) "")
+          | [ `String "fmt_s"; f; a ] ->
+            Format.fprintf ppf (Scanf.format_from_string (to_s f) "%s") (to_s a)
+          | [ `String "fmt_d"; f; a ] ->
+            Format.fprintf ppf (Scanf.format_from_string (to_s f) "%d") (to_int a)
+          | [ `String "fmt_a"; f; a ] ->
+            Format.fprintf ppf (Scanf.format_from_string (to_s f) "%a")
+              Format.pp_print_string (to_s a)
+          | _ -> failwith "unknown format op");
+          `Null)
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    ignore res;
+    Format.pp_print_flush ppf ();
+    `Assoc [ "out", `String (Buffer.contents buf) ]
   | _ -> failwith "unknown cmd"
 
 let () =
