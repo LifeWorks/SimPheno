@@ -617,3 +617,12 @@ Split:
   traces identical (`trace-diff`) to the OCaml reference traces of every
   Tier-A integration test (`lockstep_suite.sh`), then 10⁵ events × 5 seeds
   on every example model; `--check-invariants` clean.
+- KaSim options used by the Tier-A tests (runner scope for 4b): `-seed`,
+  `-l`/`-u event|time`, `-p`, `-mode batch`, `-var`, `-syntax`, `--compile`,
+  `-o`, `-sharing`, `-i`, `--debug`, `-mixture` (initial state from a
+  snapshot file: 2 tests), `-make-sim`/`-load-sim` (`simulation/marshal`).
+- Planned deviation: `-make-sim` blobs are OCaml `Marshal` output. Rust will
+  write/read its own blob format (same trajectory after `-load-sim`), so blobs
+  are not interchangeable between the OCaml and Rust binaries.
+- Reference traces: `lockstep_suite.sh` with KaSim, every 100 events: 57 tests,
+  2.13M iterations (largest: `boolean_parameters/parallel_bond` 765k).
