@@ -329,6 +329,30 @@ let handle req =
         (Yojson.Basic.Util.to_list (field "ops" req))
     in
     `Assoc [ "results", `List res ]
+  | `String "hashtbl" ->
+    (* (int, unit) Hashtbl.t as used for changed_connectivity *)
+    let h = ref (Hashtbl.create 32) in
+    let res =
+      List.map
+        (fun op ->
+          match Yojson.Basic.Util.to_list op with
+          | [ `String "create"; n ] ->
+            h := Hashtbl.create (to_int n);
+            `Null
+          | [ `String "replace"; k ] ->
+            Hashtbl.replace !h (to_int k) ();
+            `Null
+          | [ `String "length" ] -> `Int (Hashtbl.length !h)
+          | [ `String "reset" ] ->
+            Hashtbl.reset !h;
+            `Null
+          | [ `String "fold" ] ->
+            `List (List.rev (Hashtbl.fold (fun k () acc -> `Int k :: acc) !h []))
+          | [ `String "hash"; k ] -> `Int (Hashtbl.hash (to_int k))
+          | _ -> failwith "unknown hashtbl op")
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    `Assoc [ "results", `List res ]
   | `String "printf" ->
     let res =
       List.map

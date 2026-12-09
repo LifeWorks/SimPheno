@@ -432,7 +432,7 @@ actual KaSim usage was not inspected).
 - `dev/oracle/kappa_oracle.exe` (module oracle), `lockstep_suite.sh`,
   `lockstep_compare.sh`. The `trace-diff` Rust tool has tests.
 
-### Phase 1: foundations (in progress)
+### Phase 1: foundations ✔ (2026-12-09; small containers ported on demand)
 | Module | Rust | Differential vs OCaml |
 |---|---|---|
 | `Random.State` (D1) | `ocaml-compat::random` | ✔ 600k ops, 300 seeds incl. empty/negative/63-bit/multi-word, full-state fingerprint |
@@ -446,6 +446,7 @@ actual KaSim usage was not inspected).
 | 63-bit `int` (D11) | `ocaml-compat::int63` | ✔ via `Nbr` (wrap, `Division_by_zero`, `int_of_float` = cvttsd2si+tag) |
 | printf (D9) | `ocaml-compat::printf` | ✔ ~120k conversions `%e %E %f %g %G` × 11 precisions + `string_of_float`; `yojson_float` (Yojson 2.1 `write_float`) |
 | `int_of_string`/`float_of_string` | `ocaml-compat::parse` | ✔ via `Nbr.of_string` incl. `0x/0o/0b/0u`, `_`, 63-bit bounds, OCaml hex-float parser |
+| `Hashtbl` int keys (D7) | `ocaml-compat::hashtbl` | ✔ 300k ops: `caml_hash` of tagged ints, bucket layout, resize/reset, `fold` order. Audit: the only order-sensitive Tier-A use is `changed_connectivity` → `ValMap` (generic_rule_interpreter.ml:308); `Random_tree.mask`/`IntCollection.dict` are lookup-only; `Pp.hashtbl`/`Outputs` close are output-only |
 | DynArray, rest of `Mods`/`Tools` | port on demand in Phase 2+ | (trivial containers; no random/ordering hazard found) |
 
 Findings from Phase 1 (each one would otherwise have shown up as an
