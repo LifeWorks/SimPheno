@@ -4,6 +4,8 @@
 pub mod int_collection;
 pub mod list_util;
 pub mod map;
+pub mod nbr;
+pub mod operator;
 pub mod random_tree;
 pub mod set;
 pub mod val_map;

@@ -242,6 +242,93 @@ let handle req =
         (Yojson.Basic.Util.to_list (field "lists" req))
     in
     `Assoc [ "results", `List res; "rng", `String (Lockstep.rng_fingerprint rs) ]
+  | `String "printfp" ->
+    (* [conv, precision, float-hex]; conv in e E f g G; or ["sof", x] *)
+    let res =
+      List.map
+        (fun op ->
+          match Yojson.Basic.Util.to_list op with
+          | [ `String "sof"; x ] -> `String (string_of_float (to_float x))
+          | [ `String c; p; x ] ->
+            let p = to_int p and x = to_float x in
+            `String
+              (match c with
+              | "e" -> Printf.sprintf "%.*e" p x
+              | "E" -> Printf.sprintf "%.*E" p x
+              | "f" -> Printf.sprintf "%.*f" p x
+              | "g" -> Printf.sprintf "%.*g" p x
+              | "G" -> Printf.sprintf "%.*G" p x
+              | _ -> failwith "unknown conversion")
+          | _ -> failwith "unknown printfp op")
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    `Assoc [ "results", `List res ]
+  | `String "nbr" ->
+    let dec = function
+      | `Assoc [ ("I", i) ] -> Nbr.I (to_int i)
+      | `Assoc [ ("L", `String s) ] -> Nbr.I64 (Int64.of_string s)
+      | `Assoc [ ("F", f) ] -> Nbr.F (to_float f)
+      | _ -> failwith "bad nbr"
+    in
+    let enc = function
+      | Nbr.I i -> `Assoc [ "I", `Int i ]
+      | Nbr.I64 l -> `Assoc [ "L", `String (Int64.to_string l) ]
+      | Nbr.F f -> `Assoc [ "F", fbits f ]
+    in
+    let bin = function
+      | "add" -> Nbr.add
+      | "sub" -> Nbr.sub
+      | "mult" -> Nbr.mult
+      | "min" -> Nbr.min
+      | "max" -> Nbr.max
+      | "rem" -> Nbr.rem
+      | "internal_div" -> Nbr.internal_div
+      | "div" -> Nbr.of_bin_alg_op Operator.DIV
+      | "pow" -> Nbr.of_bin_alg_op Operator.POW
+      | _ -> raise Not_found
+    in
+    let un = function
+      | "succ" -> Nbr.succ
+      | "pred" -> Nbr.pred
+      | "neg" -> Nbr.neg
+      | "log" -> Nbr.of_un_alg_op Operator.LOG
+      | "sqrt" -> Nbr.of_un_alg_op Operator.SQRT
+      | "exp" -> Nbr.of_un_alg_op Operator.EXP
+      | "sin" -> Nbr.of_un_alg_op Operator.SINUS
+      | "cos" -> Nbr.of_un_alg_op Operator.COSINUS
+      | "tan" -> Nbr.of_un_alg_op Operator.TAN
+      | "int" -> Nbr.of_un_alg_op Operator.INT
+      | _ -> raise Not_found
+    in
+    let res =
+      List.map
+        (fun op ->
+          try
+            match Yojson.Basic.Util.to_list op with
+            | [ `String "compare"; a; b ] -> `Int (Nbr.compare (dec a) (dec b))
+            | [ `String "to_float"; a ] ->
+              (match Nbr.to_float (dec a) with
+              | Some f -> fbits f
+              | None -> `Null)
+            | [ `String "to_int"; a ] -> `Int (Nbr.to_int (dec a))
+            | [ `String "is_zero"; a ] -> `Bool (Nbr.is_zero (dec a))
+            | [ `String "print"; a ] -> `String (Format.asprintf "%a" Nbr.print (dec a))
+            | [ `String "pretty_print"; a ] ->
+              `String (Format.asprintf "%a" Nbr.pretty_print (dec a))
+            | [ `String "print_option"; a ] ->
+              `String (Format.asprintf "%a" Nbr.print_option (dec a))
+            | [ `String "to_string"; a ] -> `String (Nbr.to_string (dec a))
+            | [ `String "of_string"; `String s ] -> enc (Nbr.of_string s)
+            | [ `String "to_yojson"; a ] -> `String (Yojson.Basic.to_string (Nbr.to_yojson (dec a)))
+            | [ `String o; a; b ] -> enc (bin o (dec a) (dec b))
+            | [ `String o; a ] -> enc (un o (dec a))
+            | _ -> failwith "unknown nbr op"
+          with
+          | (Division_by_zero | Invalid_argument _ | Failure _ | Assert_failure _) as e ->
+            `Assoc [ "exn", `String (Printexc.to_string e) ])
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    `Assoc [ "results", `List res ]
   | `String "printf" ->
     let res =
       List.map

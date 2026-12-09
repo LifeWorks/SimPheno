@@ -442,7 +442,11 @@ actual KaSim usage was not inspected).
 | `IntCollection` (D4) | `kappa-ds::int_collection` | ✔ 600k ops: swap-remove positions, `random`, reverse-order `fold` |
 | `ValMap` (D5) | `kappa-ds::val_map` | ✔ 600k ops, shape + per-node Int64 acc, incl. weights near 2^62 |
 | `List_util.random` (D6) | `kappa-ds::list_util` | ✔ 50k picks incl. empty lists (`Invalid_argument`, RNG untouched) |
-| `Nbr` (D11), printf (D9), DynArray, rest of `Mods`/`Tools` | todo | todo |
+| `Nbr` + `Operator` (D11) | `kappa-ds::nbr`, `kappa-ds::operator` | ✔ 80k mixed I/I64/F ops at 63/64-bit edges, NaN/±inf/-0., incl. log/exp/sin/cos/tan/sqrt/pow bit-exact vs glibc; printers; `of_string` edge cases |
+| 63-bit `int` (D11) | `ocaml-compat::int63` | ✔ via `Nbr` (wrap, `Division_by_zero`, `int_of_float` = cvttsd2si+tag) |
+| printf (D9) | `ocaml-compat::printf` | ✔ ~120k conversions `%e %E %f %g %G` × 11 precisions + `string_of_float`; `yojson_float` (Yojson 2.1 `write_float`) |
+| `int_of_string`/`float_of_string` | `ocaml-compat::parse` | ✔ via `Nbr.of_string` incl. `0x/0o/0b/0u`, `_`, 63-bit bounds, OCaml hex-float parser |
+| DynArray, rest of `Mods`/`Tools` | port on demand in Phase 2+ | (trivial containers; no random/ordering hazard found) |
 
 Findings from Phase 1 (each one would otherwise have shown up as an
 unexplained divergence in Phase 4):
@@ -464,6 +468,15 @@ unexplained divergence in Phase 4):
   a key with a drifted weight is removed. Reproduced on purpose (bit-exact
   decision); the fix is a candidate for a later, explicitly non-bit-exact
   option and for an upstream report.
+- **`Tools.pow64` upstream bug:** squares the accumulator while scanning
+  exponent bits from the low end, so `Nbr.pow (I64 3) (I64 2) = I64 3`
+  (I64 values arise from JSON/`-var` input). Reproduced on purpose.
+- **OCaml 4.14 `nan` is `0x7FF0000000000001`**, not `0x7FF8...`: use
+  `ocaml_compat::NAN` wherever OCaml writes `nan` (payloads are visible in
+  traces and `bits_of_float`).
+- **`float_of_string` accepts hex floats** (`0x8000000000000000` is the
+  float 2^63 once `int_of_string` overflows), via OCaml's own hex parser
+  (60-bit mantissa, sticky bit, `ldexp`), ported.
 - **D11 in practice:** a test with values compounding past 2^62 diverged
   (OCaml 63-bit vs Rust i64 wrap-around). Simulation code that can overflow
   must use an explicit 63-bit wrapping int type.
