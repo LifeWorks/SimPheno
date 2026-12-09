@@ -603,3 +603,17 @@ Findings:
 - `Alg_expr_extra` is not needed by this path (not ported).
 - Phase 3 gate met: all stages byte-identical on the corpus, invocations,
   options sample and fuzz.
+
+### Phase 4: simulation engine — in progress (started 2026-12-09)
+Split:
+- **4a, runtime site graph**: `Edges` (+ `lockstep_hash`), the Edges-dependent
+  `Navigation` functions, `Matching`, graph-dependent `Pattern` functions,
+  `Roots`/`Instances`, `Counter`, `Expr_interpreter`, `Snapshot` types, and the
+  D7 `Hashtbl` audit (`DETERMINISM.md`). Gate: op-sequence differential tests
+  vs the oracle (Edges ops + hash after each op, embeddings of every CC of
+  every compiling corpus model on random graphs, Roots/Counter/expressions).
+- **4b, engine**: `Generic_rule_interpreter`, `State_interpreter`, initial
+  state, and a minimal runner that writes `KAPPA_LOCKSTEP` traces. Gate:
+  traces identical (`trace-diff`) to the OCaml reference traces of every
+  Tier-A integration test (`lockstep_suite.sh`), then 10⁵ events × 5 seeds
+  on every example model; `--check-invariants` clean.
