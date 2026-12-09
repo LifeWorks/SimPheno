@@ -621,7 +621,7 @@ Split:
   `-l`/`-u event|time`, `-p`, `-mode batch`, `-var`, `-syntax`, `--compile`,
   `-o`, `-sharing`, `-i`, `--debug`, `-mixture` (initial state from a
   snapshot file: 2 tests), `-make-sim`/`-load-sim` (`simulation/marshal`).
-- Planned deviation: `-make-sim` blobs are OCaml `Marshal` output. Rust will
+- Deviation DV-1 (approved by user 2026-12-09, `DEVIATIONS.md`): `-make-sim` blobs are OCaml `Marshal` output. Rust will
   write/read its own blob format (same trajectory after `-load-sim`), so blobs
   are not interchangeable between the OCaml and Rust binaries.
 - Reference traces: `lockstep_suite.sh` with KaSim, every 100 events: 57 tests,
