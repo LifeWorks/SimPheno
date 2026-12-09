@@ -535,7 +535,7 @@ Findings:
   byte of a UTF-8 character); stderr layout of errors goes through `Format`
   (break hints) and is checked in Phase 5.
 
-### Phase 3: site graphs + terms + compiler — in progress (started 2026-12-09)
+### Phase 3: site graphs + terms + compiler — done (2026-12-09)
 Oracle: `{"cmd":"compile","syntax":4|3,"files":[...],"sharing"?,"var_overwrite"?,"max_time"?,"max_events"?}`
 runs KaSim's `Cli_init` compile path and dumps every stage, so mismatches are
 localized to one stage:
@@ -563,7 +563,7 @@ the `compiler/` error cases and the fuzz corpus.
 |---|---|---|
 | OCaml 4.14 `Format` engine (boxes, breaks, tabulations, max_boxes, format strings incl. `@<n>`) | `ocaml-compat::format` | ✔ 20k random op sequences / format strings (`format` oracle command) |
 | NamedDecls, Signature, Agent, Counters_info, Contact_map, Raw_mixture, LKappa types + JSON | `kappa-ds::{named_decls,error}`, `kappa-sitegraph`, `kappa-terms::{contact_map,raw_mixture,lkappa}`, `kappa-grammar::compiled` | ✔ `ast_compiled` JSON round trip byte-identical (324 v4 / 85 v3); 952 Signature/NamedDecls lookups incl. exceptions |
-| `LKappa_compiler`, `Counters_compiler` | `kappa-grammar::{lkappa_compiler,counters_compiler}` | ✔ `ast_compiled` / error / warnings identical: v4 361 ok + 164 errors, v3 85 + 22; 111 KaSim invocations; 47 `-var` overwrites; mutation fuzz (running) |
+| `LKappa_compiler`, `Counters_compiler` | `kappa-grammar::{lkappa_compiler,counters_compiler}` | ✔ `ast_compiled` / error / warnings identical: v4 361 ok + 164 errors, v3 85 + 22; 111 KaSim invocations; 47 `-var` overwrites; mutation fuzz (1500 cases by default; 300-case run: all identical) |
 | Navigation, Pattern (PreEnv/Env/finalize, 3 sharing modes), Pattern_compiler | `kappa-sitegraph::navigation`, `kappa-terms::{pattern,pattern_compiler,matching,instantiation}`, `kappa-ds::renaming` | ✔ 406 `dump_cc` round trips; 1224 corpus construction cases (ids, events, env JSON, print, recogn_nav); 3000 fuzz cases |
 | `Eval.compile`, `Primitives` (elementary rules, modifications, perturbations, JSON, `map_expr_*`), `Alg_expr` deps/`has_progress_dep`/`propagate_constant`, `Model` (`to_yojson`, `overwrite_vars`, `propagate_constant`), `Configuration.parse`; driver `pipeline::compile` | `kappa-grammar::{eval,configuration,pipeline}`, `kappa-terms::{primitives,alg_expr,model}` | ✔ every stage + error + warnings + logs byte-identical (`oracle_compile.rs`): corpus v4 323 ok + 1 Eval error + 192 earlier errors, v3 83 ok + 1 Eval error + 1 oracle-dump overflow + 431 earlier; 111 KaSim invocations (87 ok); options sample (sharing none 107 / max 108, max_time+max_events 108, var_overwrite 27 ok); 19 hand-written Eval/Model error/warning cases × 2; mutation fuzz 3000 cases through every stage (1000 by default) |
 
