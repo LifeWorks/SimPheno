@@ -534,3 +534,39 @@ Findings:
 - Error messages are byte strings (e.g. `Unknown character: \xC3` for the first
   byte of a UTF-8 character); stderr layout of errors goes through `Format`
   (break hints) and is checked in Phase 5.
+
+### Phase 3: site graphs + terms + compiler — in progress (started 2026-12-09)
+Oracle: `{"cmd":"compile","syntax":4|3,"files":[...],"sharing"?,"var_overwrite"?,"max_time"?,"max_events"?}`
+runs KaSim's `Cli_init` compile path and dumps every stage, so mismatches are
+localized to one stage:
+
+| Stage (oracle key) | OCaml producer | Rust target |
+|---|---|---|
+| `ast_compiled` | `LKappa_compiler.compil_of_ast` (+ `Counters_compiler`) | `kappa-grammar::{lkappa_compiler, counters_compiler, compiled}` |
+| `model`, `model_extra` (CC `recogn_nav`, single-agent deps) | `Eval.compile` → `Model.to_yojson` | `kappa-terms::{pattern, pattern_compiler, primitives, instantiation, model}`, `kappa-grammar::eval` |
+| `init` | `Eval.compile` initial-state rules | same |
+| `dump_cc` (`-dump-cc`) | `Pattern.Env.to_yojson` | `kappa-terms::pattern` |
+| `model_interactive`, `model_batch` | `Model.overwrite_vars`, `Model.propagate_constant` | `kappa-terms::model` |
+| `error` | `Malformed_Decl` / `Internal_Error` / syntax errors (message, location) | `kappa_ds::error` |
+| `warnings` | `~warning` callback, rendered with `Format` at margin 10⁶ | same |
+
+Order of work: (a) shared types + JSON (NamedDecls, Signature, Agent,
+Counters_info, Contact_map, Raw_mixture, LKappa) gated by JSON round-trip of
+the oracle's stages; (b) LKappa_compiler + Counters_compiler gated by
+`ast_compiled`; (c) Pattern/Navigation/Pattern_compiler/Instantiation/
+Primitives/Eval/Model gated by the remaining stages; (d) mutation fuzz of
+`.ka` files through the whole compile path.
+Gate: every stage byte-identical on all 516 corpus files (both syntaxes),
+the `compiler/` error cases and the fuzz corpus.
+
+| Piece | Rust | Differential vs OCaml |
+|---|---|---|
+| OCaml 4.14 `Format` engine (boxes, breaks, tabulations, max_boxes, format strings incl. `@<n>`) | `ocaml-compat::format` | ✔ 20k random op sequences / format strings (`format` oracle command) |
+
+Findings:
+- Baseline (syntax 4): 323 files compile, 192 fail in the compiler, 1 in
+  `Eval`; three generated `counters_*/output/counter_perturbation.ka` files
+  make OCaml overflow its stack (UB-11) or hit an internal error (UB-12).
+- `Format.pp_close_tbox` only decrements the box depth when it is below
+  `max_boxes` (reproduced); `@<n>` applies only to an immediately following
+  literal or data string/char.
