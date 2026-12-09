@@ -1,0 +1,102 @@
+//! `Klexer4.compile` / `KappaLexer.compile` without the logging and the
+//! `exit 3`: parse a list of files (in order) into one `compil`, or report
+//! the syntax errors.
+
+use crate::ast::{compil_to_json, empty_compil, ParsingCompil};
+use crate::cst::append_to_ast_compil;
+use crate::engine::{yyparse_env, Env, ParseFailure};
+use crate::lexbuf::{LexBuf, LexError};
+use crate::parser4::{Parser4, Raised, MODEL, V};
+use kappa_ds::loc::Loc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    V3,
+    V4,
+}
+
+/// The outcome of parsing, mirroring what can come out of OCaml.
+#[derive(Debug)]
+pub enum ParseOutcome {
+    /// `Ast.compil_to_json` of the result
+    Ok(String),
+    /// the `ExceptionDefn.Syntax_Error`s (all of them for syntax 4, where
+    /// the parser restarts after each; the first one for syntax 3)
+    Errors(Vec<(Vec<u8>, Loc)>),
+    /// `ExceptionDefn.Internal_Error`
+    InternalError(Vec<u8>, Loc),
+    /// another exception escaped OCaml (its text, e.g. `int_of_string`)
+    Escaped(String),
+    /// OCaml would never terminate
+    Diverges,
+}
+
+/// Parse `files` in order into one compil.
+pub fn parse_files(syntax: Syntax, files: &[String]) -> ParseOutcome {
+    parse_files_with_stale(syntax, files).0
+}
+
+/// [`parse_files`], also telling whether an action read parser stack
+/// entries above the stack top (the result then depends on what earlier
+/// parses of the OCaml process left there; here: a fresh process).
+pub fn parse_files_with_stale(syntax: Syntax, files: &[String]) -> (ParseOutcome, bool) {
+    let mut env4: Env<V> = Env::new();
+    let mut env3 = Env::new();
+    let mut compil = empty_compil();
+    for f in files {
+        let src = match std::fs::read(f) {
+            Ok(s) => s,
+            Err(e) => return (ParseOutcome::Escaped(format!("Sys_error {f}: {e}")), false),
+        };
+        let mut lb = LexBuf::new(f, src);
+        compil.filenames.insert(0, f.clone());
+        let r = match syntax {
+            Syntax::V4 => model4(&mut lb, &mut env4, compil),
+            Syntax::V3 => crate::parser3::start_rule(&mut lb, &mut env3, compil),
+        };
+        match r {
+            Ok(c) => compil = c,
+            Err(o) => return (o, env4.stale_read || env3.stale_read),
+        }
+    }
+    (ParseOutcome::Ok(compil_to_json(&compil).to_compact_string()), env4.stale_read || env3.stale_read)
+}
+
+/// Map a parse failure that is not a syntax error.
+pub(crate) fn other_failure<E: std::fmt::Debug>(f: ParseFailure<E>) -> ParseOutcome {
+    match f {
+        ParseFailure::ParseError => ParseOutcome::Escaped("Parse_error".into()),
+        ParseFailure::Lex(LexError::Failure(m)) => ParseOutcome::Escaped(m),
+        ParseFailure::Lex(LexError::Diverges(_)) | ParseFailure::Diverges => ParseOutcome::Diverges,
+        other => ParseOutcome::Escaped(format!("BUG {other:?}")),
+    }
+}
+
+/// `Klexer4.model` (restart after each syntax error, skipping the rest of
+/// the line) then `Cst.append_to_ast_compil`.
+fn model4(lb: &mut LexBuf, env: &mut Env<V>, compil: ParsingCompil) -> Result<ParsingCompil, ParseOutcome> {
+    let mut p = Parser4::default();
+    let mut errs = Vec::new();
+    loop {
+        match yyparse_env(&mut p, MODEL, lb, None, env) {
+            Ok(V::Model(n, instrs)) => {
+                if !errs.is_empty() {
+                    return Err(ParseOutcome::Errors(errs));
+                }
+                return Ok(append_to_ast_compil(n, instrs, compil));
+            }
+            Ok(other) => return Err(ParseOutcome::Escaped(format!("BUG model value {other:?}"))),
+            Err(ParseFailure::Action(Raised::Syntax(m, l)) | ParseFailure::Lex(LexError::Syntax(m, l))) => {
+                errs.push((m, l));
+                if errs.len() > 1_000_000 {
+                    return Err(ParseOutcome::Diverges);
+                }
+                if let Err(e) = crate::lexer4::recovery(lb) {
+                    return Err(other_failure::<Raised>(ParseFailure::Lex(e)));
+                }
+            }
+            Err(ParseFailure::Action(Raised::Internal(m, l))) => return Err(ParseOutcome::InternalError(m, l)),
+            Err(f) => return Err(other_failure(f)),
+        }
+    }
+}

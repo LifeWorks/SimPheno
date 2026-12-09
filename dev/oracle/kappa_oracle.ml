@@ -1,6 +1,18 @@
 (* Differential-testing oracle. Protocol: see docs/rust-rewrite/ORACLE.md *)
 
 let fbits f = `String (Printf.sprintf "%016Lx" (Int64.bits_of_float f))
+(* error messages may contain partial UTF-8 bytes ("Unknown character: \xC3"):
+   bytes >= 0x80 and '\\' are written as \xHH so the JSON stays UTF-8 *)
+let esc_bytes s =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (fun c ->
+      if Char.code c >= 0x80 || c = '\\' then
+        Buffer.add_string b (Printf.sprintf "\\x%02X" (Char.code c))
+      else
+        Buffer.add_char b c)
+    s;
+  Buffer.contents b
 let to_int = Yojson.Basic.Util.to_int
 
 let to_float j =
@@ -353,6 +365,126 @@ let handle req =
         (Yojson.Basic.Util.to_list (field "ops" req))
     in
     `Assoc [ "results", `List res ]
+  | `String "lex" ->
+    (* token stream of one file: [name, payload|null, start, end] where a
+       position is [lnum, bol, cnum]; stops at EOF or at a Syntax_Error *)
+    let v4 = to_int (field "syntax" req) = 4 in
+    let file = Yojson.Basic.Util.to_string (field "file" req) in
+    let names_const, names_block =
+      if v4 then [|"EOF";"COMMA";"DOT";"OP_PAR";"CL_PAR";"OP_CUR";"CL_CUR";"OP_BRA";"CL_BRA";"AT";"SEMICOLON";"PLUS";"MINUS";"MULT";"DIV";"MOD";"MAX";"MIN";"SINUS";"COSINUS";"TAN";"POW";"ABS";"SQRT";"EXPONENT";"LOG";"OR";"AND";"NOT";"THEN";"ELSE";"DIFF";"EQUAL";"SMALLER";"GREATER";"TRUE";"FALSE";"INFINITY";"SHARP";"UNDERSCORE";"PIPE";"RAR";"LRAR";"LAR";"EMAX";"TMAX";"CPUTIME";"TIME";"EVENT";"NULL_EVENT";"COLON";"NEWLINE";"BACKSLASH";"SIGNATURE";"TOKEN";"INIT";"OBS";"PLOT";"PERT";"CONFIG";"APPLY";"DELETE";"INTRO";"SNAPSHOT";"STOP";"FLUX";"TRACK";"ASSIGN";"PRINTF";"PLOTENTRY";"SPECIES_OF";"DO";"REPEAT";"ALARM";"RUN";"LET";"GUARD_PARAM";"SHARP_OP_BRA";"IF";"CONFLICT";"WORKING_SET";"SEQUENTIAL_BOND"|], [|"INT";"FLOAT";"ID";"LABEL";"STRING";"SPACE";"COMMENT"|] else [|"EOF";"NEWLINE";"SEMICOLON";"COMMA";"DOT";"OP_PAR";"CL_PAR";"OP_CUR";"CL_CUR";"AT";"TYPE";"LAR";"CPUTIME";"EMAX";"TMAX";"PLOTENTRY";"DELETE";"INTRO";"TRACK";"DO";"SET";"REPEAT";"SPECIES_OF";"UNTIL";"LOG";"PLUS";"MULT";"MINUS";"MAX";"MIN";"DIV";"SINUS";"COSINUS";"TAN";"POW";"ABS";"MODULO";"SQRT";"EXPONENT";"INFINITY";"TIME";"EVENT";"NULL_EVENT";"PIPE";"EQUAL";"AND";"OR";"NOT";"GREATER";"SMALLER";"TRUE";"FALSE";"DIFF";"KAPPA_RAR";"KAPPA_LRAR";"KAPPA_LNK";"SIGNATURE";"INIT";"LET";"PLOT";"PERT";"OBS";"TOKEN";"CONFIG";"KAPPA_WLD";"KAPPA_SEMI";"FLUX";"ASSIGN";"PRINTF";"STOP";"SNAPSHOT";"RUN";"THEN";"ELSE";"ALARM";"APPLY"|], [|"INT";"ID";"KAPPA_MRK";"LABEL";"FLOAT";"STRING"|]
+    in
+    let ic = open_in_bin file in
+    let lexbuf = Lexing.from_channel ic in
+    let () =
+      lexbuf.Lexing.lex_curr_p <- { lexbuf.Lexing.lex_curr_p with Lexing.pos_fname = file }
+    in
+    let pos p = `List [ `Int p.Lexing.pos_lnum; `Int p.Lexing.pos_bol; `Int p.Lexing.pos_cnum ] in
+    let describe (t : Obj.t) =
+      if Obj.is_int t then
+        `List [ `String names_const.((Obj.obj t : int)); `Null ]
+      else (
+        let name = names_block.(Obj.tag t) in
+        let f = Obj.field t 0 in
+        let payload =
+          if Obj.tag f = Obj.double_tag then
+            fbits (Obj.obj f : float)
+          else if Obj.is_int f then
+            `Int (Obj.obj f : int)
+          else
+            `String (Obj.obj f : string)
+        in
+        `List [ `String name; payload ]
+      )
+    in
+    let rec go acc =
+      match
+        if v4 then Obj.repr (Klexer4.token lexbuf) else Obj.repr (KappaLexer.token lexbuf)
+      with
+      | t ->
+        let item =
+          `List [ describe t; pos lexbuf.Lexing.lex_start_p; pos lexbuf.Lexing.lex_curr_p ]
+        in
+        if Obj.is_int t && (Obj.obj t : int) = 0 then
+          List.rev (item :: acc), `Null
+        else
+          go (item :: acc)
+      | exception ExceptionDefn.Syntax_Error (msg, loc) ->
+        List.rev acc, `List [ `String (esc_bytes msg); `String (esc_bytes (Loc.to_string loc)) ]
+      | exception Failure f -> List.rev acc, `Assoc [ "failure", `String f ]
+    in
+    let toks, err = go [] in
+    close_in ic;
+    `Assoc [ "tokens", `List toks; "lex_error", err ]
+  | `String "parse" ->
+    (* Klexer4.compile / KappaLexer.compile without the exit: either the
+       compil JSON (plus a lossless round-trip check) or the error list *)
+    let v4 = to_int (field "syntax" req) = 4 in
+    let files = List.map Yojson.Basic.Util.to_string (Yojson.Basic.Util.to_list (field "files" req)) in
+    let err_json l =
+      `List (List.map (fun (msg, loc) -> `List [ `String (esc_bytes msg); `String (esc_bytes (Loc.to_string loc)) ]) l)
+    in
+    let exception Errors of (string * Loc.t) list in
+    (try
+       let compil =
+         List.fold_left
+           (fun compil file ->
+             let ic = open_in_bin file in
+             let lexbuf = Lexing.from_channel ic in
+             let () =
+               lexbuf.Lexing.lex_curr_p <- { lexbuf.Lexing.lex_curr_p with Lexing.pos_fname = file }
+             in
+             let compil = { compil with Ast.filenames = file :: compil.Ast.filenames } in
+             let out =
+               if v4 then (
+                 let out, err = Klexer4.model lexbuf in
+                 if err <> [] then raise (Errors err);
+                 Cst.append_to_ast_compil out compil
+               ) else (
+                 try KappaParser.start_rule KappaLexer.token lexbuf compil
+                 with ExceptionDefn.Syntax_Error e -> raise (Errors [ e ])
+               )
+             in
+             close_in ic;
+             out)
+           Ast.empty_compil files
+       in
+       let j = Ast.compil_to_json compil in
+       let back = Ast.compil_of_json (Yojson.Basic.from_string (Yojson.Basic.to_string j)) in
+       `Assoc
+         [
+           "ok", `String (esc_bytes (Yojson.Basic.to_string j));
+           "roundtrip", `Bool ({ back with Ast.volumes = compil.Ast.volumes } = compil);
+         ]
+     with
+    | Errors l -> `Assoc [ "errors", err_json l ]
+    | ExceptionDefn.Syntax_Error e -> `Assoc [ "errors", err_json [ e ] ]
+    | ExceptionDefn.Internal_Error (msg, loc) ->
+      `Assoc [ "internal_error", err_json [ (msg, loc) ] ])
+  | `String "parse_trace" ->
+    (* parse one file with Parsing.set_trace on: the engine trace goes to
+       stderr (run in a fresh process); the result summarises the errors *)
+    let v4 = to_int (field "syntax" req) = 4 in
+    let file = Yojson.Basic.Util.to_string (field "file" req) in
+    let ic = open_in_bin file in
+    let lexbuf = Lexing.from_channel ic in
+    let () =
+      lexbuf.Lexing.lex_curr_p <- { lexbuf.Lexing.lex_curr_p with Lexing.pos_fname = file }
+    in
+    let _ = Parsing.set_trace true in
+    let res =
+      try
+        if v4 then (
+          let _, err = Klexer4.model lexbuf in
+          `Int (List.length err)
+        ) else (
+          let _ = KappaParser.start_rule KappaLexer.token lexbuf Ast.empty_compil in
+          `Int 0
+        )
+      with e -> `String (esc_bytes (Printexc.to_string e))
+    in
+    let _ = Parsing.set_trace false in
+    close_in ic;
+    `Assoc [ "result", res ]
   | `String "printf" ->
     let res =
       List.map

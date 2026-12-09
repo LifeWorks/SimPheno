@@ -1,0 +1,12 @@
+[package]
+name = "kappa-terms"
+description = "Port of core/term (Alg_expr, LKappa, Primitives) and Counters_info types, with OCaml-exact JSON"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kappa-ds = { path = "../kappa-ds" }
+
+[lints]
+workspace = true

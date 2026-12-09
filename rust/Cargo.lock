@@ -213,6 +213,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "kappa-grammar"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-terms",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
+name = "kappa-terms"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

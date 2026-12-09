@@ -334,6 +334,92 @@ impl Nbr {
     }
 }
 
+/// OCaml structural equality `=` on `Nbr.t` (same constructor, then `=` on
+/// the payload: `F nan <> F nan`, `I 1 <> F 1.`).
+impl PartialEq for Nbr {
+    fn eq(&self, other: &Nbr) -> bool {
+        match (self, other) {
+            (F(a), F(b)) => a == b,
+            (I(a), I(b)) | (I64(a), I64(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// `Int64.of_string` (runtime `parse_intnat` with 64 bits): decimal must fit
+/// in `[Int64.min_int, Int64.max_int]`, `0x/0o/0b/0u` accept up to 2^64-1.
+fn int64_of_string(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut neg = false;
+    if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
+        neg = b[i] == b'-';
+        i += 1;
+    }
+    let mut base = 10u32;
+    let mut signed = true;
+    if i + 1 < b.len() && b[i] == b'0' {
+        match b[i + 1] {
+            b'x' | b'X' => { base = 16; signed = false; i += 2 }
+            b'o' | b'O' => { base = 8; signed = false; i += 2 }
+            b'b' | b'B' => { base = 2; signed = false; i += 2 }
+            b'u' | b'U' => { signed = false; i += 2 }
+            _ => {}
+        }
+    }
+    let digit = |c: u8| (c as char).to_digit(base);
+    if i >= b.len() || digit(b[i]).is_none() {
+        return None;
+    }
+    let mut res: u64 = 0;
+    while i < b.len() {
+        let c = b[i];
+        i += 1;
+        if c == b'_' {
+            continue;
+        }
+        let d = digit(c)? as u64;
+        res = res.checked_mul(base as u64)?.checked_add(d)?;
+    }
+    if signed {
+        let bound = 1u64 << 63;
+        if (neg && res > bound) || (!neg && res >= bound) {
+            return None;
+        }
+    }
+    let v = res as i64;
+    Some(if neg { v.wrapping_neg() } else { v })
+}
+
+impl Nbr {
+    /// `Nbr.to_yojson`.
+    pub fn to_yojson(self) -> crate::json::Json {
+        use crate::json::Json;
+        match self {
+            I(x) => Json::Int(x),
+            I64(x) => Json::String(x.to_string()),
+            F(x) if x.is_finite() => Json::Float(x),
+            F(x) => Json::String(printf::string_of_float(x)),
+        }
+    }
+
+    /// `Nbr.of_yojson`.
+    pub fn of_yojson(j: &crate::json::Json) -> Result<Nbr, String> {
+        use crate::json::Json;
+        match j {
+            Json::Int(x) => Ok(I(*x)),
+            Json::Float(x) => Ok(F(*x)),
+            Json::String(n) => match int64_of_string(n) {
+                Some(x) => Ok(I64(x)),
+                None => parse::float_of_string(n)
+                    .map(F)
+                    .map_err(|_| crate::json_read::type_error("Not an Nbr", j)),
+            },
+            x => Err(crate::json_read::type_error("Not an Nbr", x)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,5 +436,17 @@ mod tests {
         assert!(matches!(Nbr::of_bin_alg_op(BinAlgOp::Div, I(7), I(2)), Ok(F(x)) if x == 3.5));
         assert!(matches!(Nbr::of_bin_alg_op(BinAlgOp::Div, I(7), I(0)), Ok(F(x)) if x == f64::INFINITY));
         assert_eq!(I(1).rem(I(0)).err(), Some(NbrError::DivisionByZero));
+    }
+
+    #[test]
+    fn yojson() {
+        for n in [I(3), I64(-9), I64(i64::MIN), F(1.5), F(f64::INFINITY), F(f64::NEG_INFINITY)] {
+            let j = n.to_yojson();
+            assert_eq!(j.to_compact_string(), n.to_json_string());
+            assert_eq!(Nbr::of_yojson(&j).unwrap(), n);
+        }
+        assert!(matches!(Nbr::of_yojson(&F(f64::NAN).to_yojson()), Ok(F(x)) if x.is_nan()));
+        assert!(Nbr::of_yojson(&crate::json::Json::str("abc")).is_err());
+        assert_eq!(Nbr::of_yojson(&crate::json::Json::str("0xFFFFFFFFFFFFFFFF")).unwrap(), I64(-1));
     }
 }

@@ -481,3 +481,53 @@ unexplained divergence in Phase 4):
 - **D11 in practice:** a test with values compounding past 2^62 diverged
   (OCaml 63-bit vs Rust i64 wrap-around). Simulation code that can overflow
   must use an explicit 63-bit wrapping int type.
+
+### Phase 2: grammar front-end — done (2026-12-09)
+Approach: instead of hand-writing parsers, the ocamlyacc **parse tables are
+extracted** from the generated `kparser4.ml`/`kappaParser.ml`
+(`dev/rust-gen/gen_tables.py`, rule list from `ocamlyacc -v`) and run by a
+port of OCaml's table interpreter (`caml_parse_engine` + `Parsing.yyparse`,
+`kappa-grammar::engine`). States, conflict resolutions, `error`-token
+recovery and the positions behind `symbol_start_pos`/`rhs_*_pos` are thus
+identical by construction; only semantic actions are hand-ported, keyed by
+rule number. Lexers are ported rule-by-rule with ocamllex semantics (longest
+match, earliest rule on ties, `eof` as a pseudo-character).
+
+| Piece | Rust | Differential vs OCaml |
+|---|---|---|
+| `Lexing` positions | `kappa-grammar::lexbuf` | via lexers |
+| `klexer4.mll` | `kappa-grammar::lexer4` | ✔ token kind/payload/start/end of all 516 `.ka` files + 2000 mutation-fuzz cases |
+| parse engine + tables (syntax 4) | `engine`, `tables4` (generated) | ✔ 11.6M trace steps (shift/reduce/read/recover, `Parsing.set_trace`) on all 516 files with dummy actions |
+| `kappaLexer.mll` (syntax 3) | `kappa-grammar::lexer3` | ✔ all 516 files + 2000 fuzz cases |
+| parse engine + tables (syntax 3) | `engine`, `tables3` | ✔ 12.8M trace steps on all 516 files |
+| `Loc`, Yojson writer/reader | `kappa-ds::{loc, json, json_read}` | via AST JSON |
+| `Ast` types + `compil_to_json`/`of_json`, `Alg_expr`, `LKappa` link/guard, `Counters_info`, `Logical_formulae`, `Primitives` print_expr | `kappa-grammar::ast`, `kappa-terms::*`, `kappa-ds::logical_formulae` | ✔ Rust `of_json`∘`to_json` byte-identical on every OCaml parse (431 v4 + 109 v3) |
+| `kparser4.mly` actions + `Klexer4.model` restarts + `Cst` | `parser4`, `driver`, `cst` | ✔ AST JSON or full error list identical on all 516 files |
+| `kappaParser.mly` actions (closure-building) | `parser3` | ✔ AST JSON or error identical on all 516 files |
+| multi-file `KaSim a.ka b.ka` | `driver::parse_files` | ✔ every KaSim invocation of the integration tests (incl. `compiler/` error cases) |
+
+Findings:
+- **KaSim hangs forever (upstream bug)** on `/* "" */` (an empty string inside a
+  block comment in syntax 4): an ocamllex rule of `inline_comment` matches the
+  empty string. Confirmed (`timeout` on KaSim). The Rust lexer reports
+  `LexError::Diverges`; fuzz tests verify every such report against OCaml
+  with a timeout.
+- **KaSim crashes with an uncaught `Failure "int_of_string"`** on an integer
+  literal ≥ 2^62 in syntax 4 (syntax 3 reports "is a incorrect integer").
+  Reproduced as `LexError::Failure`.
+- The syntax-4 parser keeps sentences in global refs; an escaped exception
+  leaves them unflushed for the next parse in the same process (tests
+  respawn the oracle after escaped exceptions).
+- `site_internal: error` (syntax 4) locates its error with `rhs_pos 3` in a
+  1-symbol rule: OCaml reads *above the parser stack top*, i.e. positions an
+  earlier parse of the same process left in the global `Parsing.env`. The
+  Rust engine keeps one persistent env per `parse_files` call (as a fresh
+  KaSim process) and flags such reads; tests compare those against a fresh
+  oracle process.
+- OCaml's own `compil_of_json (compil_to_json c) = c` is false for 122 files:
+  `Absent` agent locations are not serialized, and `StringMap` structural
+  equality depends on tree shape (guard params in ascending order). Tests
+  compare JSON text, which is complete for everything KaSim later reads.
+- Error messages are byte strings (e.g. `Unknown character: \xC3` for the first
+  byte of a UTF-8 character); stderr layout of errors goes through `Format`
+  (break hints) and is checked in Phase 5.

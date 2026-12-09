@@ -1,0 +1,1044 @@
+//! Port of `Ast` (core/grammar/ast.ml): the parsing AST types and the JSON
+//! (de)serialisers reachable from `Ast.compil_to_json` / `Ast.compil_of_json`.
+//!
+//! Generic parameters follow OCaml's type parameters, except that the
+//! phantom ones OCaml never uses are dropped: `'mixture` of `modif_expr`,
+//! `perturbation` and `command`, and `'agent` of `instruction` and `compil`.
+//!
+//! All `compil` lists are kept in OCaml list order (head first). Note that
+//! `Cst.append_to_ast_compil` *prepends*, so a parsed compil holds its items
+//! in reverse source order, exactly like OCaml.
+//!
+//! JSON quirks reproduced (they make `compil_to_json` lossy, see the
+//! `oracle_ast_json` test):
+//! * `Absent loc` agents serialise to `null` and read back as `Absent Loc.dummy`.
+//! * `volumes` are not serialised (read back as `[]`).
+//! * `JsonUtil.smart_assoc` drops `null`, `{}` and `[]` fields.
+//! * `counter_sig_visible` is not serialised (read back as `From_original_ast`).
+
+use kappa_ds::json::{of_bool, of_list, of_option, of_pair, of_triple, Json};
+use kappa_ds::json_read::{
+    annoted_of_yojson, assoc_or, exact_fields, member, of_map, string_annoted_of_json,
+    string_option_annoted_of_json, to_array, to_bool, to_int, to_json_bool, to_list, to_map, to_option, to_pair,
+    to_string, to_triple, type_error, JResult,
+};
+use kappa_ds::loc::{string_annoted_to_json, string_option_annoted_to_json, yojson_of_annoted, Annoted, Loc};
+use kappa_ds::nbr::Nbr;
+use kappa_terms::alg_expr::{
+    annoted_bool_of_yojson, annoted_bool_to_yojson, annoted_e_of_yojson, annoted_e_to_yojson, AlgExpr, BoolExpr,
+};
+use kappa_terms::counters_info::{CounterSig, Origin};
+use kappa_terms::lkappa::{link_of_json, link_to_json, string_guard_option_of_json, string_guard_option_to_json, Guard, Link};
+use kappa_terms::primitives::{print_expr_of_yojson, print_expr_to_yojson, DinKind, PrintExpr};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/// `syntax_version`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SyntaxVersion {
+    V3,
+    V4,
+}
+
+/// `Ast.merge_version`.
+pub fn merge_version(a: SyntaxVersion, b: SyntaxVersion) -> SyntaxVersion {
+    match (a, b) {
+        (SyntaxVersion::V4, _) | (_, SyntaxVersion::V4) => SyntaxVersion::V4,
+        (SyntaxVersion::V3, SyntaxVersion::V3) => SyntaxVersion::V3,
+    }
+}
+
+/// `internal = string option Loc.annoted list`.
+pub type Internal = Vec<Annoted<Option<String>>>;
+
+/// `(string Loc.annoted, unit) LKappa.link`.
+pub type PortLink = Link<Annoted<String>, ()>;
+
+/// `Ast.port`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Port {
+    pub port_name: Annoted<String>,
+    pub port_int: Internal,
+    pub port_int_mod: Option<Annoted<String>>,
+    pub port_link: Vec<Annoted<PortLink>>,
+    pub port_link_mod: Option<Option<Annoted<i64>>>,
+}
+
+/// `Ast.counter_test`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum CounterTest {
+    Ceq(i64),
+    Cgte(i64),
+    Clte(i64),
+    Cvar(String),
+}
+
+/// `Ast.counter`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Counter {
+    pub counter_name: Annoted<String>,
+    pub counter_test: Option<Annoted<CounterTest>>,
+    pub counter_delta: Annoted<i64>,
+}
+
+/// `Ast.counter_sig_of_counter`.
+pub fn counter_sig_of_counter(c: &Counter) -> CounterSig {
+    let (counter_sig_min, counter_sig_default) = match &c.counter_test {
+        Some((CounterTest::Ceq(i), loc)) => (Some((Some(*i), loc.clone())), *i),
+        None | Some(_) => (None, 0),
+    };
+    let (i, loc) = &c.counter_delta;
+    CounterSig {
+        counter_sig_name: c.counter_name.clone(),
+        counter_sig_min,
+        counter_sig_max: Some((Some(*i), loc.clone())),
+        counter_sig_default,
+        counter_sig_visible: Origin::FromOriginalAst,
+    }
+}
+
+/// `'counter Ast.site`.
+#[allow(clippy::large_enum_variant)] // mirrors OCaml; Port is the common case
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Site<C> {
+    Port(Port),
+    Counter(C),
+}
+
+/// `Ast.agent_mod`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AgentMod {
+    NoMod,
+    Erase,
+    Create,
+}
+
+/// `'counter Ast.parametric_agent`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ParametricAgent<C> {
+    Present(Annoted<String>, Vec<Site<C>>, AgentMod),
+    Absent(Loc),
+}
+
+pub type Agent = ParametricAgent<Counter>;
+pub type AgentSig = ParametricAgent<CounterSig>;
+pub type Mixture = Vec<Vec<Agent>>;
+
+/// `(mixture, string) Alg_expr.e`.
+pub type MixExpr = AlgExpr<Mixture, String>;
+/// `((mixture, string) Alg_expr.e Loc.annoted * string Loc.annoted)`.
+pub type TokenDelta = (Annoted<MixExpr>, Annoted<String>);
+/// Rate with optional radius: `(e Loc.annoted * e Loc.annoted option)`.
+pub type RateUn = (Annoted<MixExpr>, Option<Annoted<MixExpr>>);
+
+/// `Ast.edit_notation`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditNotation {
+    pub mix: Mixture,
+    pub delta_token: Vec<TokenDelta>,
+}
+
+/// `Ast.arrow_notation`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArrowNotation {
+    pub lhs: Mixture,
+    pub rm_token: Vec<TokenDelta>,
+    pub rhs: Mixture,
+    pub add_token: Vec<TokenDelta>,
+}
+
+/// `Ast.rule_content`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RuleContent {
+    Edit(EditNotation),
+    Arrow(ArrowNotation),
+}
+
+/// `Ast.rule`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rule {
+    pub rewrite: RuleContent,
+    pub bidirectional: bool,
+    pub k_def: Annoted<MixExpr>,
+    pub k_un: Option<RateUn>,
+    pub k_op: Option<Annoted<MixExpr>>,
+    pub k_op_un: Option<RateUn>,
+}
+
+/// `Ast.flip_label`.
+pub fn flip_label(s: &str) -> String {
+    format!("{s}_op")
+}
+
+/// `('pattern, 'id) Alg_expr.e Primitives.print_expr`.
+pub type PExpr<P, Id> = PrintExpr<AlgExpr<P, Id>>;
+
+/// `('pattern, 'mixture, 'id, 'rule) Ast.modif_expr` (without `'mixture`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModifExpr<P, Id, R> {
+    Apply(Annoted<AlgExpr<P, Id>>, Annoted<R>),
+    Update(Annoted<Id>, Annoted<AlgExpr<P, Id>>),
+    Stop(Vec<PExpr<P, Id>>),
+    Snapshot(bool, Vec<PExpr<P, Id>>),
+    Print(Vec<PExpr<P, Id>>, Vec<PExpr<P, Id>>),
+    PlotEntry,
+    CflowLabel(bool, Annoted<String>),
+    CflowMix(bool, Annoted<P>),
+    Din(DinKind, Vec<PExpr<P, Id>>),
+    DinOff(Vec<PExpr<P, Id>>),
+    SpeciesOf(bool, Vec<PExpr<P, Id>>, Annoted<P>),
+}
+
+/// The body of a perturbation: `(alarm, pre, effects, post)`.
+pub type PerturbationBody<P, Id, R> = (
+    Option<Nbr>,
+    Option<Annoted<BoolExpr<P, Id>>>,
+    Vec<ModifExpr<P, Id, R>>,
+    Option<Annoted<BoolExpr<P, Id>>>,
+);
+
+/// `Ast.perturbation`.
+pub type Perturbation<P, Id, R> = Annoted<PerturbationBody<P, Id, R>>;
+
+/// `Ast.configuration`.
+pub type Configuration = (Annoted<String>, Vec<Annoted<String>>);
+
+/// `Ast.variable_def`.
+pub type VariableDef<P, Id> = (Annoted<String>, Annoted<AlgExpr<P, Id>>);
+
+/// `Ast.init_t`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InitT<Mx, Id> {
+    InitMix(Annoted<Mx>),
+    InitTok(Vec<Annoted<Id>>),
+}
+
+/// `Ast.init_statement`: `(guard, quantity, init_t)`.
+pub type InitStatement<P, Mx, Id> = (Option<Guard<String>>, Annoted<AlgExpr<P, Id>>, InitT<Mx, Id>);
+
+/// `Ast.instruction` (without the phantom `'agent`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Instruction<AS, P, Mx, Id, R> {
+    Sig(AS),
+    TokenSig(Annoted<String>),
+    /// type, volume, parameter
+    VolSig(String, f64, String),
+    Init(InitStatement<P, Mx, Id>),
+    Declare(VariableDef<P, Id>),
+    /// for backward compatibility
+    Obs(VariableDef<P, Id>),
+    Plot(Annoted<AlgExpr<P, Id>>),
+    Pert(Perturbation<P, Id, R>),
+    Config(Configuration),
+    /// label, guard, rule, is_in_working_set
+    Rule(Option<Annoted<String>>, Option<Guard<String>>, Annoted<R>, bool),
+    GuardParam(Annoted<String>, bool),
+    Conflict(Annoted<String>, Annoted<String>, Annoted<String>),
+    SequentialBond(Annoted<String>, Annoted<String>, Annoted<String>),
+}
+
+/// `Ast.command` (without `'mixture`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command<P, Id, R> {
+    Run(Annoted<BoolExpr<P, Id>>),
+    Modify(Vec<ModifExpr<P, Id, R>>),
+    Quit,
+}
+
+/// One entry of `compil.rules`: `(label, guard, rule)`.
+pub type RuleDef<R> = (Option<Annoted<String>>, Option<Guard<String>>, Annoted<R>);
+
+/// `Ast.compil` (without the phantom `'agent`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compil<AS, P, Mx, Id, R> {
+    pub filenames: Vec<String>,
+    pub variables: Vec<VariableDef<P, Id>>,
+    pub signatures: Vec<AS>,
+    pub rules: Vec<RuleDef<R>>,
+    pub observables: Vec<Annoted<AlgExpr<P, Id>>>,
+    pub init: Vec<InitStatement<P, Mx, Id>>,
+    pub perturbations: Vec<Perturbation<P, Id, R>>,
+    pub configurations: Vec<Configuration>,
+    pub tokens: Vec<Annoted<String>>,
+    pub volumes: Vec<(String, f64, String)>,
+    /// `bool Mods.StringMap.t` (byte-wise key order = OCaml `String.compare`).
+    pub guard_param_values: BTreeMap<String, bool>,
+    pub conflicts: Vec<(Annoted<Id>, Annoted<Id>, Annoted<Id>)>,
+    pub sequential_bonds: Vec<(Annoted<Id>, Annoted<Id>, Annoted<Id>)>,
+}
+
+impl<AS, P, Mx, Id, R> Default for Compil<AS, P, Mx, Id, R> {
+    fn default() -> Self {
+        Compil {
+            filenames: Vec::new(),
+            variables: Vec::new(),
+            signatures: Vec::new(),
+            rules: Vec::new(),
+            observables: Vec::new(),
+            init: Vec::new(),
+            perturbations: Vec::new(),
+            configurations: Vec::new(),
+            tokens: Vec::new(),
+            volumes: Vec::new(),
+            guard_param_values: BTreeMap::new(),
+            conflicts: Vec::new(),
+            sequential_bonds: Vec::new(),
+        }
+    }
+}
+
+pub type ParsingCompil = Compil<AgentSig, Mixture, Mixture, String, Rule>;
+pub type ParsingInstruction = Instruction<AgentSig, Mixture, Mixture, String, Rule>;
+pub type ParsingCommand = Command<Mixture, String, Rule>;
+pub type ParsingModif = ModifExpr<Mixture, String, Rule>;
+pub type ParsingPerturbation = Perturbation<Mixture, String, Rule>;
+pub type ParsingInitStatement = InitStatement<Mixture, Mixture, String>;
+
+/// `Ast.empty_compil`.
+pub fn empty_compil() -> ParsingCompil {
+    Compil::default()
+}
+
+fn with_mod(m: &Mixture, md: AgentMod) -> Mixture {
+    m.iter()
+        .map(|l| {
+            l.iter()
+                .map(|a| match a {
+                    ParametricAgent::Absent(pos) => ParametricAgent::Absent(pos.clone()),
+                    ParametricAgent::Present(n, s, _) => ParametricAgent::Present(n.clone(), s.clone(), md),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// `Ast.to_erased_mixture`.
+pub fn to_erased_mixture(m: &Mixture) -> Mixture {
+    with_mod(m, AgentMod::Erase)
+}
+
+/// `Ast.to_created_mixture`.
+pub fn to_created_mixture(m: &Mixture) -> Mixture {
+    with_mod(m, AgentMod::Create)
+}
+
+// ---------------------------------------------------------------------------
+// JSON helpers
+// ---------------------------------------------------------------------------
+
+/// The writer's file index (`"" :: compil.filenames`), see
+/// `Loc::to_compact_yojson`.
+pub type Files = [String];
+/// The reader's file table (the `"filenames"` array).
+pub type Names = [Rc<str>];
+
+/// `JsonUtil.smart_assoc`: drops `null`, `{}` and `[]` fields.
+pub fn smart_assoc(l: Vec<(&str, Json)>) -> Json {
+    Json::assoc(
+        l.into_iter()
+            .filter(|(_, v)| !matches!(v, Json::Null) && !matches!(v, Json::Assoc(x) if x.is_empty())
+                && !matches!(v, Json::List(x) if x.is_empty()))
+            .collect(),
+    )
+}
+
+#[allow(clippy::ptr_arg)] // used as `&dyn Fn(&String) -> Json`
+fn str_json(s: &String) -> Json {
+    Json::str(s.as_str())
+}
+
+fn int_json(i: &i64) -> Json {
+    Json::Int(*i)
+}
+
+/// `Loc.yojson_of_annoted ~filenames JsonUtil.of_string`.
+fn sa(files: &Files, x: &Annoted<String>) -> Json {
+    string_annoted_to_json(files, x)
+}
+
+fn sa_of(names: &Names, j: &Json) -> JResult<Annoted<String>> {
+    string_annoted_of_json(names, j)
+}
+
+// ---------------------------------------------------------------------------
+// Sites and agents
+// ---------------------------------------------------------------------------
+
+/// `Ast.counter_test_to_json`.
+pub fn counter_test_to_json(t: &CounterTest) -> Json {
+    let (test, v) = match t {
+        CounterTest::Ceq(x) => ("eq", Json::Int(*x)),
+        CounterTest::Cgte(x) => ("gte", Json::Int(*x)),
+        CounterTest::Clte(x) => ("lte", Json::Int(*x)),
+        CounterTest::Cvar(x) => ("eq", Json::str(x.as_str())),
+    };
+    Json::assoc(vec![("test", Json::str(test)), ("val", v)])
+}
+
+/// `Ast.counter_test_of_json`.
+pub fn counter_test_of_json(j: &Json) -> JResult<CounterTest> {
+    if let Some([Json::String(t), v]) = exact_fields(j, ["test", "val"]) {
+        match (t.as_str(), v) {
+            ("eq", Json::Int(x)) => return Ok(CounterTest::Ceq(*x)),
+            ("gte", Json::Int(x)) => return Ok(CounterTest::Cgte(*x)),
+            ("lte", Json::Int(x)) => return Ok(CounterTest::Clte(*x)),
+            ("eq", Json::String(x)) => return Ok(CounterTest::Cvar(x.clone())),
+            _ => {}
+        }
+    }
+    Err(type_error("Incorrect counter test", j))
+}
+
+fn port_link_to_json(files: &Files, l: &PortLink) -> Json {
+    link_to_json(&|_, p| sa(files, p), &|a| sa(files, a), &|_: &()| Vec::new(), l)
+}
+
+fn port_link_of_json(names: &Names, j: &Json) -> JResult<PortLink> {
+    link_of_json(&|_, p| sa_of(names, p), &|a| sa_of(names, a), &|_| Ok(()), j)
+}
+
+/// `Ast.port_to_json`.
+pub fn port_to_json(files: &Files, p: &Port) -> Json {
+    let mod_l = of_option(&p.port_link_mod, |m| match m {
+        None => Json::str("FREE"),
+        Some(x) => yojson_of_annoted(files, x, int_json),
+    });
+    let mod_i = of_option(&p.port_int_mod, |x| sa(files, x));
+    smart_assoc(vec![
+        ("port_name", sa(files, &p.port_name)),
+        (
+            "port_int",
+            smart_assoc(vec![
+                ("state", of_list(&p.port_int, |x| string_option_annoted_to_json(files, x))),
+                ("mod", mod_i),
+            ]),
+        ),
+        (
+            "port_link",
+            smart_assoc(vec![
+                (
+                    "state",
+                    of_list(&p.port_link, |x| yojson_of_annoted(files, x, |l| port_link_to_json(files, l))),
+                ),
+                ("mod", mod_l),
+            ]),
+        ),
+    ])
+}
+
+/// `Ast.build_port_of_json`.
+pub fn build_port_of_json<C>(names: &Names, n: &Json, i: &Json, l: &Json) -> JResult<Site<C>> {
+    let mod_l = |m: &Json| {
+        to_option(m, |x| match x {
+            Json::String(s) if s == "FREE" => Ok(None),
+            x => annoted_of_yojson(names, x, to_int).map(Some),
+        })
+    };
+    let mod_i = |m: &Json| to_option(m, |x| sa_of(names, x));
+    let states_i = |s: &Json| to_list(s, |x| string_option_annoted_of_json(names, x));
+    let states_l = |s: &Json| to_list(s, |x| annoted_of_yojson(names, x, |y| port_link_of_json(names, y)));
+    let empty = |x: &Json| matches!(x, Json::Null) || matches!(x, Json::Assoc(v) if v.is_empty());
+    let (port_int, port_int_mod) = if empty(i) {
+        (Vec::new(), None)
+    } else if let Some([s]) = exact_fields(i, ["state"]) {
+        (states_i(s)?, None)
+    } else if let Some([m]) = exact_fields(i, ["mod"]) {
+        (Vec::new(), mod_i(m)?)
+    } else if let Some([s, m]) = exact_fields(i, ["state", "mod"]) {
+        (states_i(s)?, mod_i(m)?)
+    } else {
+        return Err(type_error("Not internal states", i));
+    };
+    let (port_link, port_link_mod) = if empty(l) {
+        (Vec::new(), None)
+    } else if let Some([s]) = exact_fields(l, ["state"]) {
+        (states_l(s)?, None)
+    } else if let Some([m]) = exact_fields(l, ["mod"]) {
+        (Vec::new(), mod_l(m)?)
+    } else if let Some([s, m]) = exact_fields(l, ["state", "mod"]) {
+        (states_l(s)?, mod_l(m)?)
+    } else {
+        return Err(type_error("Not link states", i));
+    };
+    Ok(Site::Port(Port { port_name: sa_of(names, n)?, port_int, port_int_mod, port_link, port_link_mod }))
+}
+
+/// The port cases shared by `site_of_json` and `site_sig_of_json`.
+fn port_of_json<C>(names: &Names, j: &Json) -> Option<JResult<Site<C>>> {
+    const NULL: Json = Json::Null;
+    if let Some([n, i, l]) = exact_fields(j, ["port_name", "port_int", "port_link"]) {
+        Some(build_port_of_json(names, n, i, l))
+    } else if let Some([n, i]) = exact_fields(j, ["port_name", "port_int"]) {
+        Some(build_port_of_json(names, n, i, &NULL))
+    } else if let Some([n, l]) = exact_fields(j, ["port_name", "port_link"]) {
+        Some(build_port_of_json(names, n, &NULL, l))
+    } else {
+        exact_fields(j, ["port_name"]).map(|[n]| build_port_of_json(names, n, &NULL, &NULL))
+    }
+}
+
+/// `Ast.site_sig_of_json`.
+pub fn site_sig_of_json(names: &Names, j: &Json) -> JResult<Site<CounterSig>> {
+    if let Some([n, min, max, default]) =
+        exact_fields(j, ["counter_sig_name", "counter_min", "counter_max", "counter_default"])
+    {
+        let bound = |x: &Json| to_option(x, |y| annoted_of_yojson(names, y, |z| to_option(z, to_int)));
+        return Ok(Site::Counter(CounterSig {
+            counter_sig_name: annoted_of_yojson(names, n, to_string)?,
+            counter_sig_min: bound(min)?,
+            counter_sig_max: bound(max)?,
+            counter_sig_default: to_int(default)?,
+            counter_sig_visible: Origin::FromOriginalAst,
+        }));
+    }
+    port_of_json(names, j).unwrap_or_else(|| Err(type_error("Not an AST agent", j)))
+}
+
+/// `Ast.site_of_json`.
+pub fn site_of_json(names: &Names, j: &Json) -> JResult<Site<Counter>> {
+    if let Some([n, t, d]) = exact_fields(j, ["counter_name", "counter_test", "counter_delta"]) {
+        return Ok(Site::Counter(Counter {
+            counter_name: annoted_of_yojson(names, n, to_string)?,
+            counter_test: to_option(t, |x| annoted_of_yojson(names, x, counter_test_of_json))?,
+            counter_delta: annoted_of_yojson(names, d, to_int)?,
+        }));
+    }
+    port_of_json(names, j).unwrap_or_else(|| Err(type_error("Not an AST agent", j)))
+}
+
+/// `Ast.counter_to_json`.
+pub fn counter_to_json(files: &Files, c: &Counter) -> Json {
+    Json::assoc(vec![
+        ("counter_name", sa(files, &c.counter_name)),
+        ("counter_test", of_option(&c.counter_test, |t| yojson_of_annoted(files, t, counter_test_to_json))),
+        ("counter_delta", yojson_of_annoted(files, &c.counter_delta, int_json)),
+    ])
+}
+
+/// `Ast.counter_sig_to_json`.
+pub fn counter_sig_to_json(files: &Files, c: &CounterSig) -> Json {
+    let bound = |b: &Option<Annoted<Option<i64>>>| {
+        of_option(b, |x| yojson_of_annoted(files, x, |o| of_option(o, int_json)))
+    };
+    Json::assoc(vec![
+        ("counter_sig_name", sa(files, &c.counter_sig_name)),
+        ("counter_min", bound(&c.counter_sig_min)),
+        ("counter_max", bound(&c.counter_sig_max)),
+        ("counter_default", Json::Int(c.counter_sig_default)),
+    ])
+}
+
+/// `Ast.site_to_json ~counter_to_json`.
+pub fn site_to_json<C>(files: &Files, counter_to_json: &dyn Fn(&Files, &C) -> Json, s: &Site<C>) -> Json {
+    match s {
+        Site::Port(p) => port_to_json(files, p),
+        Site::Counter(c) => counter_to_json(files, c),
+    }
+}
+
+/// `Ast.agent_mod_to_yojson`.
+pub fn agent_mod_to_yojson(m: AgentMod) -> Json {
+    Json::str(match m {
+        AgentMod::Create => "created",
+        AgentMod::Erase => "erase",
+        AgentMod::NoMod => "no_mod",
+    })
+}
+
+/// `Ast.agent_mod_of_yojson`.
+pub fn agent_mod_of_yojson(j: &Json) -> JResult<AgentMod> {
+    match j {
+        Json::String(s) if s == "created" => Ok(AgentMod::Create),
+        Json::String(s) if s == "erase" => Ok(AgentMod::Erase),
+        Json::String(s) if s == "no_mod" => Ok(AgentMod::NoMod),
+        x => Err(type_error("Incorrect agent modification", x)),
+    }
+}
+
+/// The generic `Ast.agent_to_json ~counter_to_json`.
+pub fn parametric_agent_to_json<C>(
+    files: &Files,
+    counter_to_json: &dyn Fn(&Files, &C) -> Json,
+    a: &ParametricAgent<C>,
+) -> Json {
+    match a {
+        ParametricAgent::Absent(_) => Json::Null,
+        ParametricAgent::Present(na, l, m) => smart_assoc(vec![
+            ("name", sa(files, na)),
+            ("sig", of_list(l, |s| site_to_json(files, counter_to_json, s))),
+            ("mod", agent_mod_to_yojson(*m)),
+        ]),
+    }
+}
+
+/// The generic `Ast.agent_of_json ~site_of_json`.
+pub fn parametric_agent_of_json<C>(
+    names: &Names,
+    site_of_json: &dyn Fn(&Names, &Json) -> JResult<Site<C>>,
+    j: &Json,
+) -> JResult<ParametricAgent<C>> {
+    let sites = |s: &Json| to_list(s, |x| site_of_json(names, x));
+    if let Json::Null = j {
+        Ok(ParametricAgent::Absent(Loc::dummy()))
+    } else if let Some([n, s, m]) = exact_fields(j, ["name", "sig", "mod"]) {
+        Ok(ParametricAgent::Present(sa_of(names, n)?, sites(s)?, agent_mod_of_yojson(m)?))
+    } else if let Some([n, m]) = exact_fields(j, ["name", "mod"]) {
+        Ok(ParametricAgent::Present(sa_of(names, n)?, Vec::new(), agent_mod_of_yojson(m)?))
+    } else if let Some([n, s]) = exact_fields(j, ["name", "sig"]) {
+        Ok(ParametricAgent::Present(sa_of(names, n)?, sites(s)?, AgentMod::NoMod))
+    } else if let Some([n]) = exact_fields(j, ["name"]) {
+        Ok(ParametricAgent::Present(sa_of(names, n)?, Vec::new(), AgentMod::NoMod))
+    } else {
+        Err(type_error("Not an AST agent", j))
+    }
+}
+
+/// `Ast.agent_to_json`.
+pub fn agent_to_json(files: &Files, a: &Agent) -> Json {
+    parametric_agent_to_json(files, &counter_to_json, a)
+}
+
+/// `Ast.agent_of_json`.
+pub fn agent_of_json(names: &Names, j: &Json) -> JResult<Agent> {
+    parametric_agent_of_json(names, &site_of_json, j)
+}
+
+/// `Ast.agent_sig_to_json`.
+pub fn agent_sig_to_json(files: &Files, a: &AgentSig) -> Json {
+    parametric_agent_to_json(files, &counter_sig_to_json, a)
+}
+
+/// `Ast.agent_sig_of_json`.
+pub fn agent_sig_of_json(names: &Names, j: &Json) -> JResult<AgentSig> {
+    parametric_agent_of_json(names, &site_sig_of_json, j)
+}
+
+/// `JsonUtil.of_list (JsonUtil.of_list (agent_to_json filenames))`.
+pub fn mixture_to_json(files: &Files, m: &Mixture) -> Json {
+    of_list(m, |l| of_list(l, |a| agent_to_json(files, a)))
+}
+
+/// `JsonUtil.to_list (JsonUtil.to_list (agent_of_json filenames))`.
+pub fn mixture_of_json(names: &Names, j: &Json) -> JResult<Mixture> {
+    to_list(j, |l| to_list(l, |a| agent_of_json(names, a)))
+}
+
+// ---------------------------------------------------------------------------
+// Expressions over parsing mixtures
+// ---------------------------------------------------------------------------
+
+/// `Loc.yojson_of_annoted (Alg_expr.e_to_yojson ~filenames mix_to_json JsonUtil.of_string)`.
+pub fn mix_expr_to_json(files: &Files, e: &Annoted<MixExpr>) -> Json {
+    annoted_e_to_yojson(files, &|m| mixture_to_json(files, m), &str_json, e)
+}
+
+/// Reader counterpart of [`mix_expr_to_json`].
+pub fn mix_expr_of_json(names: &Names, j: &Json) -> JResult<Annoted<MixExpr>> {
+    annoted_e_of_yojson(names, &|m| mixture_of_json(names, m), &to_string, j)
+}
+
+fn mix_bool_to_json(files: &Files, e: &Annoted<BoolExpr<Mixture, String>>) -> Json {
+    annoted_bool_to_yojson(files, &|m| mixture_to_json(files, m), &str_json, e)
+}
+
+fn mix_bool_of_json(names: &Names, j: &Json) -> JResult<Annoted<BoolExpr<Mixture, String>>> {
+    annoted_bool_of_yojson(names, &|m| mixture_of_json(names, m), &to_string, j)
+}
+
+fn pexpr_to_json(files: &Files, p: &PExpr<Mixture, String>) -> Json {
+    print_expr_to_yojson(files, &|m| mixture_to_json(files, m), &str_json, p)
+}
+
+fn pexpr_of_json(names: &Names, j: &Json) -> JResult<PExpr<Mixture, String>> {
+    print_expr_of_yojson(names, &|m| mixture_of_json(names, m), &to_string, j)
+}
+
+fn tokens_to_json(files: &Files, l: &[TokenDelta]) -> Json {
+    of_list(l, |(e, t)| of_pair(mix_expr_to_json(files, e), sa(files, t)))
+}
+
+fn tokens_of_json(names: &Names, j: &Json) -> JResult<Vec<TokenDelta>> {
+    to_list(j, |x| to_pair(x, |e| mix_expr_of_json(names, e), |t| sa_of(names, t)))
+}
+
+// ---------------------------------------------------------------------------
+// Init, rules, modifications
+// ---------------------------------------------------------------------------
+
+/// `Ast.init_to_json ~filenames mix_to_json JsonUtil.of_string`.
+pub fn init_to_json(files: &Files, i: &InitT<Mixture, String>) -> Json {
+    match i {
+        InitT::InitMix(m) => {
+            Json::List(vec![Json::str("mixture"), yojson_of_annoted(files, m, |m| mixture_to_json(files, m))])
+        }
+        InitT::InitTok(t) => Json::List(vec![Json::str("token"), of_list(t, |x| sa(files, x))]),
+    }
+}
+
+/// `Ast.init_of_json`.
+pub fn init_of_json(names: &Names, j: &Json) -> JResult<InitT<Mixture, String>> {
+    match j {
+        Json::List(l) if l.len() == 2 => match &l[0] {
+            Json::String(s) if s == "mixture" => {
+                Ok(InitT::InitMix(annoted_of_yojson(names, &l[1], |m| mixture_of_json(names, m))?))
+            }
+            Json::String(s) if s == "token" => Ok(InitT::InitTok(to_list(&l[1], |x| sa_of(names, x))?)),
+            _ => Err(type_error("Invalid Ast init statement", j)),
+        },
+        x => Err(type_error("Invalid Ast init statement", x)),
+    }
+}
+
+/// `Ast.arrow_notation_to_yojson`.
+pub fn arrow_notation_to_yojson(files: &Files, r: &ArrowNotation) -> Json {
+    smart_assoc(vec![
+        ("lhs", mixture_to_json(files, &r.lhs)),
+        ("rm_token", tokens_to_json(files, &r.rm_token)),
+        ("rhs", mixture_to_json(files, &r.rhs)),
+        ("add_token", tokens_to_json(files, &r.add_token)),
+    ])
+}
+
+/// `Ast.arrow_notation_of_yojson`.
+pub fn arrow_notation_of_yojson(names: &Names, j: &Json) -> JResult<ArrowNotation> {
+    match j {
+        Json::Assoc(l) if l.len() <= 4 => Ok(ArrowNotation {
+            lhs: mixture_of_json(names, member("lhs", j)?)?,
+            rm_token: tokens_of_json(names, member("rm_token", j)?)?,
+            rhs: mixture_of_json(names, member("rhs", j)?)?,
+            add_token: tokens_of_json(names, member("add_token", j)?)?,
+        }),
+        x => Err(type_error("Incorrect AST arrow_notation", x)),
+    }
+}
+
+/// `Ast.edit_notation_to_yojson`.
+pub fn edit_notation_to_yojson(files: &Files, r: &EditNotation) -> Json {
+    smart_assoc(vec![("mix", mixture_to_json(files, &r.mix)), ("delta_token", tokens_to_json(files, &r.delta_token))])
+}
+
+/// `Ast.edit_notation_of_yojson`.
+pub fn edit_notation_of_yojson(names: &Names, j: &Json) -> JResult<EditNotation> {
+    match j {
+        Json::Assoc(l) if l.len() < 3 => Ok(EditNotation {
+            mix: mixture_of_json(names, member("mix", j)?)?,
+            delta_token: tokens_of_json(names, member("delta_token", j)?)?,
+        }),
+        x => Err(type_error("Incorrect AST edit_notation", x)),
+    }
+}
+
+/// `Ast.rule_content_to_yojson`.
+pub fn rule_content_to_yojson(files: &Files, r: &RuleContent) -> Json {
+    match r {
+        RuleContent::Edit(r) => Json::List(vec![Json::str("edit"), edit_notation_to_yojson(files, r)]),
+        RuleContent::Arrow(r) => Json::List(vec![Json::str("arrow"), arrow_notation_to_yojson(files, r)]),
+    }
+}
+
+/// `Ast.rule_content_of_yojson`.
+pub fn rule_content_of_yojson(names: &Names, j: &Json) -> JResult<RuleContent> {
+    match j {
+        Json::List(l) if l.len() == 2 => match &l[0] {
+            Json::String(s) if s == "edit" => Ok(RuleContent::Edit(edit_notation_of_yojson(names, &l[1])?)),
+            Json::String(s) if s == "arrow" => Ok(RuleContent::Arrow(arrow_notation_of_yojson(names, &l[1])?)),
+            _ => Err(type_error("Incorrect AST rule content", j)),
+        },
+        x => Err(type_error("Incorrect AST rule content", x)),
+    }
+}
+
+fn rate_un_to_json(files: &Files, r: &Option<RateUn>) -> Json {
+    of_option(r, |(a, b)| of_pair(mix_expr_to_json(files, a), of_option(b, |b| mix_expr_to_json(files, b))))
+}
+
+fn rate_un_of_json(names: &Names, j: &Json) -> JResult<Option<RateUn>> {
+    to_option(j, |x| {
+        to_pair(x, |a| mix_expr_of_json(names, a), |b| to_option(b, |b| mix_expr_of_json(names, b)))
+    })
+}
+
+/// `Ast.rule_to_json`.
+pub fn rule_to_json(files: &Files, r: &Rule) -> Json {
+    smart_assoc(vec![
+        ("rewrite", rule_content_to_yojson(files, &r.rewrite)),
+        ("bidirectional", Json::Bool(r.bidirectional)),
+        ("k_def", mix_expr_to_json(files, &r.k_def)),
+        ("k_un", rate_un_to_json(files, &r.k_un)),
+        ("k_op", of_option(&r.k_op, |e| mix_expr_to_json(files, e))),
+        ("k_op_un", rate_un_to_json(files, &r.k_op_un)),
+    ])
+}
+
+/// `Ast.rule_of_json`.
+pub fn rule_of_json(names: &Names, j: &Json) -> JResult<Rule> {
+    match j {
+        Json::Assoc(l) if l.len() <= 6 => Ok(Rule {
+            rewrite: rule_content_of_yojson(names, member("rewrite", j)?)?,
+            bidirectional: to_json_bool(member("bidirectional", j)?)?,
+            k_def: mix_expr_of_json(names, member("k_def", j)?)?,
+            k_un: rate_un_of_json(names, member("k_un", j)?)?,
+            k_op: to_option(member("k_op", j)?, |e| mix_expr_of_json(names, e))?,
+            k_op_un: rate_un_of_json(names, member("k_op_un", j)?)?,
+        }),
+        x => Err(type_error("Incorrect AST rule", x)),
+    }
+}
+
+/// `Ast.modif_to_json filenames mix_to_json JsonUtil.of_string`.
+pub fn modif_to_json(files: &Files, m: &ParsingModif) -> Json {
+    let pl = |l: &[PExpr<Mixture, String>]| of_list(l, |p| pexpr_to_json(files, p));
+    let tagged = |tag: &str, l: &[PExpr<Mixture, String>]| {
+        let mut v = vec![Json::str(tag)];
+        v.extend(l.iter().map(|p| pexpr_to_json(files, p)));
+        Json::List(v)
+    };
+    let mix = |m: &Annoted<Mixture>| yojson_of_annoted(files, m, |m| mixture_to_json(files, m));
+    match m {
+        ModifExpr::Apply(alg, r) => Json::List(vec![
+            Json::str("APPLY"),
+            mix_expr_to_json(files, alg),
+            yojson_of_annoted(files, r, |r| rule_to_json(files, r)),
+        ]),
+        ModifExpr::Update(id, alg) => Json::List(vec![
+            Json::str("UPDATE"),
+            yojson_of_annoted(files, id, str_json),
+            mix_expr_to_json(files, alg),
+        ]),
+        ModifExpr::Stop(l) => tagged("STOP", l),
+        ModifExpr::Snapshot(raw, l) => tagged(if *raw { "RAW_SNAPSHOT" } else { "SNAPSHOT" }, l),
+        ModifExpr::Print(file, expr) => Json::List(vec![Json::str("PRINT"), pl(file), pl(expr)]),
+        ModifExpr::PlotEntry => Json::str("PLOTENTRY"),
+        ModifExpr::CflowLabel(b, id) => Json::List(vec![Json::str("CFLOWLABEL"), Json::Bool(*b), sa(files, id)]),
+        ModifExpr::CflowMix(b, m) => Json::List(vec![Json::str("CFLOW"), Json::Bool(*b), mix(m)]),
+        ModifExpr::Din(k, file) => Json::List(vec![Json::str("DIN"), k.to_yojson(), pl(file)]),
+        ModifExpr::DinOff(file) => tagged("DINOFF", file),
+        ModifExpr::SpeciesOf(b, l, m) => Json::List(vec![Json::str("SPECIES_OF"), Json::Bool(*b), pl(l), mix(m)]),
+    }
+}
+
+/// `Ast.modif_of_json`.
+pub fn modif_of_json(names: &Names, j: &Json) -> JResult<ParsingModif> {
+    let bad = || type_error("Invalid modification", j);
+    let pl = |x: &Json| to_list(x, |p| pexpr_of_json(names, p));
+    let pm = |l: &[Json]| l.iter().map(|p| pexpr_of_json(names, p)).collect::<JResult<Vec<_>>>();
+    let mix = |x: &Json| annoted_of_yojson(names, x, |m| mixture_of_json(names, m));
+    match j {
+        Json::String(s) if s == "PLOTENTRY" => Ok(ModifExpr::PlotEntry),
+        Json::List(l) => {
+            let Some(Json::String(tag)) = l.first() else { return Err(bad()) };
+            match (tag.as_str(), &l[1..]) {
+                ("APPLY", [alg, r]) => Ok(ModifExpr::Apply(
+                    mix_expr_of_json(names, alg)?,
+                    annoted_of_yojson(names, r, |r| rule_of_json(names, r))?,
+                )),
+                ("UPDATE", [id, alg]) => {
+                    Ok(ModifExpr::Update(annoted_of_yojson(names, id, to_string)?, mix_expr_of_json(names, alg)?))
+                }
+                ("STOP", rest) => Ok(ModifExpr::Stop(pm(rest)?)),
+                ("SNAPSHOT", rest) => Ok(ModifExpr::Snapshot(false, pm(rest)?)),
+                ("RAW_SNAPSHOT", rest) => Ok(ModifExpr::Snapshot(true, pm(rest)?)),
+                ("PRINT", [file, expr]) => Ok(ModifExpr::Print(pl(file)?, pl(expr)?)),
+                ("CFLOWLABEL", [Json::Bool(b), id]) => Ok(ModifExpr::CflowLabel(*b, sa_of(names, id)?)),
+                ("CFLOW", [Json::Bool(b), m]) => Ok(ModifExpr::CflowMix(*b, mix(m)?)),
+                ("DIN", [k, file]) => Ok(ModifExpr::Din(DinKind::of_yojson(k)?, pl(file)?)),
+                ("DINOFF", rest) => Ok(ModifExpr::DinOff(pm(rest)?)),
+                ("SPECIES_OF", [Json::Bool(b), file, m]) => {
+                    Ok(ModifExpr::SpeciesOf(*b, pl(file)?, mix(m)?))
+                }
+                _ => Err(bad()),
+            }
+        }
+        _ => Err(bad()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// compil
+// ---------------------------------------------------------------------------
+
+fn perturbation_to_json(files: &Files, p: &ParsingPerturbation) -> Json {
+    yojson_of_annoted(files, p, |(alarm, pre, modif, post)| {
+        Json::List(vec![
+            of_option(alarm, |n| n.to_yojson()),
+            of_option(pre, |b| mix_bool_to_json(files, b)),
+            of_list(modif, |m| modif_to_json(files, m)),
+            of_option(post, |b| mix_bool_to_json(files, b)),
+        ])
+    })
+}
+
+fn perturbation_of_json(names: &Names, j: &Json) -> JResult<ParsingPerturbation> {
+    annoted_of_yojson(names, j, |x| match x {
+        Json::List(l) if l.len() == 4 => Ok((
+            to_option(&l[0], Nbr::of_yojson)?,
+            to_option(&l[1], |b| mix_bool_of_json(names, b))?,
+            to_list(&l[2], |m| modif_of_json(names, m))?,
+            to_option(&l[3], |b| mix_bool_of_json(names, b))?,
+        )),
+        x => Err(type_error("Not a perturbation", x)),
+    })
+}
+
+fn sa_triple_to_json(files: &Files, (a, b, c): &(Annoted<String>, Annoted<String>, Annoted<String>)) -> Json {
+    of_triple(sa(files, a), sa(files, b), sa(files, c))
+}
+
+type SaTriple = (Annoted<String>, Annoted<String>, Annoted<String>);
+
+fn sa_triple_of_json(names: &Names, j: &Json) -> JResult<SaTriple> {
+    to_triple(j, |a| sa_of(names, a), |b| sa_of(names, b), |c| sa_of(names, c))
+}
+
+/// The writer's file index of a compil: `"" :: c.filenames`.
+pub fn compil_files(c: &ParsingCompil) -> Vec<String> {
+    let mut files = vec![String::new()];
+    files.extend(c.filenames.iter().cloned());
+    files
+}
+
+/// `Ast.compil_to_json`.
+pub fn compil_to_json(c: &ParsingCompil) -> Json {
+    let files = compil_files(c);
+    let files = files.as_slice();
+    Json::assoc(vec![
+        ("filenames", of_list(files, str_json)),
+        ("signatures", of_list(&c.signatures, |a| agent_sig_to_json(files, a))),
+        ("tokens", of_list(&c.tokens, |t| sa(files, t))),
+        ("variables", of_list(&c.variables, |(n, e)| of_pair(sa(files, n), mix_expr_to_json(files, e)))),
+        (
+            "rules",
+            of_list(&c.rules, |(label, guard, r)| {
+                of_triple(
+                    of_option(label, |l| sa(files, l)),
+                    string_guard_option_to_json(files, guard),
+                    yojson_of_annoted(files, r, |r| rule_to_json(files, r)),
+                )
+            }),
+        ),
+        ("observables", of_list(&c.observables, |e| mix_expr_to_json(files, e))),
+        (
+            "init",
+            of_list(&c.init, |(guard, e, i)| {
+                of_triple(string_guard_option_to_json(files, guard), mix_expr_to_json(files, e), init_to_json(files, i))
+            }),
+        ),
+        ("perturbations", of_list(&c.perturbations, |p| perturbation_to_json(files, p))),
+        (
+            "configurations",
+            of_list(&c.configurations, |(n, l)| of_pair(sa(files, n), of_list(l, |x| sa(files, x)))),
+        ),
+        ("guard_param_values", of_map(&c.guard_param_values, str_json, |b| of_bool(*b))),
+        ("conflicts", of_list(&c.conflicts, |t| sa_triple_to_json(files, t))),
+        ("sequential_bonds", of_list(&c.sequential_bonds, |t| sa_triple_to_json(files, t))),
+    ])
+}
+
+/// `Ast.compil_of_json`.
+pub fn compil_of_json(j: &Json) -> JResult<ParsingCompil> {
+    const NF: &str = "Incorrect AST";
+    let Json::Assoc(l) = j else { return Err(type_error(NF, j)) };
+    if l.len() != 12 {
+        return Err(type_error(NF, j));
+    }
+    let get = |k: &str| assoc_or(l, k, NF, j);
+    let names: Vec<Rc<str>> = to_array(get("filenames")?, |x| to_string(x).map(|s| Rc::from(s.as_str())))?;
+    let names = names.as_slice();
+    let Some((_, rest)) = names.split_first() else { return Err("Failure(\"tl\")".to_string()) };
+    Ok(Compil {
+        filenames: rest.iter().map(|s| s.to_string()).collect(),
+        signatures: to_list(get("signatures")?, |a| agent_sig_of_json(names, a))?,
+        tokens: to_list(get("tokens")?, |t| sa_of(names, t))?,
+        variables: to_list(get("variables")?, |x| to_pair(x, |n| sa_of(names, n), |e| mix_expr_of_json(names, e)))?,
+        rules: to_list(get("rules")?, |x| {
+            to_triple(
+                x,
+                |lab| to_option(lab, |s| sa_of(names, s)),
+                |g| string_guard_option_of_json(names, g),
+                |r| annoted_of_yojson(names, r, |r| rule_of_json(names, r)),
+            )
+        })?,
+        observables: to_list(get("observables")?, |e| mix_expr_of_json(names, e))?,
+        init: to_list(get("init")?, |x| {
+            to_triple(
+                x,
+                |g| string_guard_option_of_json(names, g),
+                |e| mix_expr_of_json(names, e),
+                |i| init_of_json(names, i),
+            )
+        })?,
+        perturbations: to_list(get("perturbations")?, |p| perturbation_of_json(names, p))?,
+        configurations: to_list(get("configurations")?, |x| {
+            to_pair(x, |n| sa_of(names, n), |v| to_list(v, |s| sa_of(names, s)))
+        })?,
+        volumes: Vec::new(),
+        guard_param_values: to_map(get("guard_param_values")?, to_string, to_bool)?,
+        conflicts: to_list(get("conflicts")?, |t| sa_triple_of_json(names, t))?,
+        sequential_bonds: to_list(get("sequential_bonds")?, |t| sa_triple_of_json(names, t))?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kappa_ds::loc::Position;
+
+    fn loc(f: &str, l: i64, c1: i64, c2: i64) -> Loc {
+        Loc { file: Rc::from(f), from: Position { line: l, chr: c1 }, to: Position { line: l, chr: c2 } }
+    }
+
+    #[test]
+    fn port_and_agent_roundtrip() {
+        let files: Vec<String> = vec!["".into(), "m.ka".into()];
+        let names: Vec<Rc<str>> = files.iter().map(|s| Rc::from(s.as_str())).collect();
+        let l = || loc("m.ka", 1, 0, 3);
+        let p = Port {
+            port_name: ("x".into(), l()),
+            port_int: vec![(Some("u".into()), l()), (None, Loc::dummy())],
+            port_int_mod: Some(("p".into(), l())),
+            port_link: vec![
+                (Link::LnkValue(1, ()), l()),
+                (Link::LnkAny, l()),
+                (Link::LnkType(("s".into(), l()), ("B".into(), l())), l()),
+            ],
+            port_link_mod: Some(None),
+        };
+        let c = Counter {
+            counter_name: ("c".into(), l()),
+            counter_test: Some((CounterTest::Cvar("v".into()), l())),
+            counter_delta: (2, l()),
+        };
+        let a: Agent = ParametricAgent::Present(("A".into(), l()), vec![Site::Port(p), Site::Counter(c)], AgentMod::Erase);
+        let j = agent_to_json(&files, &a);
+        assert_eq!(agent_of_json(&names, &j).unwrap(), a);
+        let bare: Agent = ParametricAgent::Present(("A".into(), l()), vec![], AgentMod::NoMod);
+        let j = agent_to_json(&files, &bare);
+        assert_eq!(j.to_compact_string(), r#"{"name":{"val":"A","loc":{"file":1,"bline":1,"bchr":0,"echr":3}},"mod":"no_mod"}"#);
+        assert_eq!(agent_of_json(&names, &j).unwrap(), bare);
+        let s: AgentSig = ParametricAgent::Present(
+            ("A".into(), l()),
+            vec![Site::Counter(counter_sig_of_counter(&Counter {
+                counter_name: ("c".into(), l()),
+                counter_test: Some((CounterTest::Ceq(1), l())),
+                counter_delta: (5, l()),
+            }))],
+            AgentMod::NoMod,
+        );
+        assert_eq!(agent_sig_of_json(&names, &agent_sig_to_json(&files, &s)).unwrap(), s);
+    }
+
+    #[test]
+    fn empty_compil_json() {
+        let c = empty_compil();
+        let j = compil_to_json(&c);
+        assert_eq!(
+            j.to_compact_string(),
+            r#"{"filenames":[""],"signatures":[],"tokens":[],"variables":[],"rules":[],"observables":[],"init":[],"perturbations":[],"configurations":[],"guard_param_values":[],"conflicts":[],"sequential_bonds":[]}"#
+        );
+        assert_eq!(compil_of_json(&j).unwrap(), c);
+    }
+}
