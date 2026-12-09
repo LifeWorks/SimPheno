@@ -209,6 +209,169 @@ let model_extra_json ~filenames env =
       "counters_info", Counters_info.to_yojson ~filenames (Model.counters_info env);
     ]
 
+
+(* ---- Phase 4a: runtime site graph (Edges, Matching, Roots/Instances, Counter, Expr) ---- *)
+
+let compile_env v4 files =
+  let ast =
+    List.fold_left
+      (fun compil file ->
+        let ic = open_in_bin file in
+        let lexbuf = Lexing.from_channel ic in
+        lexbuf.Lexing.lex_curr_p <- { lexbuf.Lexing.lex_curr_p with Lexing.pos_fname = file };
+        let compil = { compil with Ast.filenames = file :: compil.Ast.filenames } in
+        let out =
+          if v4 then (
+            let out, err = Klexer4.model lexbuf in
+            (match err with e :: _ -> raise (ExceptionDefn.Syntax_Error e) | [] -> ());
+            Cst.append_to_ast_compil out compil
+          ) else
+            KappaParser.start_rule KappaLexer.token lexbuf compil
+        in
+        close_in ic;
+        out)
+      Ast.empty_compil files
+  in
+  let syntax_version = if v4 then Ast.V4 else Ast.V3 in
+  let _conf = Configuration.parse ast.Ast.configurations in
+  let warning ~pos:_ _ = () in
+  let d = LKappa_compiler.compil_of_ast ~warning ~debug_mode:false ~syntax_version ~var_overwrite:[] ast in
+  let env, _, _ =
+    Eval.compile ~outputs:(fun _ -> ()) ~pause:(fun f -> f ()) ~return:(fun x -> x) ~debug_mode:false
+      ~sharing:Pattern.Compatible_patterns ~compile_mode_on:false d.LKappa_compiler.agents_sig
+      d.LKappa_compiler.counters_info d.LKappa_compiler.token_names d.LKappa_compiler.contact_map
+      d.LKappa_compiler.result
+  in
+  env
+
+let sg_exn = function
+  | Invalid_argument s -> `List [ `String "Invalid_argument"; `String s ]
+  | Failure s -> `List [ `String "Failure"; `String s ]
+  | Assert_failure _ -> `List [ `String "Assert_failure" ]
+  | Not_found -> `List [ `String "Not_found" ]
+  | ExceptionDefn.Internal_Error (m, _) -> `List [ `String "Internal_Error"; `String (esc_bytes m) ]
+  | ExceptionDefn.Malformed_Decl (m, _) -> `List [ `String "Malformed_Decl"; `String (esc_bytes m) ]
+  | Renaming.Undefined -> `List [ `String "Undefined" ]
+  | Renaming.Clashing -> `List [ `String "Clashing" ]
+  | Division_by_zero -> `List [ `String "Division_by_zero" ]
+  | e -> `List [ `String "exn"; `String (esc_bytes (Printexc.to_string e)) ]
+
+let j_int_opt = function None -> `Null | Some i -> `Int i
+let j_pair (a, b) = `List [ `Int a; `Int b ]
+let j_agent (a, t) = j_pair (a, t)
+let j_ints l = `List (List.map (fun x -> `Int x) l)
+let j_coll c = j_ints (IntCollection.fold (fun x acc -> x :: acc) c [])
+let j_renaming r = `List (List.map j_pair (Renaming.to_list r))
+let pid (i : int) : Pattern.id = Pattern.id_of_yojson (`Int i)
+let ipid (p : Pattern.id) : int = match Pattern.id_to_yojson p with `Int i -> i | _ -> assert false
+
+(* SetMap Set shape: Node (l, v, r, h, size), pre-order (value, height) *)
+let intset_shape (t : Mods.IntSet.t) =
+  let rec go acc o =
+    if Obj.is_int o then acc
+    else (
+      let v : int = Obj.obj (Obj.field o 1) in
+      let h : int = Obj.obj (Obj.field o 3) in
+      go (go (`List [ `Int v; `Int h ] :: acc) (Obj.field o 0)) (Obj.field o 2))
+  in
+  `List (List.rev (go [] (Obj.repr t)))
+
+let j_path p =
+  `List (List.map (fun ((a, s), (b, t)) -> `List [ `List [ j_agent a; `Int s ]; `List [ j_agent b; `Int t ] ]) p)
+
+let path_of_json j =
+  List.map
+    (fun st ->
+      match Yojson.Basic.Util.to_list st with
+      | [ `List [ `List [ `Int a; `Int ta ]; `Int s ]; `List [ `List [ `Int b; `Int tb ]; `Int t ] ] ->
+        ((a, ta), s), ((b, tb), t)
+      | _ -> failwith "path")
+    (Yojson.Basic.Util.to_list j)
+
+let agents_of_json j =
+  List.map
+    (fun x -> match Yojson.Basic.Util.to_list x with [ `Int a; `Int t ] -> a, t | _ -> failwith "agent")
+    (Yojson.Basic.Util.to_list j)
+
+let j_conc_arrow = function
+  | Navigation.ToNothing -> `Null
+  | Navigation.ToInternal i -> `Int i
+  | Navigation.ToNode (a, s) -> `List [ `Int a; `Int s ]
+
+let j_matching ~domain ccs (m : Matching.t) =
+  let (map, co) : Renaming.t Mods.IntMap.t * Mods.IntSet.t = Obj.magic m in
+  `List
+    [
+      `List (List.map (fun (i, r) -> `List [ `Int i; j_renaming r ]) (Mods.IntMap.bindings map));
+      intset_shape co;
+      `List
+        (Array.to_list
+           (Array.map (fun l -> `List (List.map j_agent l)) (Matching.elements_with_types domain ccs m)));
+    ]
+
+let j_nbr = function
+  | Nbr.I i -> `List [ `String "I"; `Int i ]
+  | Nbr.I64 i -> `List [ `String "I64"; `String (Int64.to_string i) ]
+  | Nbr.F f -> `List [ `String "F"; fbits f ]
+
+let nbr_of_json j =
+  match Yojson.Basic.Util.to_list j with
+  | [ `String "I"; `Int i ] -> Nbr.I i
+  | [ `String "I64"; `String s ] -> Nbr.I64 (Int64.of_string s)
+  | [ `String "F"; f ] -> Nbr.F (to_float f)
+  | _ -> failwith "nbr"
+
+let counter_of_json j =
+  let o k = field k j in
+  let fo k = match o k with `Null -> None | x -> Some (to_float x) in
+  let io k = match o k with `Null -> None | x -> Some (to_int x) in
+  let plot_period =
+    match Yojson.Basic.Util.to_list (o "plot_period") with
+    | [ `String "DE"; `Int e ] -> Configuration.DE e
+    | [ `String "DT"; f ] -> Configuration.DT (to_float f)
+    | _ -> failwith "plot_period"
+  in
+  Counter.create ?init_t:(fo "init_t") ?init_e:(io "init_e") ?max_time:(fo "max_time") ?max_event:(io "max_event")
+    ~plot_period ~nb_rules:(to_int (o "nb_rules")) ()
+
+let counter_op c op =
+  let fo = function `Null -> None | x -> Some (to_float x) in
+  let jfo = function None -> `Null | Some f -> fbits f in
+  let jinfo i =
+    `List [ `Int i.Trace.Simulation_info.story_id; fbits i.Trace.Simulation_info.story_time;
+            `Int i.Trace.Simulation_info.story_event ]
+  in
+  match op with
+  | `List [ `String "advance"; dt ] -> `Bool (Counter.one_time_advance c (to_float dt))
+  | `List [ `String "constructive"; `Int r ] -> `Bool (Counter.one_constructive_event ~rule_id:r c)
+  | `List [ `String "clash"; `Int r ] -> `Bool (Counter.one_clashing_instance_event ~rule_id:r c)
+  | `List [ `String "no_unary"; `Int r ] -> `Bool (Counter.one_no_more_unary_event ~rule_id:r c)
+  | `List [ `String "no_binary"; `Int r ] -> `Bool (Counter.one_no_more_binary_event ~rule_id:r c)
+  | `List [ `String "correction"; x ] ->
+    `Bool (Counter.one_time_correction_event ?ti:(match x with `Null -> None | x -> Some (nbr_of_json x)) c)
+  | `List [ `String "blocked" ] -> `Bool (Counter.one_blocked_event c)
+  | `List [ `String "inc_stories" ] -> Counter.inc_stories c; `Null
+  | `List [ `String "next_story" ] -> jinfo (Counter.next_story c)
+  | `List [ `String "fill"; dt ] ->
+    let l = ref [] in
+    Counter.fill ~outputs:(fun c' t -> l := `List [ fbits t; fbits (Counter.current_time c') ] :: !l) c ~dt:(to_float dt);
+    `List (List.rev !l)
+  | `List [ `String "set_max_time"; x ] -> Counter.set_max_time c (fo x); `Null
+  | `List [ `String "set_max_events"; x ] ->
+    Counter.set_max_events c (match x with `Null -> None | x -> Some (to_int x)); `Null
+  | `List [ `String "reinit" ] -> Counter.reinitialize c; `Null
+  | `List [ `String "state" ] ->
+    `List
+      [ fbits (Counter.current_time c); `Int (Counter.current_event c); `Int (Counter.current_story c);
+        `Int (Counter.nb_null_event c); `Int (Counter.consecutive_blocked c); jfo (Counter.time_ratio c);
+        jfo (Counter.event_ratio c); j_int_opt (Counter.tracked_events c);
+        `Bool (Counter.positive_plot_period c); jinfo (Counter.current_simulation_info c);
+        jinfo (Counter.next_step_simulation_info c);
+        `String (Counter.Efficiency.string_of_t (Counter.get_efficiency c));
+        `String (Format.asprintf "%a" Counter.print_efficiency c) ]
+  | `List [ `String "consecutive"; `Int r ] -> `Int (Counter.consecutive_null_event ~rule_id:r c)
+  | _ -> failwith "unknown counter op"
+
 let handle req =
   match field "cmd" req with
   | `String "random" ->
@@ -997,6 +1160,264 @@ let handle req =
          ]
      with e -> out := [ "error", exn_json e ]);
     `Assoc (("results", `List (List.rev !results)) :: !out)
+  | `String "counter" ->
+    let c = counter_of_json (field "counter" req) in
+    let res =
+      List.map
+        (fun op -> try `List [ counter_op c op ] with e -> `List [ `Null; sg_exn e ])
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    `Assoc [ "results", `List res ]
+  | `String "sitegraph" ->
+    (* one interpreter for Edges, Matching, Instances and Expr_interpreter ops *)
+    let env =
+      match field "files" req with
+      | `List _ ->
+        Some (compile_env (to_int (field "syntax" req) = 4)
+                (List.map Yojson.Basic.Util.to_string (Yojson.Basic.Util.to_list (field "files" req))))
+      | _ -> None
+    in
+    let sigs =
+      match env with
+      | Some e -> Model.signatures e
+      | None -> Signature.of_json (Yojson.Basic.from_string (Yojson.Basic.Util.to_string (field "sig" req)))
+    in
+    let rs = Random.State.make (seed_of (field "seed" req)) in
+    let g = ref (Edges.empty ~with_connected_components:(Yojson.Basic.Util.to_bool (field "ccs" req))) in
+    let get_env () = match env with Some e -> e | None -> failwith "no model" in
+    let insts = lazy (Instances.empty (get_env ())) in
+    let unary = lazy (Model.unary_patterns (get_env ())) in
+    let mod_conn : Roots.mod_ccs_cache = Hashtbl.create 32 in
+    let last_change = ref `None in
+    let counter = ref (Counter.create ~plot_period:(Configuration.DE 1) ~nb_rules:1 ()) in
+    let tokens = ref [||] in
+    let i = to_int in
+    let domain () = Model.domain (get_env ()) in
+    let do_op op =
+      match Yojson.Basic.Util.to_list op with
+      | [ `String "add_agent"; ty ] -> let id, g' = Edges.add_agent sigs (i ty) !g in g := g'; `Int id
+      | [ `String "add_agent"; ty; id ] -> let id, g' = Edges.add_agent ~id:(i id) sigs (i ty) !g in g := g'; `Int id
+      | [ `String "add_free"; a; s ] -> g := Edges.add_free (i a) (i s) !g; `Null
+      | [ `String "add_internal"; a; s; v ] -> g := Edges.add_internal (i a) (i s) (i v) !g; `Null
+      | [ `String "add_link"; a; ta; s; b; tb; t ] ->
+        let g', o = Edges.add_link (i a, i ta) (i s) (i b, i tb) (i t) !g in
+        g := g'; last_change := `Merge o; (match o with None -> `Null | Some p -> j_pair p)
+      | [ `String "remove_agent"; a ] -> g := Edges.remove_agent (i a) !g; `Null
+      | [ `String "remove_free"; a; s ] -> g := Edges.remove_free (i a) (i s) !g; `Null
+      | [ `String "remove_internal"; a; s ] -> let v, g' = Edges.remove_internal (i a) (i s) !g in g := g'; `Int v
+      | [ `String "remove_link"; a; s; b; t ] ->
+        let g', o = Edges.remove_link (i a) (i s) (i b) (i t) !g in
+        g := g'; last_change := `Split o; (match o with None -> `Null | Some p -> j_pair p)
+      | [ `String "is_agent"; a; t ] -> `Bool (Edges.is_agent (i a, i t) !g)
+      | [ `String "is_agent_id"; a ] -> `Bool (Edges.is_agent_id (i a) !g)
+      | [ `String "is_free"; a; s ] -> `Bool (Edges.is_free (i a) (i s) !g)
+      | [ `String "is_internal"; v; a; s ] -> `Bool (Edges.is_internal (i v) (i a) (i s) !g)
+      | [ `String "link_exists"; a; s; b; t ] -> `Bool (Edges.link_exists (i a) (i s) (i b) (i t) !g)
+      | [ `String "exists_fresh"; a; s; ty; t ] -> j_int_opt (Edges.exists_fresh (i a) (i s) (i ty) (i t) !g)
+      | [ `String "link_destination"; a; s ] ->
+        (match Edges.link_destination (i a) (i s) !g with
+         | None -> `Null | Some (ag, s') -> `List [ j_agent ag; `Int s' ])
+      | [ `String "get_internal"; a; s ] -> `Int (Edges.get_internal (i a) (i s) !g)
+      | [ `String "get_sites"; a ] -> `Int (Edges.get_sites (i a) !g)
+      | [ `String "get_sort"; a ] -> `Int (Edges.get_sort (i a) !g)
+      | [ `String "get_cc"; a ] -> j_int_opt (Edges.get_connected_component (i a) !g)
+      | [ `String "same_cc"; a; b ] -> `Bool (Edges.in_same_connected_component (i a) (i b) !g)
+      | [ `String "neighbors"; a ] ->
+        let l = ref [] in Edges.iter_neighbors (fun x -> l := j_agent x :: !l) (i a) !g; `List (List.rev !l)
+      | [ `String "all_agents"; t ] ->
+        let t = i t in j_coll (Edges.all_agents_where (fun (_, ty) -> t < 0 || ty = t) !g)
+      | [ `String "stats" ] -> `Int (Edges.stats !g).Edges.nb_agents
+      | [ `String "species"; r ] ->
+        `String (User_graph.string_of_connected_component (Edges.species ~debug_mode:false sigs (i r) !g))
+      | [ `String "snapshot"; `Bool raw ] ->
+        `List
+          (List.map
+             (fun (n, cc) -> `List [ `Int n; `String (User_graph.string_of_connected_component cc) ])
+             (Edges.build_user_snapshot ~debug_mode:false ~raw sigs !g))
+      | [ `String "are_connected"; d; x; y ] ->
+        let max_distance = match d with `Null -> None | d -> Some (i d) in
+        (match Edges.are_connected ?max_distance !g (agents_of_json x) (agents_of_json y) with
+         | None -> `Null | Some p -> j_path p)
+      | [ `String "is_valid_path"; p ] -> `Bool (Edges.is_valid_path (path_of_json p) !g)
+      (* matching *)
+      | [ `String "roots_of"; cc ] -> j_coll (Matching.roots_of ~debug_mode:false (domain ()) !g (pid (i cc)))
+      | [ `String "reconstruct_renaming"; cc; r ] ->
+        j_renaming (Matching.reconstruct_renaming ~debug_mode:false (domain ()) !g (pid (i cc)) (i r))
+      | [ `String "is_root_of"; a; t; cc ] -> `Bool (Matching.is_root_of ~debug_mode:false (domain ()) !g (i a, i t) (pid (i cc)))
+      | [ `String "concretize"; a; t; cc ] ->
+        (match Navigation.concretize ~debug_mode:false (i a, i t) !g (Pattern.Env.to_navigation (domain ()) (pid (i cc))) with
+         | None -> `Null
+         | Some l -> `List (List.map (fun ((x, s), ar) -> `List [ `List [ `Int x; `Int s ]; j_conc_arrow ar ]) l))
+      | [ `String "check_edges"; cc; a; t ] ->
+        (* concretize then Navigation.check_edge on every abstract step with the
+           renaming built by imperative_edge_is_valid *)
+        let nav = Pattern.Env.to_navigation (domain ()) (pid (i cc)) in
+        let inj = Renaming.empty () in
+        let root = ref (Some (i a, i t)) in
+        `List
+          (List.map
+             (fun st ->
+               let ok = Navigation.imperative_edge_is_valid ~debug_mode:false ?root:!root inj !g st in
+               root := None;
+               `List [ `Bool ok; j_renaming inj ])
+             nav)
+      | [ `String "obs_sweep" ] ->
+        let dom = domain () in
+        let acc = ref (([], Operator.DepSet.empty), Matching.empty_cache) in
+        let ags = IntCollection.fold (fun x acc -> x :: acc) (Edges.all_agents_where (fun _ -> true) !g) [] in
+        let err = ref `Null in
+        (try
+           List.iter
+             (fun a ->
+               let node = a, Edges.get_sort a !g in
+               acc := Matching.observables_from_agent dom !g !acc node;
+               for s = 0 to Edges.get_sites a !g - 1 do
+                 (match Edges.link_destination a s !g with
+                  | Some (n', s') -> acc := Matching.observables_from_link ~debug_mode:false dom !g !acc node s n' s'
+                  | None -> acc := Matching.observables_from_free ~debug_mode:false dom !g !acc node s);
+                 match Edges.get_internal a s !g with
+                 | v -> acc := Matching.observables_from_internal ~debug_mode:false dom !g !acc node s v
+                 | exception Failure _ -> ()
+               done)
+             ags
+         with e -> err := sg_exn e);
+        let (obs, deps), _ = !acc in
+        `List
+          [ `List (List.map (fun (p, (r, t)) -> `List [ `Int (ipid p); `Int r; `Int t ]) obs);
+            Operator.depset_to_yojson deps; !err ]
+      | [ `String "rule_instances"; r; lim ] ->
+        let dom = domain () in
+        let rule = Model.get_rule (get_env ()) (i r) in
+        let ccs = rule.Primitives.connected_components in
+        let roots = Array.map (fun cc -> IntCollection.fold (fun x acc -> x :: acc) (Matching.roots_of ~debug_mode:false dom !g cc) []) ccs in
+        let out = ref [] and n = ref 0 in
+        let rec go k m acc =
+          if !n < i lim then
+            if k = Array.length ccs then (
+              incr n;
+              out := `List [ j_ints (List.rev acc);
+                             (match m with None -> `Null | Some m -> j_matching ~domain:dom ccs m) ] :: !out)
+            else
+              List.iter
+                (fun root ->
+                  let m' =
+                    match m with
+                    | None -> None
+                    | Some m -> Matching.reconstruct ~debug_mode:false dom !g m k ccs.(k) root
+                  in
+                  go (k + 1) m' (root :: acc))
+                roots.(k)
+        in
+        go 0 (Some Matching.empty) [];
+        `List (List.rev !out)
+      (* roots / instances *)
+      | [ `String "incorporate"; cc ] ->
+        let cc = pid (i cc) in
+        Instances.incorporate_extra_pattern (Lazy.force insts) cc (Matching.roots_of ~debug_mode:false (domain ()) !g cc); `Null
+      | [ `String "update_roots"; `Bool add; p; r ] ->
+        Instances.update_roots (Lazy.force insts) add (Lazy.force unary) !g mod_conn (pid (i p)) (i r); `Null
+      | [ `String "apply_last" ] ->
+        (match !last_change with
+         | `None -> ()
+         | `Merge o -> Instances.merge_cc (Lazy.force insts) ~mod_connectivity_store:mod_conn o
+         | `Split o -> Instances.break_apart_cc (Lazy.force insts) !g ~mod_connectivity_store:mod_conn o);
+        `Null
+      | [ `String "merge_cc"; a; b ] -> Instances.merge_cc (Lazy.force insts) ~mod_connectivity_store:mod_conn (Some (i a, i b)); `Null
+      | [ `String "break_apart"; a; b ] ->
+        Instances.break_apart_cc (Lazy.force insts) !g ~mod_connectivity_store:mod_conn (Some (i a, i b)); `Null
+      | [ `String "is_valid"; p; r ] -> `Bool (Instances.is_valid (Lazy.force insts) (pid (i p)) (i r))
+      | [ `String "number"; `List ps ] ->
+        `Int (Instances.number_of_instances (Lazy.force insts) (Array.of_list (List.map (fun p -> pid (i p)) ps)))
+      | [ `String "unary_count"; p1; p2; cc ] ->
+        `Int (Instances.number_of_unary_instances_in_cc (Lazy.force insts) (pid (i p1), pid (i p2)) (i cc))
+      | [ `String "pick_unary"; p1; p2; cc ] ->
+        j_pair (Instances.pick_unary_instance_in_cc (Lazy.force insts) rs (pid (i p1), pid (i p2)) (i cc))
+      | [ `String "fold_picked"; `List ps ] ->
+        (match
+           Instances.fold_picked_instance (Lazy.force insts) rs (Array.of_list (List.map (fun p -> pid (i p)) ps))
+             ~init:[] (fun k p r acc -> Some (`List [ `Int k; `Int (ipid p); `Int r ] :: acc))
+         with
+         | None -> `Null | Some l -> `List (List.rev l))
+      | [ `String "fold_instances"; `List ps; ex ] ->
+        let excp = match ex with `List [ p; r ] -> Some (pid (i p), i r) | _ -> None in
+        let l =
+          Instances.fold_instances ?excp (Lazy.force insts) (Array.of_list (List.map (fun p -> pid (i p)) ps))
+            ~init:[] (fun tab acc -> j_ints (Array.to_list tab) :: acc)
+        in
+        `List (List.rev l)
+      | [ `String "fold_unary"; p1; p2 ] ->
+        `List (List.rev (Instances.fold_unary_instances (Lazy.force insts) (pid (i p1), pid (i p2)) ~init:[]
+                           (fun pr acc -> j_pair pr :: acc)))
+      | [ `String "of_pattern"; p ] ->
+        let r : Roots.t = Obj.obj (Obj.field (Obj.repr (Lazy.force insts)) 0) in
+        j_coll (Roots.of_pattern (pid (i p)) r)
+      | [ `String "of_unary"; p ] ->
+        let r : Roots.t = Obj.obj (Obj.field (Obj.repr (Lazy.force insts)) 0) in
+        `List (List.map (fun (cc, s) -> `List [ `Int cc; intset_shape s ]) (Mods.IntMap.bindings (Roots.of_unary_pattern (pid (i p)) r)))
+      | [ `String "mod_conn" ] -> j_ints (List.rev (Hashtbl.fold (fun k () acc -> k :: acc) mod_conn []))
+      | [ `String "rng" ] -> `String (Lockstep.rng_fingerprint rs)
+      (* expressions *)
+      | [ `String "set_counter"; c ] -> counter := counter_of_json c; `Null
+      | [ `String "counter_op"; o ] -> counter_op !counter o
+      | [ `String "set_tokens"; `List l ] -> tokens := Array.of_list (List.map nbr_of_json l); `Null
+      | [ `String "eval_all"; t ] ->
+        let e = get_env () in
+        let time = match t with `Null -> None | t -> Some (to_float t) in
+        let get_mix l =
+          Nbr.I (List.fold_left (fun ac x -> ac + Instances.number_of_instances (Lazy.force insts) x) 0 l)
+        in
+        let get_tok k = !tokens.(k) in
+        let ev x = try j_nbr (Expr_interpreter.value_alg !counter ?time ~get_alg:(Model.get_alg e) ~get_mix ~get_tok x)
+          with ex -> sg_exn ex in
+        let evb x = try `Bool (Expr_interpreter.value_bool !counter ?time ~get_alg:(Model.get_alg e) ~get_mix ~get_tok x)
+          with ex -> sg_exn ex in
+        `List
+          [ `List (List.init (Model.nb_algs e) (fun k -> ev (Model.get_alg e k)));
+            `List (Array.to_list (Array.map (fun (x, _) -> ev x) (Model.get_obs e)));
+            `List (Array.to_list (Array.map (fun r -> ev (fst r.Primitives.rate)) (Model.get_rules e)));
+            `List (List.init (Model.nb_perturbations e) (fun k ->
+                     let p = Model.get_perturbation e k in
+                     `List [ evb (fst p.Primitives.precondition); evb (fst p.Primitives.repeat) ])) ]
+      | _ -> failwith "unknown sitegraph op"
+    in
+    let res =
+      List.map
+        (fun op ->
+          let r = try `List [ do_op op ] with e -> sg_exn e in
+          `List [ r; `String (Edges.lockstep_hash !g) ])
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    `Assoc [ "results", `List res ]
+  | `String "intset2" ->
+    let rs = Random.State.make (seed_of (field "seed" req)) in
+    let m = Array.make 4 Mods.IntSet.empty in
+    let res =
+      List.map
+        (fun op ->
+          match Yojson.Basic.Util.to_list op with
+          | [ `String "add"; s; x ] -> m.(to_int s) <- Mods.IntSet.add (to_int x) m.(to_int s); `Null
+          | [ `String "remove"; s; x ] -> m.(to_int s) <- Mods.IntSet.remove (to_int x) m.(to_int s); `Null
+          | [ `String "union"; d; a; b ] -> m.(to_int d) <- Mods.IntSet.union m.(to_int a) m.(to_int b); `Null
+          | [ `String "disjoint_union"; d; a; b ] ->
+            (match Mods.IntSet.disjoint_union m.(to_int a) m.(to_int b) with
+             | None -> `Bool false
+             | Some x -> m.(to_int d) <- x; `Bool true)
+          | [ `String "partition"; d1; d2; s; md; r ] ->
+            let md = to_int md and r = to_int r in
+            let a, b = Mods.IntSet.partition (fun x -> x mod md = r) m.(to_int s) in
+            m.(to_int d1) <- a; m.(to_int d2) <- b; `Null
+          | [ `String "filter"; d; s; md; r ] ->
+            let md = to_int md and r = to_int r in
+            m.(to_int d) <- Mods.IntSet.filter (fun x -> x mod md = r) m.(to_int s); `Null
+          | [ `String "split"; d1; d2; s; x ] ->
+            let a, b, c = Mods.IntSet.split (to_int x) m.(to_int s) in
+            m.(to_int d1) <- a; m.(to_int d2) <- c; `Bool b
+          | [ `String "random"; s ] -> j_int_opt (Mods.IntSet.random rs m.(to_int s))
+          | [ `String "shape"; s ] -> intset_shape m.(to_int s)
+          | _ -> failwith "unknown intset2 op")
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    `Assoc [ "results", `List res; "rng", `String (Lockstep.rng_fingerprint rs) ]
   | _ -> failwith "unknown cmd"
 
 let () =

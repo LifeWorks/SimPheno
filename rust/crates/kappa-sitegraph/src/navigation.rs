@@ -1,12 +1,12 @@
 //! Port of `Navigation` (core/siteGraphs/navigation.ml): paths to explore a
 //! mixture (types, JSON, printer and the graph-independent functions).
 //!
-//! **Not ported yet** (they need the runtime graph `Edges`, Phase 4):
-//! `check_edge`, `injection_for_one_more_edge`, `imperative_edge_is_valid`,
-//! `concretize` (and their helpers `dst_is_okay`, `imperative_dst_is_okay`,
-//! `concretize_port`, `concretize_arrow`).
+//! The graph-dependent functions (`check_edge`,
+//! `injection_for_one_more_edge`, `imperative_edge_is_valid`, `concretize`)
+//! work on [`Edges`].
 
 use crate::agent::{self, Agent};
+use crate::edges::Edges;
 use crate::signature::Signatures;
 use kappa_ds::error::{KResult, KappaError};
 use kappa_ds::json::Json;
@@ -465,6 +465,157 @@ pub fn rename(debug_mode: bool, inj2cc: &Renaming, nav: &[Step<Abstract>]) -> KR
         }
     }
     Ok((inj, out))
+}
+
+// ---------------------------------------------------------------------------
+// Graph-dependent functions (need `Edges`)
+// ---------------------------------------------------------------------------
+
+/// `check_edge graph step`
+pub fn check_edge(graph: &Edges, ((x, site), arrow): &Step<Abstract>) -> KResult<bool> {
+    let id = match x {
+        Abstract::Fresh((id, _)) | Abstract::Existing(id) => *id,
+    };
+    match arrow {
+        Arrow::ToNothing => graph.is_free(id, *site),
+        Arrow::ToInternal(i) => graph.is_internal(*i, id, *site),
+        Arrow::ToNode((Abstract::Existing(id2) | Abstract::Fresh((id2, _)), site2)) => {
+            graph.link_exists(id, *site, *id2, *site2)
+        }
+    }
+}
+
+/// `dst_is_okay ~debug_mode inj' graph root site dst`
+fn dst_is_okay(
+    debug_mode: bool,
+    inj: Renaming,
+    graph: &Edges,
+    root: usize,
+    site: usize,
+    dst: &Arrow<Abstract>,
+) -> KResult<Option<Renaming>> {
+    match dst {
+        Arrow::ToNothing => Ok(if graph.is_free(root, site)? { Some(inj) } else { None }),
+        Arrow::ToInternal(i) => Ok(if graph.is_internal(*i, root, site)? { Some(inj) } else { None }),
+        Arrow::ToNode((Abstract::Existing(id2), site2)) => {
+            let a = inj.apply(debug_mode, *id2)?;
+            Ok(if graph.link_exists(root, site, a, *site2)? { Some(inj) } else { None })
+        }
+        Arrow::ToNode((Abstract::Fresh((id2, ty)), site2)) => match graph.exists_fresh(root, site, *ty, *site2)? {
+            None => Ok(None),
+            Some(node) => inj.add(debug_mode, *id2, node),
+        },
+    }
+}
+
+/// `injection_for_one_more_edge ~debug_mode ?root inj graph step`
+pub fn injection_for_one_more_edge(
+    debug_mode: bool,
+    root: Option<(usize, usize)>,
+    inj: &Renaming,
+    graph: &Edges,
+    ((x, site), dst): &Step<Abstract>,
+) -> KResult<Option<Renaming>> {
+    match x {
+        Abstract::Existing(id) => {
+            let r = inj.apply(debug_mode, *id)?;
+            dst_is_okay(debug_mode, inj.clone(), graph, r, *site, dst)
+        }
+        Abstract::Fresh((id, rty)) => match root {
+            Some((root, rty2)) if *rty == rty2 => match inj.add(debug_mode, *id, root)? {
+                None => Ok(None),
+                Some(inj2) => dst_is_okay(debug_mode, inj2, graph, root, *site, dst),
+            },
+            _ => Ok(None),
+        },
+    }
+}
+
+/// `imperative_dst_is_okay ~debug_mode inj' graph root site dst`
+fn imperative_dst_is_okay(
+    debug_mode: bool,
+    inj: &Renaming,
+    graph: &Edges,
+    root: usize,
+    site: usize,
+    dst: &Arrow<Abstract>,
+) -> KResult<bool> {
+    match dst {
+        Arrow::ToNothing => graph.is_free(root, site),
+        Arrow::ToInternal(i) => graph.is_internal(*i, root, site),
+        Arrow::ToNode((Abstract::Existing(id2), site2)) => {
+            let a = inj.apply(debug_mode, *id2)?;
+            graph.link_exists(root, site, a, *site2)
+        }
+        Arrow::ToNode((Abstract::Fresh((id2, ty)), site2)) => match graph.exists_fresh(root, site, *ty, *site2)? {
+            None => Ok(false),
+            Some(node) => inj.imperative_add(debug_mode, *id2, node),
+        },
+    }
+}
+
+/// `imperative_edge_is_valid ~debug_mode ?root inj graph step` (extends
+/// `inj` in place)
+pub fn imperative_edge_is_valid(
+    debug_mode: bool,
+    root: Option<(usize, usize)>,
+    inj: &Renaming,
+    graph: &Edges,
+    ((x, site), dst): &Step<Abstract>,
+) -> KResult<bool> {
+    match x {
+        Abstract::Existing(id) => {
+            let r = inj.apply(debug_mode, *id)?;
+            imperative_dst_is_okay(debug_mode, inj, graph, r, *site, dst)
+        }
+        Abstract::Fresh((id, rty)) => match root {
+            Some((root, rty2)) if *rty == rty2 => {
+                Ok(inj.imperative_add(debug_mode, *id, root)?
+                    && imperative_dst_is_okay(debug_mode, inj, graph, root, *site, dst)?)
+            }
+            _ => Ok(false),
+        },
+    }
+}
+
+fn concretize_port(debug_mode: bool, inj: &Renaming, (x, site): &Port<Abstract>) -> KResult<Port<usize>> {
+    let id = match x {
+        Abstract::Existing(id) | Abstract::Fresh((id, _)) => *id,
+    };
+    Ok((inj.apply(debug_mode, id)?, *site))
+}
+
+fn concretize_arrow(debug_mode: bool, inj: &Renaming, a: &Arrow<Abstract>) -> KResult<Arrow<usize>> {
+    Ok(match a {
+        Arrow::ToNothing => Arrow::ToNothing,
+        Arrow::ToInternal(i) => Arrow::ToInternal(*i),
+        Arrow::ToNode(p) => Arrow::ToNode(concretize_port(debug_mode, inj, p)?),
+    })
+}
+
+/// `concretize ~debug_mode root graph nav`: the concrete path followed from
+/// `root`, or `None` if the navigation fails.
+pub fn concretize(
+    debug_mode: bool,
+    root: (usize, usize),
+    graph: &Edges,
+    nav: &[Step<Abstract>],
+) -> KResult<Option<Nav<usize>>> {
+    let inj = Renaming::empty();
+    let mut root = Some(root);
+    let mut acc = Vec::with_capacity(nav.len());
+    for step in nav {
+        if imperative_edge_is_valid(debug_mode, root, &inj, graph, step)? {
+            // tuple components are evaluated right to left
+            let a = concretize_arrow(debug_mode, &inj, &step.1)?;
+            let p = concretize_port(debug_mode, &inj, &step.0)?;
+            acc.push((p, a));
+            root = None;
+        } else {
+            return Ok(None);
+        }
+    }
+    Ok(Some(acc))
 }
 
 #[cfg(test)]

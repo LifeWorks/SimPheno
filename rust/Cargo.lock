@@ -225,6 +225,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kappa-sim"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-sitegraph",
+ "kappa-terms",
+ "libc",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
 name = "kappa-sitegraph"
 version = "0.1.0"
 dependencies = [

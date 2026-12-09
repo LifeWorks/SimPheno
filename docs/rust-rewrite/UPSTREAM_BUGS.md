@@ -51,6 +51,8 @@ input, a latent bug, or a performance issue.
 | UB-15 | Medium | `Pattern_compiler.find_implicit_infos` | `A(x[_]), B(y[s.C])` (an `x[_]` with several possible partners before an `y[s.C]`): "Internal Error ... Link 2 is problematic!" |
 | UB-16 | Low | `LKappa_compiler`, `$SPECIES_OF` | The pieces of the `$SPECIES_OF` file name are concatenated in reverse order |
 | UB-17 | Low | `Pattern.Env.of_yojson` | A read-back environment has different `recogn_nav` for some CCs than the one that was dumped |
+| UB-18 | Medium (latent) | `SetMap.Set.disjoint_union` | Returns `Some` for intersecting sets when the shared element is a split point, so `Matching.reconstruct`/`add_cc` can accept non-injective matchings |
+| UB-19 | Low | `Snapshot.counter_value` | A cycle of counter agents makes `species`/snapshot export recurse forever (`Stack overflow`) |
 
 ---
 
@@ -347,6 +349,39 @@ input, a latent bug, or a performance issue.
 - **Fix:** store `recogn_nav` (or the per-type node order) in the JSON.
   Whether rebuilding `nodes_by_type` in ascending order would be enough has
   not been checked.
+
+## UB-18: `SetMap.Set.disjoint_union` ignores the `mem` flag of `split` (Medium, latent)
+
+- **OCaml:** `core/dataStructures/setMap.ml`, `disjoint_union`: in the
+  recursive case it calls `split v1 s2` and drops the returned `bool`. When
+  `v1` is also in `s2`, the two halves are merged with `v1` once and the
+  result is `Some _`, although the sets are not disjoint. It returns `None`
+  only when the duplicate is found deeper down, so the outcome depends on
+  the tree shapes.
+- **Symptom:** `Matching.add_cc` (used by `Matching.reconstruct`) checks that
+  the images of the CCs of a rule are pairwise disjoint with
+  `disjoint_union`. With an unlucky shape, two CCs mapped onto the same
+  agent are accepted, which gives a non-injective matching. In the
+  `intset2` oracle test, 331 of the random `disjoint_union` calls on
+  intersecting sets returned `Some` (in OCaml and in Rust).
+- **Rust:** `kappa_ds::set::Set::disjoint_union` reproduces it. This is
+  checked by `kappa-sim/tests/oracle_counter_sets.rs` (`intset_ops_match_ocaml`),
+  which asserts that the case occurs.
+- **Fix:** return `None` when `split` reports the element as present.
+
+## UB-19: `Snapshot.counter_value` loops on cyclic counter chains (Low)
+
+- **OCaml:** `core/siteGraphs/snapshot.ml`, `counter_value` follows links
+  depth-first and never marks visited nodes. A cycle of agents through
+  counter sites (which the rules of a well-formed model never create, but a
+  raw `Edges` graph allows) makes `cc_to_user_cc` (and so `Edges.species`
+  and the user snapshot export) raise `Stack_overflow`.
+- **Rust:** `kappa_sitegraph::snapshot` iterates with an explicit stack and
+  raises `Exn("Stack overflow")` past a depth of 100 000. OCaml's limit
+  depends on the system stack, so only cycles are reproduced exactly (a
+  non-cyclic chain longer than 100 000 would differ). This is checked by the
+  Edges fuzz (`species`/`snapshot` ops).
+- **Fix:** keep a visited set.
 
 ### Not bugs (recorded so they are not "fixed" by mistake)
 

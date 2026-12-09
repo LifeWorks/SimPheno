@@ -59,6 +59,20 @@ impl Model {
         Ok(&self.algs.elt_val(i)?.0)
     }
 
+    /// `unary_patterns env`: the two CCs of every rule with a unary rate
+    /// (`connected_components.(0)` and `.(1)`).
+    pub fn unary_patterns(&self) -> KResult<kappa_ds::set::Set<crate::pattern::Id>> {
+        let mut acc = kappa_ds::set::Set::empty();
+        for r in &self.rules {
+            if r.unary_rate.is_some() {
+                let c1 = *r.connected_components.get(1).ok_or_else(kappa_ds::error::KappaError::index_out_of_bounds)?;
+                let c0 = *r.connected_components.first().ok_or_else(kappa_ds::error::KappaError::index_out_of_bounds)?;
+                acc = acc.add(c1).add(c0);
+            }
+        }
+        Ok(acc)
+    }
+
     pub fn nb_rules(&self) -> usize {
         self.rules.len()
     }

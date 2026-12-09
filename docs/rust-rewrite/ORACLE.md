@@ -38,6 +38,14 @@ echo '{"cmd":"random","seed":[42],"ops":[["bits"],["float","3ff0000000000000"]]}
   | _build/default/dev/oracle/kappa_oracle.exe
 ```
 
+Phase 4a commands: `sitegraph` takes `{"sig": <Signature JSON text>}` or
+`{"syntax": 4, "files": [...]}` (a compiled model), plus `"ccs"`, `"seed"`
+and `"ops"`, and runs Edges, Matching, Instances, Counter and Expr ops on one
+state. Each op answers `[[result] | exn, lockstep_hash]`, where `exn` is
+`["Invalid_argument", s]`, `["Failure", s]`, `["Assert_failure"]` (no
+position), `["Not_found"]` and so on. `counter` and `intset2` cover `Counter`
+and `SetMap.Set`. The Rust replay is `rust/crates/kappa-sim/tests/common/mod.rs`.
+
 ### b. Lockstep event traces (Layer 4)
 `KAPPA_LOCKSTEP=file.jsonl [KAPPA_LOCKSTEP_EVERY=N] KaSim ...`. Format and hash
 definitions are in LOCKSTEP.md.

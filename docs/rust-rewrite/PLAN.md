@@ -626,3 +626,24 @@ Split:
   are not interchangeable between the OCaml and Rust binaries.
 - Reference traces: `lockstep_suite.sh` with KaSim, every 100 events: 57 tests,
   2.13M iterations (largest: `boolean_parameters/parallel_bond` 765k).
+- **4a done (2026-12-09).**
+  - Ported:
+    - `kappa-sitegraph::{edges, user_graph (types + writer), snapshot (types, JSON, pure parts)}` and the Edges part of `navigation`.
+    - `kappa-terms::matching` (reconstruct, roots_of, observables_from_*, elements_with_types) and `Transformation::concretize`. `Model::unary_patterns` was added.
+    - `kappa-ds::{dyn_array}`, plus the `Set` operations `split`/`union`/`disjoint_union`/`partition`/`filter`.
+    - The new crate `kappa-sim::{roots, instances, counter, expr_interpreter}`.
+  - D7 audit: see `DETERMINISM.md`. The only order-sensitive table is `changed_connectivity`, which the exact `ocaml_compat::hashtbl` handles.
+  - New upstream bugs:
+    - UB-18: `Set.disjoint_union` ignores the split bool.
+    - UB-19: `counter_value` loops on counter cycles.
+  - Oracle commands: `sitegraph` (one interpreter for Edges/Matching/Instances/Expr ops, answering `[result|exn, lockstep_hash]` per op), `counter` and `intset2`.
+  - Gate, in `rust/crates/kappa-sim/tests/`:
+    - `oracle_edges`: 5000 sequences, 299,882 ops, valid and invalid, on 40 corpus signatures. The hash is compared after every op.
+    - `oracle_matching`: 323 compiling corpus models × 3 graphs, 266,597 ops.
+    - `oracle_counter_sets`: 2000 counter sequences (70,629 ops) and 3000 Set sequences (160,791 ops).
+    - All are identical to OCaml.
+  - Quirks reproduced:
+    - A failed `Edges` mutation leaves the graph outdated, so every later op raises `Assert_failure` and the hash is `OUTDATED`.
+    - Free-id list duplicates.
+    - The dirty BFS cache after an exception.
+    - `Renaming.apply` returns `x` on the identity when `x` is undefined.

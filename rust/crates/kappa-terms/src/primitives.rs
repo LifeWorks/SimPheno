@@ -133,6 +133,29 @@ pub mod transformation {
                 Transformation::Agent(p) => Transformation::Agent(r(p)?),
             })
         }
+
+        /// `Transformation.concretize ~debug_mode inj2graph` (the two ends
+        /// of `Linked` are concretized right to left, as OCaml evaluates
+        /// tuples)
+        pub fn concretize(
+            &self,
+            debug_mode: bool,
+            inj_nodes: &crate::matching::Matching,
+            inj_fresh: &kappa_ds::map::Map<usize, usize>,
+        ) -> KResult<Transformation<kappa_sitegraph::agent::Agent>> {
+            let c = |p: &Place| p.concretize(debug_mode, inj_nodes, inj_fresh);
+            Ok(match self {
+                Transformation::Agent(n) => Transformation::Agent(c(n)?),
+                Transformation::Freed((n, s)) => Transformation::Freed((c(n)?, *s)),
+                Transformation::Linked((n, s), (n2, s2)) => {
+                    let b = c(n2)?;
+                    Transformation::Linked((c(n)?, *s), (b, *s2))
+                }
+                Transformation::NegativeWhatEver((n, s)) => Transformation::NegativeWhatEver((c(n)?, *s)),
+                Transformation::PositiveInternalized(n, s, i) => Transformation::PositiveInternalized(c(n)?, *s, *i),
+                Transformation::NegativeInternalized((n, s)) => Transformation::NegativeInternalized((c(n)?, *s)),
+            })
+        }
     }
 }
 

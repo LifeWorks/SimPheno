@@ -240,6 +240,147 @@ impl<T: Ord + Clone> Set<T> {
         false
     }
 
+    /// Physical equality (OCaml `==`).
+    pub fn ptr_eq(&self, other: &Set<T>) -> bool {
+        same(self, other)
+    }
+
+    /// OCaml `split x s`: `(elements < x, mem x s, elements > x)`, rebuilt
+    /// with `join`.
+    pub fn split(&self, x: &T) -> (Set<T>, bool, Set<T>) {
+        match &self.0 {
+            None => (Self::empty(), false, Self::empty()),
+            Some(n) => match x.cmp(&n.value) {
+                Ordering::Equal => (n.left.clone(), true, n.right.clone()),
+                Ordering::Less => {
+                    let (ll, b, rl) = n.left.split(x);
+                    let rr = Self::join(&rl, n.value.clone(), &n.right);
+                    (ll, b, rr)
+                }
+                Ordering::Greater => {
+                    let (lr, b, rr) = n.right.split(x);
+                    let ll = Self::join(&n.left, n.value.clone(), &lr);
+                    (ll, b, rr)
+                }
+            },
+        }
+    }
+
+    /// OCaml `union` (shape-exact).
+    pub fn union(s1: &Set<T>, s2: &Set<T>) -> Set<T> {
+        match (&s1.0, &s2.0) {
+            (None, _) => s2.clone(),
+            (_, None) => s1.clone(),
+            (Some(n1), Some(n2)) => {
+                if n1.height > n2.height {
+                    if n2.height == 1 {
+                        s1.add(n2.value.clone())
+                    } else {
+                        let (l2, _, r2) = s2.split(&n1.value);
+                        let l = Self::union(&n1.left, &l2);
+                        let r = Self::union(&n1.right, &r2);
+                        Self::join(&l, n1.value.clone(), &r)
+                    }
+                } else if n1.height == 1 {
+                    s2.add(n1.value.clone())
+                } else {
+                    let (l1, _, r1) = s1.split(&n2.value);
+                    let l = Self::union(&l1, &n2.left);
+                    let r = Self::union(&r1, &n2.right);
+                    Self::join(&l, n2.value.clone(), &r)
+                }
+            }
+        }
+    }
+
+    /// OCaml `disjoint_union`: `None` when an overlap is detected.
+    ///
+    /// **Upstream bug (UB-18), reproduced:** the `split` at the root of the
+    /// other set ignores its `bool`, so an element shared at a split point
+    /// is merged silently and the result is `Some` although the sets
+    /// intersect (shape-dependent).
+    pub fn disjoint_union(s1: &Set<T>, s2: &Set<T>) -> Option<Set<T>> {
+        match (&s1.0, &s2.0) {
+            (None, _) => Some(s2.clone()),
+            (_, None) => Some(s1.clone()),
+            (Some(n1), Some(n2)) => {
+                if n1.height > n2.height {
+                    if n2.height == 1 {
+                        let out = s1.add(n2.value.clone());
+                        if same(&out, s1) {
+                            None
+                        } else {
+                            Some(out)
+                        }
+                    } else {
+                        let (l2, _, r2) = s2.split(&n1.value);
+                        match (Self::disjoint_union(&n1.left, &l2), Self::disjoint_union(&n1.right, &r2)) {
+                            (Some(l), Some(r)) => Some(Self::join(&l, n1.value.clone(), &r)),
+                            _ => None,
+                        }
+                    }
+                } else if n1.height == 1 {
+                    let out = s2.add(n1.value.clone());
+                    if same(s2, &out) {
+                        None
+                    } else {
+                        Some(out)
+                    }
+                } else {
+                    let (l1, _, r1) = s1.split(&n2.value);
+                    match (Self::disjoint_union(&l1, &n2.left), Self::disjoint_union(&r1, &n2.right)) {
+                        (Some(l), Some(r)) => Some(Self::join(&l, n2.value.clone(), &r)),
+                        _ => None,
+                    }
+                }
+            }
+        }
+    }
+
+    /// OCaml `partition p s`: elements are added node first, then the left
+    /// subtree, then the right one (pre-order), which fixes the shapes.
+    pub fn partition(&self, p: &mut dyn FnMut(&T) -> bool) -> (Set<T>, Set<T>) {
+        fn part<T: Ord + Clone>(acc: (Set<T>, Set<T>), s: &Set<T>, p: &mut dyn FnMut(&T) -> bool) -> (Set<T>, Set<T>) {
+            match &s.0 {
+                None => acc,
+                Some(n) => {
+                    let (t, f) = acc;
+                    let acc = if p(&n.value) { (t.add(n.value.clone()), f) } else { (t, f.add(n.value.clone())) };
+                    part(part(acc, &n.left, p), &n.right, p)
+                }
+            }
+        }
+        part((Self::empty(), Self::empty()), self, p)
+    }
+
+    /// OCaml `filter p s` (pre-order insertion, like `partition`).
+    pub fn filter(&self, p: &mut dyn FnMut(&T) -> bool) -> Set<T> {
+        fn filt<T: Ord + Clone>(acc: Set<T>, s: &Set<T>, p: &mut dyn FnMut(&T) -> bool) -> Set<T> {
+            match &s.0 {
+                None => acc,
+                Some(n) => {
+                    let acc = if p(&n.value) { acc.add(n.value.clone()) } else { acc };
+                    filt(filt(acc, &n.left, p), &n.right, p)
+                }
+            }
+        }
+        filt(Self::empty(), self, p)
+    }
+
+    /// Pre-order `(element, height)` list: the tree shape, for tests.
+    pub fn shape(&self) -> Vec<(T, i64)> {
+        fn go<T: Clone>(s: &Set<T>, out: &mut Vec<(T, i64)>) {
+            if let Some(n) = &s.0 {
+                out.push((n.value.clone(), n.height));
+                go(&n.left, out);
+                go(&n.right, out);
+            }
+        }
+        let mut v = Vec::new();
+        go(self, &mut v);
+        v
+    }
+
     /// OCaml `choose`: the **root** element (shape-dependent, not the minimum).
     pub fn choose(&self) -> Option<&T> {
         self.0.as_ref().map(|n| &n.value)
