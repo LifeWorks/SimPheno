@@ -1,0 +1,185 @@
+//! Port of `Contact_map` (core/term/contact_map.ml) without the printers.
+//!
+//! **Upstream quirk (UB-13):** `to_yojson` builds every list by prepending
+//! inside `fold_left`, so the agent array, each site array *and* each set
+//! come out reversed (sets in descending order), while `of_yojson` reads the
+//! arrays in the order given. Hence `of_yojson (to_yojson c)` is `c` with
+//! both array levels reversed. Both directions are ported as-is.
+
+use kappa_ds::json::Json;
+use kappa_ds::json_read::{type_error, JResult};
+use std::collections::BTreeSet;
+
+/// One site: `(internal states, (agent_type, site) link targets)`.
+pub type SiteContact = (BTreeSet<usize>, BTreeSet<(usize, usize)>);
+
+/// `Contact_map.t = (Mods.IntSet.t * Mods.Int2Set.t) array array`.
+pub type ContactMap = Vec<Vec<SiteContact>>;
+
+/// `Contact_map.to_yojson` (reversed arrays, descending sets).
+pub fn to_yojson(c: &ContactMap) -> Json {
+    let site = |(is, ls): &SiteContact| {
+        Json::List(vec![
+            Json::List(is.iter().rev().map(|b| Json::Int(*b as i64)).collect()),
+            Json::List(ls.iter().rev().map(|(b, c)| Json::List(vec![Json::Int(*b as i64), Json::Int(*c as i64)])).collect()),
+        ])
+    };
+    Json::List(c.iter().rev().map(|a| Json::List(a.iter().rev().map(site).collect())).collect())
+}
+
+fn nat(j: &Json, msg: &str) -> JResult<usize> {
+    match j {
+        Json::Int(i) if *i >= 0 => Ok(*i as usize),
+        x => Err(type_error(msg, x)),
+    }
+}
+
+/// `Contact_map.of_yojson` (arrays kept in the given order). OCaml raises a
+/// bare `Not_found` on a site that is a list but not a pair of lists.
+pub fn of_yojson(j: &Json) -> JResult<ContactMap> {
+    let site = |x: &Json| -> JResult<SiteContact> {
+        match x {
+            Json::List(ls) => match ls.as_slice() {
+                [Json::List(a), Json::List(b)] => {
+                    let mut is = BTreeSet::new();
+                    for v in a {
+                        is.insert(nat(v, "bla1")?);
+                    }
+                    let mut ps = BTreeSet::new();
+                    for v in b {
+                        match v {
+                            Json::List(p) if p.len() == 2 => {
+                                ps.insert((nat(&p[0], "bla2").map_err(|_| type_error("bla2", v))?, nat(&p[1], "bla2").map_err(|_| type_error("bla2", v))?));
+                            }
+                            v => return Err(type_error("bla2", v)),
+                        }
+                    }
+                    Ok((is, ps))
+                }
+                _ => Err("Not_found".to_string()),
+            },
+            x => Err(type_error("bla3", x)),
+        }
+    };
+    match j {
+        Json::List(a1) => a1
+            .iter()
+            .map(|a2| match a2 {
+                Json::List(a2) => a2.iter().map(site).collect(),
+                x => Err(type_error("bla4", x)),
+            })
+            .collect(),
+        x => Err(type_error("Not a correct contact map", x)),
+    }
+}
+
+/// The inverse of [`to_yojson`]: [`of_yojson`] with both array levels
+/// reversed back (`of_yojson_fixed (to_yojson c) = c`).
+pub fn of_yojson_fixed(j: &Json) -> JResult<ContactMap> {
+    let mut c = of_yojson(j)?;
+    c.reverse();
+    for a in &mut c {
+        a.reverse();
+    }
+    Ok(c)
+}
+
+/// One edge of a cycle: `((agent, site), (agent', site'))`.
+pub type CycleEdge = ((usize, usize), (usize, usize));
+
+fn cut_at(i: usize, s_: i64, l: &[CycleEdge]) -> Option<Vec<CycleEdge>> {
+    // `l` and the result are OCaml lists (index 0 = head)
+    let mut o: Vec<CycleEdge> = Vec::new();
+    for h in l {
+        let ((j, s), _) = *h;
+        if i == j {
+            if s as i64 >= s_ {
+                return None;
+            }
+            o.insert(0, *h);
+            return Some(o);
+        }
+        o.insert(0, *h);
+    }
+    None
+}
+
+/// `Contact_map.get_cycles` (used by `print_cycles`): the cycles found by
+/// the depth-first search, each as an OCaml list (head first).
+pub fn get_cycles(contact_map: &ContactMap) -> Vec<Vec<CycleEdge>> {
+    struct St<'a> {
+        cm: &'a ContactMap,
+        known: BTreeSet<usize>,
+        out: Vec<Vec<CycleEdge>>, // OCaml list, head first
+    }
+    fn dfs(st: &mut St, path: &[CycleEdge], i: usize, last_s: i64) {
+        if st.known.contains(&i) {
+            if let Some(x) = cut_at(i, last_s, path) {
+                st.out.insert(0, x);
+            }
+        } else {
+            st.known.insert(i);
+            let cm = st.cm;
+            for (s, (_, l)) in cm.get(i).map(|v| v.as_slice()).unwrap_or(&[]).iter().enumerate() {
+                if s as i64 == last_s {
+                    continue;
+                }
+                for &(ty, s2) in l {
+                    let mut p = Vec::with_capacity(path.len() + 1);
+                    p.push(((i, s), (ty, s2)));
+                    p.extend_from_slice(path);
+                    dfs(st, &p, ty, s2 as i64);
+                }
+            }
+        }
+    }
+    let mut st = St { cm: contact_map, known: BTreeSet::new(), out: Vec::new() };
+    for i in (0..contact_map.len()).rev() {
+        if !st.known.contains(&i) {
+            dfs(&mut st, &[], i, -1);
+        }
+    }
+    st.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cm() -> ContactMap {
+        let s = |is: &[usize], ls: &[(usize, usize)]| -> SiteContact {
+            (is.iter().copied().collect(), ls.iter().copied().collect())
+        };
+        vec![
+            vec![s(&[0, 1], &[(1, 0)]), s(&[], &[(0, 1)])],
+            vec![s(&[], &[(0, 0), (1, 1)]), s(&[2], &[(1, 0)])],
+        ]
+    }
+
+    #[test]
+    fn json_reverses() {
+        let c = cm();
+        let j = to_yojson(&c);
+        assert_eq!(
+            j.to_compact_string(),
+            "[[[[2],[[1,0]]],[[],[[1,1],[0,0]]]],[[[],[[0,1]]],[[1,0],[[1,0]]]]]"
+        );
+        let back = of_yojson(&j).unwrap();
+        let rev: ContactMap = c.iter().rev().map(|a| a.iter().rev().cloned().collect()).collect();
+        assert_eq!(back, rev);
+        assert_eq!(of_yojson(&to_yojson(&back)).unwrap(), c);
+        assert_eq!(of_yojson_fixed(&j).unwrap(), c);
+    }
+
+    #[test]
+    fn cycles() {
+        let e = BTreeSet::new;
+        // A(x[1]), A(y[1]) style: x-y on the same agent type is one cycle
+        let xy: ContactMap = vec![vec![(e(), [(0, 1)].into_iter().collect()), (e(), [(0, 0)].into_iter().collect())]];
+        assert_eq!(get_cycles(&xy), vec![vec![((0, 0), (0, 1))]]);
+        // a site bound to itself is not
+        let selfb: ContactMap = vec![vec![(e(), [(0, 0)].into_iter().collect())]];
+        assert!(get_cycles(&selfb).is_empty());
+        assert!(get_cycles(&vec![vec![(BTreeSet::new(), BTreeSet::new())]]).is_empty());
+    }
+}

@@ -10,6 +10,7 @@ pub mod tables4;
 pub mod tokens3;
 pub mod tokens4;
 pub mod ast;
+pub mod compiled;
 pub mod cst;
 pub mod driver;
 pub mod parser4;

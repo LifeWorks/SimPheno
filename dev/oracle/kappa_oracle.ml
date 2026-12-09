@@ -728,6 +728,50 @@ let handle req =
     `Assoc
       (List.rev !stages
       @ [ "warnings", `List (List.rev !warnings); "logs", `List (List.rev !logs) ])
+  | `String "signature" ->
+    (* Signature / NamedDecls lookups on a Signature.to_json value (sent as
+       text: the reader depends on key order); each op answers its result or
+       the exception it raised *)
+    let sigs = Signature.of_json (Yojson.Basic.from_string (Yojson.Basic.Util.to_string (field "sig" req))) in
+    let d s = s, Loc.dummy in
+    let i = to_int in
+    let str = Yojson.Basic.Util.to_string in
+    let res =
+      List.map
+        (fun op ->
+          try
+            match op with
+            | `List [ `String "num_of_agent"; a ] -> `Int (Signature.num_of_agent (d (str a)) sigs)
+            | `List [ `String "agent_of_num"; a ] -> `String (Signature.agent_of_num (i a) sigs)
+            | `List [ `String "id_of_site"; a; s ] -> `Int (Signature.id_of_site (d (str a)) (d (str s)) sigs)
+            | `List [ `String "num_of_site"; a; s ] ->
+              `Int (Signature.num_of_site (d (str s)) (Signature.get sigs (i a)))
+            | `List [ `String "site_of_id"; a; s ] -> `String (Signature.site_of_num (i s) (Signature.get sigs (i a)))
+            | `List [ `String "id_of_internal_state"; a; s; v ] ->
+              `Int (Signature.id_of_internal_state (d (str a)) (d (str s)) (d (str v)) sigs)
+            | `List [ `String "num_of_internal_state"; a; s; v ] ->
+              `Int (Signature.num_of_internal_state (i s) (d (str v)) (Signature.get sigs (i a)))
+            | `List [ `String "internal_state_of_id"; a; s; v ] ->
+              `String (Signature.internal_state_of_site_id (i s) (i v) (Signature.get sigs (i a)))
+            | `List [ `String "internal_states_number"; a; s ] -> `Int (Signature.internal_states_number (i a) (i s) sigs)
+            | `List [ `String "default_internal_state"; a; s ] ->
+              (match Signature.default_internal_state (i a) (i s) sigs with None -> `Null | Some x -> `Int x)
+            | `List [ `String "allowed_link"; a; s; b; t ] -> `Bool (Signature.allowed_link (i a) (i s) (i b) (i t) sigs)
+            | `List [ `String "site_is_counter"; a; s ] -> `Bool (Signature.site_is_counter sigs (i a) (i s))
+            | `List [ `String "arity"; a ] -> `Int (Signature.arity sigs (i a))
+            | `List [ `String "counter_agent" ] ->
+              let c = Signature.get_counter_agent_info sigs in
+              `List [ `Int c.Signature.id; `Int (fst c.Signature.ports); `Int (snd c.Signature.ports) ]
+            | `List [ `String "named_decls"; `List l ] ->
+              let nd = NamedDecls.create (Array.of_list (List.map (fun x -> (str x, Loc.dummy), ()) l)) in
+              `Int (NamedDecls.size nd)
+            | _ -> failwith "unknown signature op"
+          with
+          | ExceptionDefn.Malformed_Decl (m, _) -> `List [ `String "Malformed_Decl"; `String (esc_bytes m) ]
+          | e -> `List [ `String "exn"; `String (esc_bytes (Printexc.to_string e)) ])
+        (Yojson.Basic.Util.to_list (field "ops" req))
+    in
+    `Assoc [ "results", `List res ]
   | `String "parse_trace" ->
     (* parse one file with Parsing.set_trace on: the engine trace goes to
        stderr (run in a fresh process); the result summarises the errors *)

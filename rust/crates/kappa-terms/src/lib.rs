@@ -1,7 +1,11 @@
-//! Port of the parts of `core/term` (and `Counters_info`) that the parsing
-//! AST is built from, with OCaml-exact JSON (de)serialisers.
+//! Port of the parts of `core/term` the compiler front-end needs, with
+//! OCaml-exact JSON (de)serialisers.
 
 pub mod alg_expr;
-pub mod counters_info;
+pub mod contact_map;
 pub mod lkappa;
 pub mod primitives;
+pub mod raw_mixture;
+
+/// `Counters_info` lives in `core/siteGraphs`, see `kappa_sitegraph`.
+pub use kappa_sitegraph::counters_info;

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 kappa-ds = { path = "../kappa-ds" }
 kappa-terms = { path = "../kappa-terms" }
+kappa-sitegraph = { path = "../kappa-sitegraph" }
 ocaml-compat = { path = "../ocaml-compat" }
 
 [dev-dependencies]

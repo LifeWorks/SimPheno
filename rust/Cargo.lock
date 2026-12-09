@@ -217,8 +217,18 @@ name = "kappa-grammar"
 version = "0.1.0"
 dependencies = [
  "kappa-ds",
+ "kappa-sitegraph",
  "kappa-terms",
  "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
+name = "kappa-sitegraph"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
  "oracle-client",
  "serde_json",
 ]
@@ -228,6 +238,7 @@ name = "kappa-terms"
 version = "0.1.0"
 dependencies = [
  "kappa-ds",
+ "kappa-sitegraph",
 ]
 
 [[package]]

@@ -1,0 +1,17 @@
+[package]
+name = "kappa-sitegraph"
+description = "Port of core/siteGraphs (Signature, Agent, Counters_info), with OCaml-exact JSON"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kappa-ds = { path = "../kappa-ds" }
+
+
+[dev-dependencies]
+serde_json = "1"
+oracle-client = { path = "../oracle-client" }
+
+[lints]
+workspace = true

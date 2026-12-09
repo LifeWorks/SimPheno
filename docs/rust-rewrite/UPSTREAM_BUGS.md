@@ -46,6 +46,8 @@ input, a latent bug, or a performance issue.
 | UB-10 | Low | `Ast` JSON | `compil_of_json ∘ compil_to_json` loses `Absent` agent locations |
 | UB-11 | Medium | counters, signature inference | Two `%init` of an undeclared agent with counter values 4 and 0: `Stack overflow` |
 | UB-12 | Medium | counters, signature inference | Same with values 1 and 0: "Internal Error ... Link 2 is problematic! LKappa is either broken or unused!" |
+| UB-13 | Low (latent) | `Contact_map` JSON | `of_yojson (to_yojson c)` reverses both array levels of the contact map |
+| UB-14 | Low | `LKappa.rule_of_json` | Reading a rule whose unary rate has a radius fails (`Invalid_argument "index out of bounds"`) |
 
 ---
 
@@ -239,6 +241,35 @@ input, a latent bug, or a performance issue.
   signature has no bounds.
 - **Fix:** same as UB-11.
 - **Rust:** to be decided while porting `Counters_compiler`.
+
+## UB-13: `Contact_map.of_yojson` does not invert `to_yojson` (Low, latent)
+
+- **OCaml:** `core/term/contact_map.ml`, `to_yojson` builds the agent list
+  and each site list with `Array.fold_left` + prepend, so both come out
+  reversed (and sets in descending order); `of_yojson` reads them in the
+  given order.
+- **Symptom:** a contact map read back from JSON has agents and sites in
+  reverse order. Unused by KaSim itself (only `Model.of_yojson`/the JS
+  clients read it).
+- **Rust:** `kappa_terms::contact_map::{to_yojson, of_yojson}` reproduce it;
+  `of_yojson_fixed` is the true inverse (used by the `ast_compiled` reader).
+  Pinned by `contact_map::tests::json_reverses` and `oracle_compiled_json`.
+- **Fix:** build the lists with `fold_right` (changes the JSON order) or
+  reverse in `of_yojson`.
+
+## UB-14: `LKappa.rule_of_json` drops `~filenames` for the unary-rate radius (Low)
+
+- **OCaml:** `core/term/lKappa.ml`, `rule_of_json`: the second component of
+  `unary_rate` is read with `Loc.annoted_of_yojson (lalg_expr_of_json
+  filenames)`, without `~filenames`, so a location with a file index does
+  `[||].(i)`: `Invalid_argument "index out of bounds"` escapes (only
+  `Not_found` is caught).
+- **Symptom:** `Model.of_yojson` fails on any model with a rule
+  `@ k {k_un : radius}`. 8 rules of the corpus (syntax 4) hit it.
+- **Rust:** `kappa_terms::lkappa::rule_of_json` reproduces it;
+  `rule_of_json_fixed` passes the file table. Pinned by
+  `lkappa::tests::rule_json_roundtrip` and counted in `oracle_compiled_json`.
+- **Fix:** add `~filenames`.
 
 ---
 

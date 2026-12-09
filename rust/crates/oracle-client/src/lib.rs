@@ -85,6 +85,22 @@ impl Oracle {
         })
     }
 
+    /// Send one request, get the raw response line (without the newline),
+    /// byte-for-byte as OCaml's `Yojson.Basic.to_string` wrote it. No
+    /// `"error"` check.
+    pub fn call_raw(&mut self, req: &Value) -> Result<String, OracleError> {
+        writeln!(self.stdin, "{req}")?;
+        self.stdin.flush()?;
+        let mut line = String::new();
+        if self.stdout.read_line(&mut line)? == 0 {
+            return Err(OracleError::Protocol("oracle closed its output".into()));
+        }
+        if line.ends_with('\n') {
+            line.pop();
+        }
+        Ok(line)
+    }
+
     /// Send one request, get one response. An `{"error": ...}` answer is an Err.
     pub fn call(&mut self, req: &Value) -> Result<Value, OracleError> {
         writeln!(self.stdin, "{req}")?;
