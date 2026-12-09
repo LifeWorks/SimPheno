@@ -41,6 +41,25 @@ let find i t =
   let i = mask t i in
   t.weight_of_nodes.(i)
 
+(* Lockstep tracing: must NOT call [mask], which lazily allocates slots and
+   would change the tree layout (and hence the simulation). For each id in
+   [0 .. n-1]: feed_int slot (-1 if not yet masked) then feed_float weight
+   (0. if not masked). *)
+let lockstep_hash n t =
+  let h = Lockstep.hasher () in
+  let () =
+    for i = 0 to n - 1 do
+      match Hashtbl.find_opt t.mask i with
+      | None ->
+        let () = Lockstep.feed_int h (-1) in
+        Lockstep.feed_float h 0.
+      | Some m ->
+        let () = Lockstep.feed_int h m in
+        Lockstep.feed_float h t.weight_of_nodes.(m)
+    done
+  in
+  Lockstep.hex h
+
 let copy t =
   {
     mask = Hashtbl.copy t.mask;

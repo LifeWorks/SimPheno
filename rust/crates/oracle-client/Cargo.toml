@@ -1,0 +1,12 @@
+[package]
+name = "oracle-client"
+description = "Drives the OCaml differential-testing oracle (dev/oracle) from Rust tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

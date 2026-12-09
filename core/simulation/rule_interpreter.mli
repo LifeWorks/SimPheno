@@ -99,6 +99,9 @@ val pick_an_instance : debug_mode:bool -> Kappa_terms.Model.t -> t -> instance
 val is_correct_instance : Kappa_terms.Model.t -> t -> instance -> bool
 val get_random_state : t -> Random.State.t
 
+val lockstep_fingerprints : Model.t -> t -> string * string * string
+(** (rng, graph+tokens, rule activities) hashes, see Lockstep *)
+
 val obs_from_transformations :
   debug_mode:bool ->
   Kappa_terms.Pattern.Env.t ->

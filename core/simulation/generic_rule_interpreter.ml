@@ -1273,14 +1273,23 @@ module Make (Instances : Instances_sig.S) = struct
     let rule_id = choice / 2 in
     let rule = Model.get_rule env rule_id in
     let domain = Model.domain env in
-    ( choice mod 2 = 1,
-      rule_id,
+    let instance =
       if choice mod 2 = 1 then
         pick_a_unary_rule_instance ~debug_mode state state.imp.random_state
           domain state.edges ~rule_id rule
       else
         pick_a_rule_instance ~debug_mode state state.imp.random_state domain
-          state.edges ~rule_id rule )
+          state.edges ~rule_id rule
+    in
+    let () =
+      if Lockstep.enabled then
+        Lockstep.set_pick ~rule:rule_id ~unary:(choice mod 2 = 1)
+          ~roots:
+            (match instance with
+            | None -> None
+            | Some (_, inv_roots, _) -> Some (List.rev inv_roots))
+    in
+    choice mod 2 = 1, rule_id, instance
 
   let is_correct_instance env graph (is_unary, rule_id, instance) =
     match instance with
@@ -1320,7 +1329,16 @@ module Make (Instances : Instances_sig.S) = struct
       else
         apply_given_instance ~debug_mode ~outputs ~rule_id
     in
-    match apply_given env counter graph cause rule instance with
+    let res = apply_given env counter graph cause rule instance in
+    let () =
+      Lockstep.set_outcome
+        (match res with
+        | Success _ -> "success"
+        | Clash -> "clash"
+        | Corrected -> "corrected"
+        | Blocked -> "blocked")
+    in
+    match res with
     | Success graph' ->
       let final_step = not (Counter.one_constructive_event ~rule_id counter) in
       Some rule.Primitives.syntactic_rule, final_step, graph'
@@ -1427,6 +1445,33 @@ module Make (Instances : Instances_sig.S) = struct
     { state with outdated = false }
 
   let get_random_state state = state.imp.random_state
+
+  let lockstep_fingerprints env state =
+    let rng = Lockstep.rng_fingerprint state.imp.random_state in
+    let graph =
+      let h = Lockstep.hasher () in
+      let () = Lockstep.feed_string h (Edges.lockstep_hash state.edges) in
+      let () = Lockstep.feed_string h "tokens:" in
+      let () =
+        Array.iter
+          (function
+            | Nbr.F f ->
+              let () = Lockstep.feed_string h "F" in
+              Lockstep.feed_float h f
+            | Nbr.I i ->
+              let () = Lockstep.feed_string h "I" in
+              Lockstep.feed_int h i
+            | Nbr.I64 i ->
+              let () = Lockstep.feed_string h "L" in
+              Lockstep.feed_string h (Int64.to_string i ^ ";"))
+          state.imp.tokens
+      in
+      Lockstep.hex h
+    in
+    let activities =
+      Random_tree.lockstep_hash (2 * Model.nb_rules env) state.imp.activities
+    in
+    rng, graph, activities
 
   let send_instances_message msg state =
     {

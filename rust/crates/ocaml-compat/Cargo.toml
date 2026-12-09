@@ -1,0 +1,17 @@
+[package]
+name = "ocaml-compat"
+description = "Bit-exact ports of OCaml 4.14 runtime behaviour (Random, printf, hashing) used by Kappa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+md-5 = "0.10"
+
+[dev-dependencies]
+proptest = "1"
+serde_json = "1"
+oracle-client = { path = "../oracle-client" }
+
+[lints]
+workspace = true

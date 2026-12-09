@@ -1,0 +1,441 @@
+# KappaTools → Rust: Rewrite Plan
+
+Status: draft v1 (2026-12-08) · Baseline: OCaml commit `7f8fd869c` (KappaTools 4.1.3)
+
+## 0. Guiding principle
+
+> **The OCaml implementation is the oracle. Until a Rust component reproduces
+> the oracle exactly (or a deviation is deliberately documented), it is not done.**
+
+A stochastic simulator that is "slightly wrong" looks exactly like one that is
+right. The only way to never be stuck asking "why does the simulation look off?"
+is to make divergence *mechanically detectable and locatable*: the first event,
+the first random draw, the first data-structure operation where Rust and OCaml
+disagree. Everything in this plan serves that goal.
+
+To get there, the Rust port reproduces **seeded trajectories bit for bit**:
+with the same model and the same `-seed`, Rust KaSim must produce byte-identical
+`data.csv` output to OCaml KaSim. This is feasible because all randomness
+in the simulator flows through OCaml's `Random.State` (a portable lagged-Fibonacci
+generator), and the data structures that consume it are deterministic.
+
+---
+
+## 1. Scope inventory
+
+| Tier | Component | OCaml dirs | ~Lines (ml+mli) | Needed for simulation? |
+|---|---|---|---|---|
+| **A** | **KaSim** (parser → compiler → stochastic simulator → outputs) | `dataStructures`, `siteGraphs`, `term`, `grammar`, `simulation`, `cli`, `main`, `version` | **~42k** | **yes** |
+| B | Trace / KaStor (causal stories) | `cflow`, `agents` | ~20k | no (post-processing) |
+| C | KaDE (ODE generation, symmetries) | `odes`, `symmetries` | ~15k | no |
+| D | KaSa (static analyser) | `KaSa_rep`, `classical_graphs`, `parameters`, `logging`, `profiling`, `error_handlers` | ~78k | no |
+| E | API / web app / Electron / kappy | `api`, `gui`, `kappy`, `tests/playwright` | ~15k + JS/Py | no |
+
+**Recommendation:** do Tier A, then stop and re-evaluate. While Tier A is in
+progress and after it ships, B–E stay in OCaml. They talk to KaSim through files
+(`.ka`, trace JSON, snapshots), so the two languages can coexist indefinitely.
+KaSa alone is larger than all of Tier A. Port it only if there is a concrete need.
+
+Explicitly **out of scope / changed** in Tier A:
+- `-make-sim` / `-load-sim` use OCaml `Marshal`. Rust gets its own format
+  (versioned `bincode`/JSON). Cross-loading OCaml marshals is dropped.
+- `superargTk` (Tk GUI for args), `kasim_mpi` / agent protocols: later, if needed.
+- Interactive pause mode (`KaSim.ml:465`): port late (Phase 6).
+
+---
+
+## 2. The determinism contract (what must be bit-exact)
+
+These are the places where a "natural" Rust rewrite would silently diverge.
+Each one gets a dedicated module, a dedicated differential test, and a line in
+`docs/rust-rewrite/DETERMINISM.md`.
+
+| # | Item | OCaml source | Risk if done naively |
+|---|---|---|---|
+| D1 | `Random.State` (OCaml **4.14** algorithm: 55-word lagged Fibonacci, MD5-based `full_init`, 30-bit `bits`, rejection loop in `int`, two-draw `float`, `int64`) | stdlib 4.14 | Using `rand` crate → every trajectory differs. Note: OCaml 5 changed to LXM, so we pin 4.14 semantics. |
+| D2 | `Random_tree` (rule-activity sum tree, `update_structure`, `inf_list` handling, float subtraction order in `random`) **and its lazy slot masking**: `find`/`add`/`is_infinite` assign a tree slot to an id on first access, so the tree layout depends on the order in which rules are first touched | `dataStructures/random_tree.ml` | A Fenwick tree, a different float summation order, or touching ids in a different order (even a read-only-looking `find`) picks a different rule for the same `r`. *Found in Phase 0: a debug hash that called `find` changed the trajectory.* |
+| D3 | `SetMap` AVL sets/maps incl. `random` and iteration order | `dataStructures/setMap.ml` (2.4k lines) | **`random` is shape-dependent**: `find_acc` indexes the tree in *post-order* (left subtree, right subtree, then node), not in sorted order. So the AVL `balance`/`add`/`remove`/`merge`/`join` must be ported exactly, and a `BTreeSet` gives different picks. *Found in Phase 1 reading.* Differential tests must compare `random` results after random add/remove sequences, not just contents. |
+| D4 | `IntCollection` (dynamic array + swap-remove + random index) | `dataStructures/intCollection.ml` | `HashSet` / different removal policy → different instance picked. |
+| D5 | `ValMap.random` (weighted pick using `int64`) | `dataStructures/valMap.ml` | Same as D3. |
+| D6 | `List_util.random` and list orders feeding it | `dataStructures/list_util.ml` | A Rust `Vec` built in reverse order → different pick. OCaml lists are often built by prepending. |
+| D7 | `Hashtbl` iteration over `int` keys (`roots.ml`, `generic_rule_interpreter.ml:308`) | stdlib `Hashtbl` + `caml_hash` | Either port OCaml's int hashing and bucket order, or **prove order-independence** (audit task, §6 Phase 4). |
+| D8 | ID assignment order: agent ids, connected-component ids in `Pattern.Env`, rule ids, observable ids, token ids | `term/pattern.ml`, `grammar/lKappa_compiler.ml` | IDs index the activity tree, so a different numbering gives a different trajectory. |
+| D9 | Float formatting: `%E`, `%g`, `%f`, `string_of_float`, `Nbr` printing | `Format`/`Printf` | Rust `{}`/`{:e}` differ from C printf, and the CSV files no longer diff. Write `ocaml_fmt` crate that delegates to C `snprintf` semantics. |
+| D10 | Float arithmetic: no FMA, same operation order, `log` from the same libm | everywhere | Rust does no fast-math by default. Never use `mul_add`. Keep the expression order literally as in OCaml. |
+| D11 | Integer semantics: OCaml `int` is **63-bit**; `Nbr` mixes int/float | `dataStructures/nbr.ml` | Overflow behaviour and int→float promotion points must match. Use `i64` and a `Nbr` enum with identical promotion rules. |
+
+**Rule of thumb for porters:** port the *algorithm*, not the *idea*. Where
+OCaml prepends to a list and later reverses it, the Rust code either does the
+same or carries a comment explaining why the order is provably irrelevant, plus
+a test that proves it.
+
+---
+
+## 3. Target architecture
+
+A Cargo workspace inside this repo (`rust/`), so the oracle and the port share
+test fixtures and CI:
+
+```
+rust/
+  Cargo.toml                 (workspace)
+  crates/
+    ocaml-compat/            D1 Random(4.14), D7 Hashtbl order, D9 printf, D11 int63 helpers
+    kappa-ds/                dataStructures: SetMap(AVL), Random_tree, IntCollection,
+                             ValMap, DynArray, Nbr, Loc, Operator, ...
+    kappa-sitegraph/         siteGraphs: Signature, Agent, Edges, Navigation, Snapshot, User_graph
+    kappa-terms/             term: Alg_expr, LKappa, Pattern(+Env/Domain), Pattern_compiler,
+                             Primitives, Instantiation, Matching, Model, Configuration
+    kappa-grammar/           lexers + parsers (syntax 3 and 4), Ast, LKappa_compiler,
+                             Counters_compiler, Eval
+    kappa-sim/               simulation: Instances/Roots, Generic_rule_interpreter,
+                             State_interpreter, Counter, Expr_interpreter, Trace, Fluxmap, Data
+    kappa-cli/               Outputs (csv/tsv/svg), args, Kappa_files, progress report
+    kasim/                   the `KaSim` binary (drop-in CLI-compatible)
+    kappa-oracle-tests/      differential test harness (talks to the OCaml oracle)
+    trace-diff/              tool: first-divergence finder for two event traces
+  fuzz/                      cargo-fuzz targets
+  benches/                   criterion benches
+```
+
+One Rust crate per OCaml dune library keeps the dependency graph identical,
+which makes "port module X" a well-defined unit of work.
+
+**Parser choice:** port `kparser4.mly` / `kappaParser.mly` to
+**`lalrpop`**. Both are LR grammars, so the conflicts and precedences carry over
+nearly 1:1. Lexers (`*.mll`) go to `logos` or a hand-written lexer. Keep
+`Loc.t` positions identical, because error messages are part of the test
+surface (`tests/integration/compiler`).
+
+**Errors:** OCaml uses exceptions (`ExceptionDefn`). In Rust, use a
+`KappaError` enum with `Result` everywhere. **No `panic!`/`unwrap` in library
+code.** Enforce this with `clippy::unwrap_used`, `clippy::expect_used`, and
+`clippy::panic` set to deny in `kappa-*` crates.
+
+**Mutability:** many OCaml structures are persistent (immutable maps) and are
+*shared* across states (e.g. backtracking perturbations re-use old graphs).
+When porting, check every place a "previous" value is reused after an
+update. Where it is, use persistent structures (`im`/`rpds`, or an `Rc`-based
+AVL port) or explicit clones. This is a classic source of silent bugs in
+OCaml→Rust ports and gets its own checklist item in every PR.
+
+---
+
+## 4. Test strategy (five layers)
+
+The layers are ordered from cheapest/most-local to most global. A bug must be
+caught by the **lowest** layer that can see it. If a high layer catches a bug
+that a lower layer should have caught, add the missing low-level test as part
+of the fix.
+
+### Layer 1: Unit + property tests (Rust only)
+- Every ported module has unit tests ported from scratch for its documented
+  behaviour, plus `proptest` properties:
+  - `SetMap`: matches a `BTreeSet` reference model on random op sequences;
+    AVL balance invariant holds; `random` uniformity (χ² over 10⁵ draws, fixed seed).
+  - `Random_tree`: `total` = Σ weights; `random` returns index i with
+    probability wᵢ/total (χ² test); infinite-weight path.
+  - `Nbr`: algebraic identities and int/float promotion table.
+  - `Edges`/site graph: link symmetry (if a.s → b.t then b.t → a.s), no
+    dangling links after any random rule application.
+
+### Layer 2: Module-level differential tests against OCaml (the key layer)
+Build a small OCaml executable, **`dev/oracle/kappa_oracle.exe`**, linked
+against the existing `kappa-library`. It reads JSON commands on stdin and
+writes JSON results on stdout:
+
+```jsonc
+{"module":"Random","seed":[42],"ops":[["bits"],["int",17],["float",1.0],...]}
+{"module":"Random_tree","size":64,"seed":[7],"ops":[["add",3,0.5],["random"],...]}
+{"module":"SetMap.IntSet","seed":[1],"ops":[["add",5],["remove",2],["random"],["fold"]]}
+{"module":"Printf","ops":[["%E",1e-7],["%g",0.1],["string_of_float",3.0]]}
+{"module":"Parser4","file":"examples/abc.ka"}            // → AST as JSON
+{"module":"Compile","files":["examples/abc.ka"]}          // → Model.to_yojson
+```
+
+The Rust test crate generates random op sequences with `proptest`, runs them
+through both implementations, and asserts equality, with shrinking. So when the
+Rust `SetMap` disagrees with OCaml, you get a **minimal failing op sequence**,
+not a weird simulation curve three layers up.
+
+Gates:
+- D1 RNG: 10⁷ draws of each kind across 1000 seeds identical.
+- D2–D6: 10⁵ random op sequences each, identical results and identical `random` picks.
+- D9 printf: 10⁶ random floats (incl. subnormals, ±0, inf, nan, 1e±300) identical for every format used in the codebase (grep `%[0-9.]*[EefgG]`).
+
+### Layer 3: Pipeline-stage equivalence (golden dumps)
+For **every one of the ~400 `.ka` files in the repo** (`examples/`, `tests/`),
+compare stage outputs:
+
+| Stage | OCaml dump | Rust dump | Compared |
+|---|---|---|---|
+| Lex/parse | `Ast` → JSON (oracle) | same schema | structural equality |
+| Compile | `Model.to_yojson` (exists: `term/model.mli:128`) | same schema | structural equality (incl. all IDs, D8) |
+| CC domain | `KaSim -dump-cc` | same | byte equality |
+| Initial state | snapshot at t=0 | same | byte equality |
+| Errors | stderr messages + locations for invalid models | same | byte equality |
+
+The JSON-schema comparison tool prints the **path** of the first difference
+(`rules[12].connected_components[1].agents[0].ports[2]`), so a compiler bug is
+located before any simulation runs.
+
+### Layer 4: Event-level lockstep tracing (simulation debugger)
+Add a small, debug-only instrumentation patch to the **OCaml** simulator
+(behind an env var, e.g. `KAPPA_LOCKSTEP=path.jsonl`, so it does not change
+the oracle's normal outputs). It writes one JSON line per loop iteration:
+
+```jsonc
+{"ev":1532, "t":12.30871, "rng_draws":4471, "rd":0.4312, "activity":1532.25,
+ "rule":7, "unary":false, "instance":[[0,104],[1,88]],   // cc → root agent ids
+ "outcome":"applied|clash|null|correction",
+ "perts_fired":[2], "n_agents":412, "graph_hash":"9f3a…",
+ "rule_activities_hash":"c01d…"}
+```
+
+Rust emits the identical schema. **`trace-diff a.jsonl b.jsonl`** reports the
+first diverging event and field, e.g.:
+
+```
+first divergence at event 1532:
+  rule: ocaml=7 rust=7 ✓
+  instance: ocaml=[[0,104],[1,88]] rust=[[0,104],[1,91]] ✗
+  rng_draws equal (4471) → selection logic, not RNG; look at Instances/Roots for cc 1
+  previous event (1531) applied rule 3 which modified cc 1 → check incremental update of rule 3
+```
+
+The `graph_hash` is a canonical hash of the site graph (sorted agents/links),
+and `rule_activities_hash` covers per-rule activities. With these two, a
+divergence is pinned to either "state was already wrong" (bad incremental
+update in the previous event) or "state is equal but the pick differs" (D2–D7).
+**This is the layer that answers "why is my simulation wrong."**
+
+Optional `--lockstep-verbose` adds a per-event dump of all per-rule activities
+and instance counts, to use only once `trace-diff` has localized an event.
+
+Gate per model: identical traces for 10⁵ events (or end of simulation) × 5 seeds,
+for every model in `examples/` and `tests/integration/simulation`.
+
+### Layer 5: End-to-end, invariants, statistics, fuzzing
+1. **Existing integration suite.** `tests/integration` already runs
+   `"${KAPPABIN}"KaSim ...` scripts with fixed seeds and diffs against `.ref`
+   files. The Rust `kasim` binary is installed under the name `KaSim`, and we run
+   `make -C tests/integration KAPPABIN=rust/target/release/ all` restricted to
+   the Tier-A dirs: `simulation/`, `compiler/`, `boolean_parameters/`,
+   `CMSB_paper/` (KaSim parts). **These must pass unchanged.**
+2. **Runtime invariant checker** (`--check-invariants`, on in debug CI). After
+   every event it:
+   - recomputes all rule instance counts **from scratch** by full matching and
+     compares them to the incremental counts (the incremental matcher is
+     historically the #1 source of simulator bugs);
+   - checks that `Random_tree.total` equals Σ recomputed rule activities (rel. tol. 1e-9);
+   - checks site-graph link symmetry, agent-id free-list consistency, and
+     counter-site values against bound chains;
+   - checks that token values are finite and observables re-evaluated from
+     scratch match the cached values.
+
+   This gives an independent correctness check that **does not rely on OCaml**
+   and still works after intentional deviations.
+3. **Statistical validation** (fixed seed sets, so not flaky). Models with known
+   answers live in `rust/tests/stat_models/`:
+   - birth–death `∅ → A @ k1, A → ∅ @ k2`: stationary mean and var = k1/k2 (Poisson);
+   - reversible binding `A + B ↔ AB`: equilibrium vs closed form;
+   - unary vs binary rate (`@ k {k_unary}`) correctness on a ring-closure model;
+   - Michaelis–Menten, compared with the ODE solution from KaDE (OCaml) in the
+     large-copy-number limit;
+   - Rust-vs-OCaml distribution comparison over 200 seeds (KS test at α=0.001
+     on observables at fixed times). This is the fallback oracle where bit
+     exactness is intentionally given up (e.g. after performance changes).
+4. **Fuzzing** (`cargo-fuzz`, nightly CI job):
+   - parser: arbitrary bytes, so no panics and no infinite loops;
+   - grammar-based **random model generator** (small signatures, random rules
+     with binding/unbinding/state change/creation/deletion, counters, perturbations).
+     Every generated model runs through parse → compile → simulate 1000 events
+     in both implementations, with Layer 3 + Layer 4 comparisons. Divergent
+     models are auto-minimized and saved to `rust/tests/regressions/`.
+5. **Performance:** `criterion` micro-benches (RNG, Random_tree, matching) plus
+   `hyperfine` end-to-end on `examples/large/*` against OCaml. Regressions >10%
+   fail CI. No performance work is allowed to change Layer 4 traces unless it is
+   logged as a deviation.
+
+### Deviations log
+`docs/rust-rewrite/DEVIATIONS.md`: every intentional behaviour difference (bug
+fixed in Rust, format change, Marshal dropped) with a rationale, the tests
+switched from exact (L4) to statistical (L5.3), and a reproduction model. An
+unlogged difference is a bug by definition.
+
+---
+
+## 5. Phase 0: build the oracle (before writing any Rust)
+
+This machine currently has **no OCaml toolchain** (cargo is present).
+
+1. Install opam and an OCaml **4.14.2** switch (`ocaml < 5.0` is required by
+   `dune-project`; commit `340ff2e2e` notes incompatibility above 4.14.2).
+   `opam install . --deps-only`, then `dune build`, then `make check`. **Record
+   which tests pass on baseline.** Pre-existing failures go into
+   `docs/rust-rewrite/BASELINE.md` so they are not later blamed on the port.
+2. Tag the baseline: `git tag ocaml-oracle-4.1.3`.
+3. Write `dev/oracle/` (the Layer-2 JSON-command executable). It starts with
+   Random, Random_tree, SetMap, IntCollection, ValMap, Printf, then grows per phase.
+4. Add the `KAPPA_LOCKSTEP` instrumentation (Layer 4) to OCaml
+   `state_interpreter.ml` / `generic_rule_interpreter.ml`. A counting
+   wrapper around the `Random.State.t` gives `rng_draws`. Verify the patch does
+   not change any integration-test output (`make check` stays the same).
+5. Generate and commit golden artifacts into `rust/tests/golden/`: AST, Model
+   JSON, `-dump-cc`, t=0 snapshots, and 10⁴-event lockstep traces for all
+   example models × 3 seeds. Large traces are stored compressed, or regenerated
+   in CI from the pinned oracle.
+6. CI (`.github/workflows`): a job that builds the oracle once (cached) and
+   runs Layers 1–5 for Rust.
+
+**Exit:** the oracle builds, the baseline is recorded, and the golden artifacts exist.
+
+---
+
+## 6. Porting phases (Tier A), each with a hard exit gate
+
+Porting is **bottom-up, in dependency order**. Nothing in phase N+1 starts
+until phase N's gate is green. Every PR ports a closed set of modules with
+their tests and a checklist (D1–D11 considered? persistent-structure reuse
+checked? no `unwrap`?).
+
+### Phase 1: Foundations (`ocaml-compat`, `kappa-ds`), ~9k OCaml lines
+`Random` (D1), printf (D9), `Nbr` (D11), `SetMap` (D3), `Random_tree` (D2),
+`IntCollection` (D4), `ValMap` (D5), `List_util` (D6), `DynArray`, `Loc`,
+`Operator`, `Mods`, `Fifo`, `Hashed_list`, JSON utils.
+Skip anything Tier A never calls (check with `dune` dependency + grep).
+**Gate:** Layer 1 + Layer 2 green at the stated volumes.
+
+### Phase 2: Grammar front-end (`kappa-grammar` lexers/parsers, `Ast`), ~4k
+Both syntaxes (`-syntax 3`: 83 uses in tests; `-syntax 4`: 558).
+**Gate:** AST equality for all ~400 `.ka` files. Parse error messages and locations are
+byte-identical on `tests/integration/compiler` error cases. Parser fuzzing
+for 1 CPU-hour without panics.
+
+### Phase 3: Site graphs + terms + compiler, ~25k
+`Signature`, `Agent`, `Edges`, `Navigation`, `Counters_info`, `Alg_expr`,
+`LKappa`, `Pattern` (+ `Env`, connected-component domain, D8),
+`Pattern_compiler`, `Primitives`, `Instantiation`, `Matching`,
+`LKappa_compiler`, `Counters_compiler`, `Eval`, `Model`, `Configuration`,
+`Raw_mixture`, `Kappa_printer`.
+This is the **riskiest phase for semantic bugs** (rule refinement,
+counters encoding, side effects, polymer/"ambiguous" rules).
+**Gate:** `Model.to_yojson` equality and `-dump-cc` byte-equality for all `.ka`
+files. `tests/integration/compiler` passes.
+
+### Phase 4: Simulation engine (`kappa-sim`), ~5.5k (dense)
+`Instances`/`Roots`, `Generic_rule_interpreter` (apply rule, side effects,
+incremental matching, unary/binary rate handling, clash handling),
+`State_interpreter` (main loop, perturbations, stopping times, backtracking
+perturbations, `Counter`), `Expr_interpreter`, `Snapshot`.
+Includes the **D7 audit**: for each `Hashtbl` iteration, either port OCaml int
+hashing/bucket order or prove and test order-independence (e.g. the fold at
+`generic_rule_interpreter.ml:308` produces a `ValMap` whose `random` result must
+not depend on insertion order. Verify this with a Layer-2 test).
+**Gate:** Layer 4 lockstep traces identical (10⁵ events × 5 seeds × all example
+models). `--check-invariants` clean on all of them.
+
+### Phase 5: Outputs + CLI (`kappa-cli`, `kasim`), ~4k
+All KaSim flags (`-u`, `-l`, `-p`, `-seed`, `-o` csv/tsv/svg, `-d`, `-var`,
+`-mixture`, `-trace`, `-make-sim`/`-load-sim` (new format), `-dump-cc`,
+`--time-independent`, `-rescale`, `-sharing`, `--print-efficiency`, ...),
+snapshots, flux maps, DIN, species output, trace file (JSON, which must stay
+readable by OCaml KaStor, Tier B).
+**Gate:** `tests/integration/{simulation,compiler,boolean_parameters}` pass
+with Rust binaries. OCaml KaStor accepts the Rust `-trace` files and produces
+identical stories (`tests/integration/cflows`, `trace_analysis`).
+
+### Phase 6: Remaining Tier-A features + hardening
+Interactive mode, remaining perturbation effects, `kappy` with Rust `KaSim`
+(`tests/kappy`), random-model differential fuzzing as a nightly job,
+performance pass (only with Layer 4 still green or a logged deviation).
+**Gate:** full Tier-A test surface green. 2 weeks of nightly fuzzing without
+new divergences. Performance ≥ OCaml on `examples/large`.
+
+### Then: re-evaluate Tier B (KaStor), C (KaDE), D (KaSa), E (API/GUI)
+Each follows the same recipe: oracle dumps, then module differential, then
+integration suite (`tests/integration/{cflows,kade,reachability_analysis,...}`).
+
+---
+
+## 7. Debugging playbook (when something is wrong)
+
+1. **Integration diff fails?** Run `trace-diff` on the lockstep traces.
+2. **Traces diverge at event N:**
+   - `graph_hash` already different at N → the bug is in event N−1's rule
+     application or incremental update. Re-run N−1 with
+     `--lockstep-verbose` and `--check-invariants`.
+   - state equal, `rng_draws` different → a code path draws a different
+     number of randoms (clash/null-event handling, unary path).
+   - state and draws equal, pick different → D2–D7: reproduce with a Layer-2
+     op-sequence test on the specific structure.
+3. **No trace divergence but output differs** → output formatting (D9) or
+   observable evaluation. Compare `Model` JSON (Layer 3) and the printf oracle.
+4. **Every fix adds the lowest-layer test** that would have caught it, plus
+   the minimized model in `rust/tests/regressions/`.
+5. **Simulation "looks wrong" but matches OCaml exactly** → it is a model issue
+   or an upstream OCaml bug. Confirm with the Layer 5.3 analytic models and the
+   invariant checker before touching the port.
+
+---
+
+## 8. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Bit-exactness too expensive in some corner (e.g. Hashtbl order) | Port `caml_hash` for ints (small), or prove order-independence. As a last resort, log a deviation and move that model to statistical testing. |
+| Persistent-vs-mutable semantics bugs | PR checklist item; persistent maps where OCaml re-uses old versions; invariant checker. |
+| OCaml oracle bit-rot (old OCaml 4.14 toolchain) | Pin the opam switch in CI, cache the built oracle, and also keep a Docker image. |
+| Scope creep (KaSa is 78k lines) | Tier gates. Tiers B–E stay in OCaml until there is a concrete need. |
+| Rust performance temptations break equivalence | Performance work only after Phase 5. Every optimisation must keep Layer 4 green. |
+| Parser generator mismatch (menhir vs lalrpop) | AST equality on 400 files + parser fuzzing; error-message tests. |
+
+## 9. Rough effort (one experienced developer, full-time)
+
+| Phase | Estimate |
+|---|---|
+| 0 Oracle + instrumentation + goldens | 2–3 weeks |
+| 1 Foundations | 2–3 weeks |
+| 2 Grammar | 2–3 weeks |
+| 3 Terms + compiler | 6–8 weeks |
+| 4 Simulation engine | 4–6 weeks |
+| 5 Outputs + CLI | 2–3 weeks |
+| 6 Hardening | 3–4 weeks |
+| **Tier A total** | **~5–7 months** |
+
+## 10. Decisions needed before Phase 0
+1. Tier: confirm Tier A (KaSim) only first.
+2. Exactness: confirm **bit-exact seeded reproduction** as the Tier-A target
+   (recommended), vs. statistical equivalence only (cheaper port, much weaker
+   debugging).
+3. Location: Rust workspace inside this repo under `rust/` (recommended, which
+   shares fixtures and CI) vs. a separate repo.
+4. Which KaSim features SimPheno actually uses (flags, perturbations, output
+   formats). These get prioritised test coverage, and unused features may be deferred.
+
+---
+
+## 11. Progress log
+
+Decisions (2026-12-08): Tier A first ✔ · bit-exact seeded reproduction ✔ ·
+Rust workspace in `rust/` ✔ · feature priority left to judgement (SimPheno's
+actual KaSim usage was not inspected).
+
+### Phase 0: oracle ✔ (2026-12-08)
+- opam switch `kappa-oracle` (OCaml 4.14.2), and all deps installed. `make check` passes.
+- Lockstep instrumentation added (ORACLE.md §4, LOCKSTEP.md). Verified inert:
+  full `make check` passes with tracing on for all 368 KaSim runs, and traced and
+  untraced `data.csv` are identical.
+- **Bug found while instrumenting:** hashing activities with `Random_tree.find`
+  allocated tree slots and changed the trajectory. Fixed with a side-effect-free
+  hash. This became determinism item D2.
+- `dev/oracle/kappa_oracle.exe` (module oracle), `lockstep_suite.sh`,
+  `lockstep_compare.sh`. The `trace-diff` Rust tool has tests.
+
+### Phase 1: foundations (in progress)
+| Module | Rust | Differential vs OCaml |
+|---|---|---|
+| `Random.State` (D1) | `ocaml-compat::random` | ✔ 600k ops, 300 seeds incl. empty/negative/63-bit/multi-word, full-state fingerprint |
+| `SetMap.Set` (D3) | `kappa-ds::set` | ✔ 600k ops incl. shape-dependent `random`. **Finding:** `random` is post-order, so the AVL shape matters |
+| `Random_tree` (D2) | `kappa-ds::random_tree` | ✔ 600k ops incl. ∞/tiny/huge weights, lazy slot layout |
+| `SetMap.Map`, `IntCollection` (D4), `ValMap` (D5), `List_util.random` (D6), `Nbr` (D11), printf (D9), DynArray, ... | todo | todo |

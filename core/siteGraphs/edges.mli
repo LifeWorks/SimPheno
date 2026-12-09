@@ -99,3 +99,6 @@ val build_user_snapshot :
   (int * User_graph.connected_component) list
 
 val debug_print : Format.formatter -> t -> unit
+
+val lockstep_hash : t -> string
+(** canonical FNV-1a hash of the graph for lockstep tracing (see Lockstep) *)

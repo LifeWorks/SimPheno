@@ -1,0 +1,39 @@
+#!/bin/sh
+# Run the Tier-A integration tests with lockstep tracing enabled and collect
+# one trace per test into OUTDIR (docs/rust-rewrite/LOCKSTEP.md).
+#
+#   dev/oracle/lockstep_suite.sh KAPPABIN OUTDIR [EVERY]
+#
+# KAPPABIN: directory containing KaSim (with trailing slash), e.g.
+#           "$PWD/_build/install/default/bin/" for the OCaml oracle, or the
+#           Rust build directory. Tests run in a scratch copy, so the source
+#           tree is untouched. Compare two OUTDIRs with dev/oracle/lockstep_compare.sh.
+set -eu
+KAPPABIN=$1
+OUTDIR=$2
+EVERY=${3:-1}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+TIER_A="simulation compiler boolean_parameters"
+mkdir -p "$OUTDIR"
+OUTDIR=$(cd "$OUTDIR" && pwd)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/lockstep-suite-XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+for kind in $TIER_A; do
+  for t in "$ROOT/tests/integration/$kind"/*/; do
+    name=$(basename "$t")
+    [ -f "$t/README" ] || continue
+    trace="$OUTDIR/${kind}__${name}.jsonl"
+    rm -f "$trace"
+    cp -R "$t" "$WORK/$name"
+    mkdir -p "$WORK/$name/output"
+    # same cleanup as tests/integration/Makefile: keep only expected outputs
+    find "$WORK/$name/output" -mindepth 1 -not -name '*.ref' -delete
+    rm -f "$WORK/$name/error"
+    ( cd "$WORK/$name" && \
+      KAPPABIN="$KAPPABIN" KAPPA_LOCKSTEP="$trace" KAPPA_LOCKSTEP_EVERY="$EVERY" \
+      sh README > /dev/null 2>&1 ) || true
+    [ -f "$trace" ] || : > "$trace"   # no simulation run: empty trace
+    rm -rf "${WORK:?}/$name"
+    printf '%-60s %8s lines\n' "${kind}/${name}" "$(wc -l < "$trace")"
+  done
+done

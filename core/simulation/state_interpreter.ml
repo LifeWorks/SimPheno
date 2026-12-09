@@ -576,22 +576,32 @@ let regular_loop_body ~debug_mode ~outputs ~maxConsecutiveClash env counter
     perturbate ~debug_mode ~outputs ~is_alarm:false env counter graph state
       false state.time_dependent_perts
   in
-  if (not continue) || stop then
+  if (not continue) || stop then (
+    let () = Lockstep.set_outcome "stop" in
     true, graph', state'
+  )
   else if
     (not mix_changed)
     || Rule_interpreter.is_correct_instance env graph' picked_instance
   then
     one_rule ~debug_mode ~outputs ~maxConsecutiveClash env counter graph' state'
       picked_instance
-  else
+  else (
+    let () = Lockstep.set_outcome "correction" in
     Counter.one_time_correction_event counter, graph', state'
+  )
 
 let a_loop ~debug_mode ~outputs ~dumpIfDeadlocked ~maxConsecutiveClash env
     counter graph state =
   let activity = Rule_interpreter.activity graph in
   let rd = Random.State.float (Rule_interpreter.get_random_state graph) 1.0 in
   let dt = abs_float (log rd /. activity) in
+  let () =
+    Lockstep.begin_iteration
+      ~event:(Counter.current_event counter)
+      ~time:(Counter.current_time counter)
+      ~activity ~rd ~dt
+  in
 
   let out =
     (*Activity is null or dt is infinite*)
@@ -647,6 +657,26 @@ let a_loop ~debug_mode ~outputs ~dumpIfDeadlocked ~maxConsecutiveClash env
       | _ ->
         regular_loop_body ~debug_mode ~outputs ~maxConsecutiveClash env counter
           graph state dt
+    )
+  in
+  let () =
+    if Lockstep.enabled then (
+      let _, graph_out, _ = out in
+      let rng, graph_h, activities =
+        if Lockstep.full_hash_due () then
+          Rule_interpreter.lockstep_fingerprints env graph_out
+        else
+          ( Lockstep.rng_fingerprint
+              (Rule_interpreter.get_random_state graph_out),
+            "-",
+            "-" )
+      in
+      let () = Lockstep.next_iteration () in
+      Lockstep.end_iteration
+        ~event:(Counter.current_event counter)
+        ~time:(Counter.current_time counter)
+        ~null_events:(Counter.nb_null_event counter)
+        ~rng ~graph:graph_h ~activities
     )
   in
   out

@@ -1,0 +1,7 @@
+; Differential-testing oracle for the Rust port (docs/rust-rewrite/PLAN.md, Layer 2).
+; Reads one JSON request per line on stdin, writes one JSON response per line.
+(executable
+ (name kappa_oracle)
+ (libraries yojson kappa-library.generic)
+ (flags
+  (:standard -w @a-40-42 -open Kappa_data_structures)))

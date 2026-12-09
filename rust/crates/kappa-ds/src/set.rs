@@ -1,0 +1,414 @@
+//! Persistent AVL set: exact port of `SetMap.Make(Ord).Set` (determinism item D3).
+//!
+//! The *shape* of the tree is observable: `random` indexes elements in
+//! post-order (left subtree, right subtree, node), see `find_acc`. So
+//! `balance`, `add`, `remove`, `merge` and `join` follow the OCaml code line by
+//! line, including its physical-equality shortcuts (`o == l` → `Rc::ptr_eq`).
+//!
+//! Persistence: OCaml code freely keeps old versions of sets. `Set` is an
+//! `Rc`-shared immutable tree, so `clone` is O(1) and old versions stay valid.
+
+use ocaml_compat::random::State;
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+#[derive(Debug)]
+struct Node<T> {
+    left: Set<T>,
+    value: T,
+    right: Set<T>,
+    height: i64,
+    size: i64,
+}
+
+#[derive(Debug)]
+pub struct Set<T>(Option<Rc<Node<T>>>);
+
+impl<T> Clone for Set<T> {
+    fn clone(&self) -> Self {
+        Set(self.0.clone())
+    }
+}
+
+impl<T> Default for Set<T> {
+    fn default() -> Self {
+        Set(None)
+    }
+}
+
+impl<T: Ord + Clone> PartialEq for Set<T> {
+    /// structural equality of contents (OCaml `Set.equal`), not of shape
+    fn eq(&self, other: &Self) -> bool {
+        self.elements() == other.elements()
+    }
+}
+
+impl<T: Ord + Clone> Eq for Set<T> {}
+
+fn same<T>(a: &Set<T>, b: &Set<T>) -> bool {
+    match (&a.0, &b.0) {
+        (None, None) => true,
+        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
+impl<T: Ord + Clone> Set<T> {
+    pub fn empty() -> Self {
+        Set(None)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub fn height(&self) -> i64 {
+        self.0.as_ref().map_or(0, |n| n.height)
+    }
+
+    pub fn size(&self) -> i64 {
+        self.0.as_ref().map_or(0, |n| n.size)
+    }
+
+    fn node(left: Set<T>, value: T, right: Set<T>) -> Self {
+        let hl = left.height();
+        let hr = right.height();
+        let size = left.size() + right.size() + 1;
+        Set(Some(Rc::new(Node {
+            left,
+            value,
+            right,
+            height: (if hl > hr { hl } else { hr }) + 1,
+            size,
+        })))
+    }
+
+    pub fn singleton(value: T) -> Self {
+        Self::node(Self::empty(), value, Self::empty())
+    }
+
+    /// OCaml `balance`. The OCaml version raises `DeadCodeIsNotDead` on
+    /// impossible shapes; here those shapes are unreachable for the same
+    /// reasons (heights), and fall back to `node` like `balance_with_logs`.
+    fn balance(left: Set<T>, value: T, right: Set<T>) -> Self {
+        let hl = left.height();
+        let hr = right.height();
+        if hl > hr + 2 {
+            if let Some(l) = &left.0 {
+                if l.left.height() >= l.right.height() {
+                    return Self::node(
+                        l.left.clone(),
+                        l.value.clone(),
+                        Self::node(l.right.clone(), value, right),
+                    );
+                } else if let Some(lr) = &l.right.0 {
+                    return Self::node(
+                        Self::node(l.left.clone(), l.value.clone(), lr.left.clone()),
+                        lr.value.clone(),
+                        Self::node(lr.right.clone(), value, right),
+                    );
+                }
+            }
+            debug_assert!(false, "SetMap balance: invariant broken (left)");
+            Self::node(left, value, right)
+        } else if hr > hl + 2 {
+            if let Some(r) = &right.0 {
+                if r.right.height() >= r.left.height() {
+                    return Self::node(
+                        Self::node(left, value, r.left.clone()),
+                        r.value.clone(),
+                        r.right.clone(),
+                    );
+                } else if let Some(rl) = &r.left.0 {
+                    return Self::node(
+                        Self::node(left, value, rl.left.clone()),
+                        rl.value.clone(),
+                        Self::node(rl.right.clone(), r.value.clone(), r.right.clone()),
+                    );
+                }
+            }
+            debug_assert!(false, "SetMap balance: invariant broken (right)");
+            Self::node(left, value, right)
+        } else {
+            Self::node(left, value, right)
+        }
+    }
+
+    /// `add x s` returns `s` itself (same Rc) iff `x` is already in `s`.
+    pub fn add(&self, x: T) -> Self {
+        match &self.0 {
+            None => Self::singleton(x),
+            Some(n) => match x.cmp(&n.value) {
+                Ordering::Equal => self.clone(),
+                Ordering::Less => {
+                    let o = n.left.add(x);
+                    if same(&o, &n.left) {
+                        self.clone()
+                    } else {
+                        Self::balance(o, n.value.clone(), n.right.clone())
+                    }
+                }
+                Ordering::Greater => {
+                    let o = n.right.add(x);
+                    if same(&o, &n.right) {
+                        self.clone()
+                    } else {
+                        Self::balance(n.left.clone(), n.value.clone(), o)
+                    }
+                }
+            },
+        }
+    }
+
+    /// OCaml `join`
+    pub fn join(left: &Set<T>, value: T, right: &Set<T>) -> Self {
+        match (&left.0, &right.0) {
+            (None, _) => right.add(value),
+            (_, None) => left.add(value),
+            (Some(l), Some(r)) => {
+                if l.height > r.height + 2 {
+                    let right2 = Self::join(&l.right, value, right);
+                    Self::balance(l.left.clone(), l.value.clone(), right2)
+                } else if r.height > l.height + 2 {
+                    let left2 = Self::join(left, value, &r.left);
+                    Self::balance(left2, r.value.clone(), r.right.clone())
+                } else {
+                    Self::node(left.clone(), value, right.clone())
+                }
+            }
+        }
+    }
+
+    /// OCaml `safe_extract_min_elt left value right`
+    fn safe_extract_min_elt(left: &Set<T>, value: &T, right: &Set<T>) -> (T, Set<T>) {
+        match &left.0 {
+            None => (value.clone(), right.clone()),
+            Some(l) => {
+                let (min, left2) = Self::safe_extract_min_elt(&l.left, &l.value, &l.right);
+                (min, Self::balance(left2, value.clone(), right.clone()))
+            }
+        }
+    }
+
+    /// OCaml `merge`
+    fn merge(s1: &Set<T>, s2: &Set<T>) -> Set<T> {
+        match (&s1.0, &s2.0) {
+            (None, _) => s2.clone(),
+            (_, None) => s1.clone(),
+            (Some(_), Some(n2)) => {
+                let (min2, s2b) = Self::safe_extract_min_elt(&n2.left, &n2.value, &n2.right);
+                Self::balance(s1.clone(), min2, s2b)
+            }
+        }
+    }
+
+    /// `remove x s` returns `s` itself (same Rc) iff `x` is not in `s`.
+    pub fn remove(&self, x: &T) -> Self {
+        match &self.0 {
+            None => self.clone(),
+            Some(n) => match x.cmp(&n.value) {
+                Ordering::Equal => Self::merge(&n.left, &n.right),
+                Ordering::Less => {
+                    let l2 = n.left.remove(x);
+                    if same(&l2, &n.left) {
+                        self.clone()
+                    } else {
+                        Self::balance(l2, n.value.clone(), n.right.clone())
+                    }
+                }
+                Ordering::Greater => {
+                    let r2 = n.right.remove(x);
+                    if same(&r2, &n.right) {
+                        self.clone()
+                    } else {
+                        Self::balance(n.left.clone(), n.value.clone(), r2)
+                    }
+                }
+            },
+        }
+    }
+
+    pub fn mem(&self, x: &T) -> bool {
+        let mut cur = self;
+        while let Some(n) = &cur.0 {
+            match x.cmp(&n.value) {
+                Ordering::Equal => return true,
+                Ordering::Less => cur = &n.left,
+                Ordering::Greater => cur = &n.right,
+            }
+        }
+        false
+    }
+
+    pub fn min_elt(&self) -> Option<&T> {
+        let mut n = self.0.as_ref()?;
+        while let Some(l) = n.left.0.as_ref() {
+            n = l;
+        }
+        Some(&n.value)
+    }
+
+    pub fn max_elt(&self) -> Option<&T> {
+        let mut n = self.0.as_ref()?;
+        while let Some(r) = n.right.0.as_ref() {
+            n = r;
+        }
+        Some(&n.value)
+    }
+
+    /// increasing order
+    pub fn elements(&self) -> Vec<T> {
+        let mut v = Vec::with_capacity(self.size() as usize);
+        self.iter_in_order(&mut |x| v.push(x.clone()));
+        v
+    }
+
+    /// OCaml `iter` / `fold`: increasing order
+    pub fn iter_in_order<F: FnMut(&T)>(&self, f: &mut F) {
+        if let Some(n) = &self.0 {
+            n.left.iter_in_order(f);
+            f(&n.value);
+            n.right.iter_in_order(f);
+        }
+    }
+
+    pub fn fold<A, F: FnMut(&T, A) -> A>(&self, mut f: F, acc: A) -> A {
+        fn go<T, A, F: FnMut(&T, A) -> A>(s: &Set<T>, f: &mut F, acc: A) -> A {
+            match &s.0 {
+                None => acc,
+                Some(n) => {
+                    let acc = go(&n.left, f, acc);
+                    let acc = f(&n.value, acc);
+                    go(&n.right, f, acc)
+                }
+            }
+        }
+        go(self, &mut f, acc)
+    }
+
+    /// OCaml `find_acc`: **post-order** index (left, right, node).
+    fn find_acc(&self, aim: i64) -> Option<&T> {
+        let n = self.0.as_ref()?;
+        if aim >= n.size {
+            return None;
+        }
+        let acc_l = n.left.size();
+        let acc_r = n.right.size();
+        if acc_l > aim {
+            n.left.find_acc(aim)
+        } else if acc_r + acc_l > aim {
+            n.right.find_acc(aim - acc_l)
+        } else {
+            Some(&n.value)
+        }
+    }
+
+    /// OCaml `random`: one `Random.State.int rs size` draw, shape-dependent pick.
+    pub fn random(&self, rs: &mut State) -> Option<&T> {
+        let s = self.size();
+        if s == 0 {
+            return None;
+        }
+        // size <= 2^30 always holds for in-memory sets; mirror OCaml's
+        // invalid_arg by returning None if it ever does not.
+        let i = rs.int(s).ok()?;
+        self.find_acc(i)
+    }
+
+    /// Debug: (height, size) invariants hold everywhere and the tree is AVL(+2)-balanced.
+    pub fn check_invariants(&self) -> bool {
+        fn go<T: Ord + Clone>(s: &Set<T>, lo: Option<&T>, hi: Option<&T>) -> Option<(i64, i64)> {
+            match &s.0 {
+                None => Some((0, 0)),
+                Some(n) => {
+                    if lo.is_some_and(|l| n.value <= *l) || hi.is_some_and(|h| n.value >= *h) {
+                        return None;
+                    }
+                    let (hl, sl) = go(&n.left, lo, Some(&n.value))?;
+                    let (hr, sr) = go(&n.right, Some(&n.value), hi)?;
+                    let h = hl.max(hr) + 1;
+                    if n.height != h || n.size != sl + sr + 1 || (hl - hr).abs() > 2 {
+                        return None;
+                    }
+                    Some((h, n.size))
+                }
+            }
+        }
+        go(self, None, None).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::BTreeSet;
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Add(i64),
+        Remove(i64),
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![(0i64..64).prop_map(Op::Add), (0i64..64).prop_map(Op::Remove)]
+    }
+
+    proptest! {
+        #[test]
+        fn behaves_like_btreeset(ops in proptest::collection::vec(op(), 0..300)) {
+            let mut s = Set::empty();
+            let mut m = BTreeSet::new();
+            for o in ops {
+                match o {
+                    Op::Add(x) => { s = s.add(x); m.insert(x); }
+                    Op::Remove(x) => { s = s.remove(&x); m.remove(&x); }
+                }
+                prop_assert!(s.check_invariants());
+                prop_assert_eq!(s.size() as usize, m.len());
+            }
+            prop_assert_eq!(s.elements(), m.iter().copied().collect::<Vec<_>>());
+            for x in 0..64 { prop_assert_eq!(s.mem(&x), m.contains(&x)); }
+            prop_assert_eq!(s.min_elt().copied(), m.first().copied());
+            prop_assert_eq!(s.max_elt().copied(), m.last().copied());
+        }
+
+        #[test]
+        fn add_existing_and_remove_missing_are_physically_identity(
+            xs in proptest::collection::vec(0i64..50, 1..50), y in 50i64..100)
+        {
+            let s = xs.iter().fold(Set::empty(), |s, x| s.add(*x));
+            prop_assert!(same(&s.add(xs[0]), &s));
+            prop_assert!(same(&s.remove(&y), &s));
+        }
+
+        #[test]
+        fn persistence(xs in proptest::collection::vec(0i64..100, 0..100), y in 0i64..100) {
+            let s = xs.iter().fold(Set::empty(), |s, x| s.add(*x));
+            let before = s.elements();
+            let _t = s.add(y).remove(&xs.first().copied().unwrap_or(0));
+            prop_assert_eq!(s.elements(), before);
+        }
+    }
+
+    #[test]
+    fn random_covers_every_element() {
+        let s = (0..37).fold(Set::empty(), |s, x| s.add(x));
+        let mut rs = State::make(&[3]);
+        let mut seen = BTreeSet::new();
+        for _ in 0..5000 {
+            seen.insert(*s.random(&mut rs).unwrap());
+        }
+        assert_eq!(seen.len(), 37);
+        assert!(Set::<i64>::empty().random(&mut rs).is_none());
+    }
+
+    #[test]
+    fn find_acc_is_post_order() {
+        // add 1,2,3 -> balanced? heights differ by <=2 so no rotation: 1 -> (.,1,2) -> (.,1,(.,2,3))
+        let s = Set::empty().add(1).add(2).add(3);
+        let order: Vec<i64> = (0..3).map(|i| *s.find_acc(i).unwrap()).collect();
+        // post-order of 1(right: 2(right: 3)) = 3,2,1
+        assert_eq!(order, vec![3, 2, 1]);
+    }
+}

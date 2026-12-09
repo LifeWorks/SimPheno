@@ -15,5 +15,10 @@ val copy_in : tree -> tree -> tree
 val add : int -> float -> tree -> unit
 val random : Random.State.t -> tree -> int * float
 val find : int -> tree -> float
+(** WARNING: not read-only; the first access to an id allocates its slot. *)
+
+val lockstep_hash : int -> tree -> string
+(** side-effect free fingerprint of ids [0..n-1] (slot and weight), see Lockstep *)
+
 val is_infinite : int -> tree -> bool
 val debug_print : Format.formatter -> tree -> unit

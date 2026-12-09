@@ -1,0 +1,115 @@
+//! Client for the OCaml oracle executable (`dev/oracle/kappa_oracle.exe`).
+//!
+//! The oracle is located through `KAPPA_ORACLE`, or defaults to the dune build
+//! output of this repository. Tests that need the oracle **fail** when it is
+//! missing (a silently skipped differential test is worse than none), unless
+//! `KAPPA_SKIP_ORACLE=1` is set explicitly.
+
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+pub struct Oracle {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+#[derive(Debug)]
+pub enum OracleError {
+    NotFound(PathBuf),
+    Io(std::io::Error),
+    Protocol(String),
+}
+
+impl std::fmt::Display for OracleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OracleError::NotFound(p) => write!(
+                f,
+                "OCaml oracle not found at {}. Build it with `dune build dev/oracle/kappa_oracle.exe` \
+                 (opam switch kappa-oracle) or set KAPPA_ORACLE. Set KAPPA_SKIP_ORACLE=1 to skip.",
+                p.display()
+            ),
+            OracleError::Io(e) => write!(f, "oracle io error: {e}"),
+            OracleError::Protocol(s) => write!(f, "oracle protocol error: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for OracleError {}
+
+impl From<std::io::Error> for OracleError {
+    fn from(e: std::io::Error) -> Self {
+        OracleError::Io(e)
+    }
+}
+
+pub fn oracle_path() -> PathBuf {
+    if let Ok(p) = std::env::var("KAPPA_ORACLE") {
+        return PathBuf::from(p);
+    }
+    // rust/crates/oracle-client -> repo root
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../_build/default/dev/oracle/kappa_oracle.exe")
+}
+
+/// True when the user explicitly opted out of oracle tests.
+pub fn skip_requested() -> bool {
+    std::env::var("KAPPA_SKIP_ORACLE").map(|v| v == "1").unwrap_or(false)
+}
+
+impl Oracle {
+    pub fn spawn() -> Result<Oracle, OracleError> {
+        let path = oracle_path();
+        if !path.exists() {
+            return Err(OracleError::NotFound(path));
+        }
+        let mut child = Command::new(&path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| OracleError::Protocol("no stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| OracleError::Protocol("no stdout".into()))?;
+        Ok(Oracle {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout),
+        })
+    }
+
+    /// Send one request, get one response. An `{"error": ...}` answer is an Err.
+    pub fn call(&mut self, req: &Value) -> Result<Value, OracleError> {
+        writeln!(self.stdin, "{req}")?;
+        self.stdin.flush()?;
+        let mut line = String::new();
+        if self.stdout.read_line(&mut line)? == 0 {
+            return Err(OracleError::Protocol("oracle closed its output".into()));
+        }
+        let v: Value = serde_json::from_str(&line)
+            .map_err(|e| OracleError::Protocol(format!("bad json {e}: {line}")))?;
+        if let Some(err) = v.get("error") {
+            return Err(OracleError::Protocol(format!("oracle error: {err} for {req}")));
+        }
+        Ok(v)
+    }
+}
+
+impl Drop for Oracle {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Exact float encoding used on the wire: 16 hex digits of the IEEE bits.
+pub fn fbits(f: f64) -> Value {
+    Value::String(format!("{:016x}", f.to_bits()))
+}

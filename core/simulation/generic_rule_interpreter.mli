@@ -123,6 +123,9 @@ module Make (Instances : Instances_sig.S) : sig
   val print : Model.t -> Format.formatter -> t -> unit
   val get_random_state : t -> Random.State.t
 
+  val lockstep_fingerprints : Model.t -> t -> string * string * string
+  (** (rng, graph+tokens, rule activities) hashes, see Lockstep *)
+
   val update_edges_from_actions :
     debug_mode:bool ->
     outputs:(Data.t -> unit) ->

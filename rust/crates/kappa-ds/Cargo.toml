@@ -1,0 +1,17 @@
+[package]
+name = "kappa-ds"
+description = "Port of core/dataStructures (SetMap, Random_tree, ...) with OCaml-exact behaviour"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ocaml-compat = { path = "../ocaml-compat" }
+
+[dev-dependencies]
+proptest = "1"
+serde_json = "1"
+oracle-client = { path = "../oracle-client" }
+
+[lints]
+workspace = true

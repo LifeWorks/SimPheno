@@ -697,6 +697,42 @@ let debug_print f graph =
             Format.fprintf f "%i:NOTYPE(@[%a@])@ " ag (print_sites ag) a)
       f tables.connect
 
+let lockstep_hash graph =
+  let h = Lockstep.hasher () in
+  let top_id, free_ids = graph.free_id in
+  let () = Lockstep.feed_string h "free:" in
+  let () = Lockstep.feed_int h top_id in
+  let () = List.iter (Lockstep.feed_int h) free_ids in
+  let () =
+    match graph.tables with
+    | None -> Lockstep.feed_string h "OUTDATED"
+    | Some tables ->
+      Mods.DynArray.iteri
+        (fun ag sites ->
+          match Mods.DynArray.get tables.sort ag with
+          | None -> ()
+          | Some ty ->
+            let () = Lockstep.feed_string h "A" in
+            let () = Lockstep.feed_int h ag in
+            let () = Lockstep.feed_int h ty in
+            let states = Mods.DynArray.get tables.state ag in
+            Array.iteri
+              (fun s link ->
+                let () =
+                  match states.(s) with
+                  | Some i -> Lockstep.feed_int h i
+                  | None -> Lockstep.feed_string h "_;"
+                in
+                match link with
+                | None -> Lockstep.feed_string h ".;"
+                | Some ((ag', _), s') ->
+                  let () = Lockstep.feed_int h ag' in
+                  Lockstep.feed_int h s')
+              sites)
+        tables.connect
+  in
+  Lockstep.hex h
+
 type path = ((Agent.t * int) * (Agent.t * int)) list
 (** ((agent_id, agent_name),site_name) *)
 

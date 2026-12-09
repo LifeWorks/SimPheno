@@ -1,0 +1,12 @@
+[package]
+name = "trace-diff"
+description = "Find and explain the first divergence between two Kappa lockstep traces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
