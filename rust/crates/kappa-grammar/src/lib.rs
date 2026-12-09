@@ -15,5 +15,8 @@ pub mod counters_compiler;
 pub mod lkappa_compiler;
 pub mod cst;
 pub mod driver;
+pub mod configuration;
+pub mod eval;
+pub mod pipeline;
 pub mod parser4;
 pub mod parser3;

@@ -170,7 +170,7 @@ fn longest<T: Copy>(cands: Vec<(usize, T)>) -> Option<(usize, T)> {
 pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
     loop {
         lb.begin();
-        let s = lb.rest().to_vec();
+        let s = lb.rest_owned();
         let mut c: Vec<(usize, R)> = Vec::new();
         let mut push = |len: Option<usize>, r: R| {
             if let Some(l) = len {
@@ -320,7 +320,7 @@ fn read_label(lb: &mut LexBuf, stop: u8) -> Result<String, LexError> {
     let mut acc = Vec::new();
     loop {
         lb.begin();
-        let s = lb.rest().to_vec();
+        let s = lb.rest_owned();
         if s.is_empty() {
             return Ok(st(&acc));
         }
@@ -342,7 +342,7 @@ fn read_label(lb: &mut LexBuf, stop: u8) -> Result<String, LexError> {
 fn comment(lb: &mut LexBuf) -> Result<Option<Token>, LexError> {
     loop {
         lb.begin();
-        let s = lb.rest().to_vec();
+        let s = lb.rest_owned();
         let mut c: Vec<(usize, u8)> = Vec::new();
         if let Some(n) = eol(&s) {
             c.push((n, 0));
@@ -379,7 +379,7 @@ fn comment(lb: &mut LexBuf) -> Result<Option<Token>, LexError> {
 fn inline_comment(lb: &mut LexBuf) -> Result<(), LexError> {
     loop {
         lb.begin();
-        let s = lb.rest().to_vec();
+        let s = lb.rest_owned();
         if s.is_empty() {
             return Err(LexError::Failure("lexing: empty token".into()));
         }

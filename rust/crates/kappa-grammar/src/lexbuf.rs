@@ -5,7 +5,8 @@ use kappa_ds::loc::{Loc, Pos};
 
 #[derive(Debug, Clone)]
 pub struct LexBuf {
-    pub src: Vec<u8>,
+    /// shared, so that [`LexBuf::rest_owned`] is O(1)
+    pub src: std::rc::Rc<[u8]>,
     /// byte offset of the next unread char (= `lex_curr_p.pos_cnum`)
     pub off: usize,
     pub start_p: Pos,
@@ -30,7 +31,7 @@ pub enum LexError {
 impl LexBuf {
     pub fn new(fname: &str, src: Vec<u8>) -> LexBuf {
         let p = Pos::start(fname);
-        LexBuf { src, off: 0, start_p: p.clone(), curr_p: p }
+        LexBuf { src: src.into(), off: 0, start_p: p.clone(), curr_p: p }
     }
 
     pub fn peek(&self, k: usize) -> Option<u8> {
@@ -39,6 +40,11 @@ impl LexBuf {
 
     pub fn rest(&self) -> &[u8] {
         &self.src[self.off.min(self.src.len())..]
+    }
+
+    /// The unread input, detached from the buffer (no copy).
+    pub fn rest_owned(&self) -> Rest {
+        Rest { src: self.src.clone(), off: self.off.min(self.src.len()) }
     }
 
     /// Start a new lexeme at the current position.
@@ -130,4 +136,17 @@ pub fn real(s: &[u8]) -> Option<usize> {
         }
     }
     best
+}
+
+/// An owned view of the unread input (see [`LexBuf::rest_owned`]).
+pub struct Rest {
+    src: std::rc::Rc<[u8]>,
+    off: usize,
+}
+
+impl std::ops::Deref for Rest {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.src[self.off..]
+    }
 }

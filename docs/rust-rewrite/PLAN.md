@@ -565,6 +565,7 @@ the `compiler/` error cases and the fuzz corpus.
 | NamedDecls, Signature, Agent, Counters_info, Contact_map, Raw_mixture, LKappa types + JSON | `kappa-ds::{named_decls,error}`, `kappa-sitegraph`, `kappa-terms::{contact_map,raw_mixture,lkappa}`, `kappa-grammar::compiled` | ✔ `ast_compiled` JSON round trip byte-identical (324 v4 / 85 v3); 952 Signature/NamedDecls lookups incl. exceptions |
 | `LKappa_compiler`, `Counters_compiler` | `kappa-grammar::{lkappa_compiler,counters_compiler}` | ✔ `ast_compiled` / error / warnings identical: v4 361 ok + 164 errors, v3 85 + 22; 111 KaSim invocations; 47 `-var` overwrites; mutation fuzz (running) |
 | Navigation, Pattern (PreEnv/Env/finalize, 3 sharing modes), Pattern_compiler | `kappa-sitegraph::navigation`, `kappa-terms::{pattern,pattern_compiler,matching,instantiation}`, `kappa-ds::renaming` | ✔ 406 `dump_cc` round trips; 1224 corpus construction cases (ids, events, env JSON, print, recogn_nav); 3000 fuzz cases |
+| `Eval.compile`, `Primitives` (elementary rules, modifications, perturbations, JSON, `map_expr_*`), `Alg_expr` deps/`has_progress_dep`/`propagate_constant`, `Model` (`to_yojson`, `overwrite_vars`, `propagate_constant`), `Configuration.parse`; driver `pipeline::compile` | `kappa-grammar::{eval,configuration,pipeline}`, `kappa-terms::{primitives,alg_expr,model}` | ✔ every stage + error + warnings + logs byte-identical (`oracle_compile.rs`): corpus v4 323 ok + 1 Eval error + 192 earlier errors, v3 83 ok + 1 Eval error + 1 oracle-dump overflow + 431 earlier; 111 KaSim invocations (87 ok); options sample (sharing none 107 / max 108, max_time+max_events 108, var_overwrite 27 ok); 19 hand-written Eval/Model error/warning cases × 2; mutation fuzz 3000 cases through every stage (1000 by default) |
 
 Findings:
 - Baseline (syntax 4): 323 files compile, 192 fail in the compiler, 1 in
@@ -579,6 +580,26 @@ Findings:
   a deterministic `Exn "Stack overflow"` (negative length or chain > 100k).
 - Max-sharing `finalize` takes OCaml > 20 min on the 3 generated files with
   > 2000 rules; the max-sharing construction test skips them.
-- Remaining: Primitives/Instantiation compile parts, Alg_expr_extra,
-  `Eval.compile`, Model (+ `propagate_constant`, `overwrite_vars`), and the
-  end-to-end stage gate.
+- Evaluation order is observable through warnings (`[Emax]`/`[Tmax]`
+  constant propagation): OCaml evaluates record fields and constructor
+  arguments right to left (`Model.propagate_constant` does interventions,
+  then rules, then observables; `map_expr_perturbation` repeat, effects,
+  precondition; `IF` branches no then yes), but `match (a, b) with` binds
+  left to right (`BIN_ALG_OP` operands).
+- `Eval.compile_rules` accumulates with `List.append cr acc` and reverses:
+  the elementary rules of an ambiguous rule come out in reverse order.
+  `tokenify`, `compile_print_expr` and `compile_inits` are `fold_right`s
+  (last element compiled first); inits use a fresh `PreEnv`.
+- The oracle's own dump of `init` overflows OCaml's stack (non-tail-recursive
+  `List.map` in `Instantiation.event_to_json`) on the 50k-agent initial
+  mixture of `examples/large/big/big_1.ka` (syntax 3): not KaSim behaviour;
+  the test compares the stages dumped before it.
+- Perf fixes (no behaviour change): the lexers copied the rest of the input
+  for every token (quadratic on 5 MB files); `complete_with_creation`
+  prepended to `Vec`s (quadratic on big initial mixtures).
+- Known limitation (front-end): AST identifiers are Rust `String`s, so
+  invalid UTF-8 in a name is replaced (OCaml keeps the bytes); the compile
+  fuzz skips non-UTF-8 mutants.
+- `Alg_expr_extra` is not needed by this path (not ported).
+- Phase 3 gate met: all stages byte-identical on the corpus, invocations,
+  options sample and fuzz.

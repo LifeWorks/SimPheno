@@ -494,6 +494,31 @@ impl Formatter {
     pub fn print_cut(&mut self) {
         self.print_break(0, 0);
     }
+    /// `Format.pp_print_text`: spaces become `print_space`, newlines
+    /// `force_newline`.
+    pub fn print_text(&mut self, s: impl AsRef<[u8]>) {
+        let s = s.as_ref();
+        let (mut left, mut right) = (0, 0);
+        while right != s.len() {
+            match s[right] {
+                b'\n' | b' ' => {
+                    self.print_string(&s[left..right]);
+                    let nl = s[right] == b'\n';
+                    right += 1;
+                    left = right;
+                    if nl {
+                        self.force_newline();
+                    } else {
+                        self.print_space();
+                    }
+                }
+                _ => right += 1,
+            }
+        }
+        if left != s.len() {
+            self.print_string(&s[left..right]);
+        }
+    }
 
     pub fn open_tbox(&mut self) {
         self.curr_depth += 1;

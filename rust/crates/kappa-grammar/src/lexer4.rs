@@ -140,7 +140,7 @@ fn quoted(s: &[u8], q: u8, min: usize) -> (Option<usize>, Option<usize>) {
 /// One call of the OCaml `token` rule.
 pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
     lb.begin();
-    let s = lb.rest().to_vec();
+    let s = lb.rest_owned();
     let mut cands: Vec<(usize, R)> = Vec::new();
     let mut push = |len: Option<usize>, r: R| {
         if let Some(l) = len {
@@ -314,7 +314,7 @@ enum C {
 fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<String, LexError> {
     loop {
         lb.begin();
-        let s = lb.rest().to_vec();
+        let s = lb.rest_owned();
         let mut cands: Vec<(usize, C)> = Vec::new();
         let mut push = |len: Option<usize>, r: C| {
             if let Some(l) = len {

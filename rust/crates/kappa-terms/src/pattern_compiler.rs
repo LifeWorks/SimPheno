@@ -616,57 +616,60 @@ fn add_agents_in_cc(
 
 #[allow(clippy::type_complexity)]
 fn complete_with_creation(
-    (removed, mut added): Transf,
+    (removed, added): Transf,
     links_transf: LinksTransf,
     actions: Vec<Action<Place>>,
     created: &[raw_mixture::Agent],
 ) -> KResult<(Vec<Action<Place>>, Transf)> {
-    let mut create_actions: Vec<Action<Place>> = Vec::new();
-    let mut actions = actions;
+    // OCaml prepends to lists; the `*_rev` vectors hold them head last
+    // (pushing = prepending) to stay linear on big initial mixtures.
+    let mut create_rev: Vec<Action<Place>> = Vec::new();
+    let mut actions_rev: Vec<Action<Place>> = actions;
+    actions_rev.reverse();
+    let mut added_rev = added;
+    added_rev.reverse();
     let mut l_t = links_transf;
     for (fresh, ag) in created.iter().enumerate() {
         let place = Place::Fresh(ag.a_type, fresh);
-        added.insert(0, Transformation::Agent(place));
+        added_rev.push(Transformation::Agent(place));
         let mut intf: Vec<(usize, Option<usize>)> = Vec::new();
         for site_id in 0..ag.a_ports.len() {
             let point = match *kappa_ds::error::get(&ag.a_ints, site_id)? {
                 None => (site_id, None),
                 Some(i) => {
-                    added.insert(0, Transformation::PositiveInternalized(place, site_id, i));
-                    actions.insert(0, Action::ModInternal((place, site_id), i));
+                    added_rev.push(Transformation::PositiveInternalized(place, site_id, i));
+                    actions_rev.push(Action::ModInternal((place, site_id), i));
                     (site_id, Some(i))
                 }
             };
             match ag.a_ports[site_id] {
                 raw_mixture::Link::Free => {
-                    added.insert(0, Transformation::Freed((place, site_id)));
-                    actions.insert(0, Action::Free((place, site_id)));
+                    added_rev.push(Transformation::Freed((place, site_id)));
+                    actions_rev.push(Action::Free((place, site_id)));
                 }
                 raw_mixture::Link::Val(i) => match l_t.pop(&i) {
                     (Some(dst), l2) => {
-                        added.insert(0, Transformation::Linked((place, site_id), dst));
-                        actions.insert(0, Action::BindTo(dst, (place, site_id)));
-                        actions.insert(0, Action::BindTo((place, site_id), dst));
+                        added_rev.push(Transformation::Linked((place, site_id), dst));
+                        actions_rev.push(Action::BindTo(dst, (place, site_id)));
+                        actions_rev.push(Action::BindTo((place, site_id), dst));
                         l_t = l2;
                     }
                     (None, l2) => l_t = l2.add(i, (place, site_id)),
                 },
             }
-            intf.insert(0, point);
+            intf.push(point);
         }
-        intf.reverse();
-        create_actions.insert(0, Action::Create(place, intf));
+        create_rev.push(Action::Create(place, intf));
     }
     if let Some((i, _)) = l_t.root() {
         return Err(link_occurence_failure(*i, &Loc::dummy()));
     }
     // List.rev_append actions create_actions
-    let mut out: Vec<Action<Place>> = actions.into_iter().rev().collect();
-    out.extend(create_actions);
+    let mut out: Vec<Action<Place>> = actions_rev;
+    out.extend(create_rev.into_iter().rev());
     let mut removed = removed;
     removed.reverse();
-    added.reverse();
-    Ok((out, (removed, added)))
+    Ok((out, (removed, added_rev)))
 }
 
 fn incr_origin(o: RevDep) -> RevDep {

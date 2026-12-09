@@ -462,3 +462,342 @@ mod tests {
         roundtrip(&(E::DiffKappaInstance(v("z"), 7), Loc::dummy()));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Dependencies, constant propagation (compile time)
+// ---------------------------------------------------------------------------
+
+use crate::pattern::DepSet;
+use kappa_ds::error::{KResult, KappaError};
+use kappa_ds::nbr::NbrError;
+use kappa_ds::operator::RevDep;
+use ocaml_compat::format::Formatter;
+
+/// The `~warning` callback: a location and a `Format` printer.
+pub type Warning<'a> = dyn FnMut(&Loc, &mut dyn FnMut(&mut Formatter)) + 'a;
+
+/// An escaping `Nbr` exception as a [`KappaError`].
+pub fn nbr_error(e: NbrError) -> KappaError {
+    match e {
+        NbrError::DivisionByZero => KappaError::Exn("Division_by_zero".into()),
+        NbrError::InvalidArgument(s) => KappaError::InvalidArgument(s.into()),
+        NbrError::Failure(s) => KappaError::Failure(s.into()),
+    }
+}
+
+/// The dependency tuple `(in_t, in_e, toks_d, out)` of `Alg_expr.add_dep`.
+/// OCaml's arrays `toks_d`/`out` are mutated in place and shared by every
+/// tuple derived from one another; the sets are functional.
+#[derive(Debug, Clone)]
+pub struct AlgDeps {
+    pub in_t: DepSet,
+    pub in_e: DepSet,
+    pub toks_d: Vec<DepSet>,
+    pub out: Vec<DepSet>,
+}
+
+fn add_at(v: &mut [DepSet], i: usize, d: RevDep) -> KResult<()> {
+    let s = v.get_mut(i).ok_or_else(KappaError::index_out_of_bounds)?;
+    *s = s.add(d);
+    Ok(())
+}
+
+/// `Alg_expr.add_dep x d e`.
+pub fn add_dep<M>(x: &mut AlgDeps, d: RevDep, e: &Annoted<AlgExpr<M, usize>>) -> KResult<()> {
+    match &e.0 {
+        AlgExpr::BinAlgOp(_, a, b) => {
+            add_dep(x, d, a)?;
+            add_dep(x, d, b)
+        }
+        AlgExpr::UnAlgOp(_, a) | AlgExpr::DiffToken(a, _) | AlgExpr::DiffKappaInstance(a, _) => add_dep(x, d, a),
+        AlgExpr::AlgVar(j) => add_at(&mut x.out, *j, d),
+        AlgExpr::KappaInstance(_) | AlgExpr::Const(_) => Ok(()),
+        AlgExpr::TokenId(i) => add_at(&mut x.toks_d, *i, d),
+        AlgExpr::If(c, y, n) => {
+            add_dep_bool(x, d, c)?;
+            add_dep(x, d, y)?;
+            add_dep(x, d, n)
+        }
+        AlgExpr::StateAlgOp(op) => {
+            match op {
+                StateAlgOp::EmaxVar | StateAlgOp::TmaxVar => {}
+                StateAlgOp::TimeVar => x.in_t = x.in_t.add(d),
+                StateAlgOp::CpuTime | StateAlgOp::EventVar | StateAlgOp::NullEventVar => x.in_e = x.in_e.add(d),
+            }
+            Ok(())
+        }
+    }
+}
+
+/// `Alg_expr.add_dep_bool x d e`.
+pub fn add_dep_bool<M>(x: &mut AlgDeps, d: RevDep, e: &Annoted<BoolExpr<M, usize>>) -> KResult<()> {
+    match &e.0 {
+        BoolExpr::True | BoolExpr::False => Ok(()),
+        BoolExpr::UnBoolOp(_, a) => add_dep_bool(x, d, a),
+        BoolExpr::BinBoolOp(_, a, b) => {
+            add_dep_bool(x, d, a)?;
+            add_dep_bool(x, d, b)
+        }
+        BoolExpr::CompareOp(_, a, b) => {
+            add_dep(x, d, a)?;
+            add_dep(x, d, b)
+        }
+    }
+}
+
+/// `Alg_expr.setup_alg_vars_rev_dep toks vars` (`n_toks = NamedDecls.size toks`).
+pub fn setup_alg_vars_rev_dep<M, N>(n_toks: usize, vars: &[(N, Annoted<AlgExpr<M, usize>>)]) -> KResult<AlgDeps> {
+    let mut x = AlgDeps {
+        in_t: DepSet::empty(),
+        in_e: DepSet::empty(),
+        toks_d: vec![DepSet::empty(); n_toks],
+        out: vec![DepSet::empty(); vars.len()],
+    };
+    for (i, (_, y)) in vars.iter().enumerate() {
+        add_dep(&mut x, RevDep::Alg(i as i64), y)?;
+    }
+    Ok(x)
+}
+
+/// A variable lookup for [`has_mix_vd`] (`Model.get_alg env`).
+pub type VarDecls<'a, N> = &'a dyn Fn(usize) -> KResult<&'a AlgExpr<N, usize>>;
+
+/// `Alg_expr.has_mix ~var_decls e`.
+pub fn has_mix_vd<M, N>(vd: VarDecls<'_, N>, e: &AlgExpr<M, usize>) -> KResult<bool> {
+    Ok(match e {
+        AlgExpr::BinAlgOp(_, a, b) => has_mix_vd(vd, &a.0)? || has_mix_vd(vd, &b.0)?,
+        AlgExpr::UnAlgOp(_, a) | AlgExpr::DiffToken(a, _) | AlgExpr::DiffKappaInstance(a, _) => has_mix_vd(vd, &a.0)?,
+        AlgExpr::StateAlgOp(_) | AlgExpr::Const(_) => false,
+        AlgExpr::TokenId(_) | AlgExpr::KappaInstance(_) => true,
+        AlgExpr::If(c, y, n) => has_mix_vd(vd, &y.0)? || has_mix_vd(vd, &n.0)? || bool_has_mix_vd(vd, &c.0)?,
+        AlgExpr::AlgVar(i) => has_mix_vd::<N, N>(vd, vd(*i)?)?,
+    })
+}
+
+/// `Alg_expr.bool_has_mix ~var_decls b`.
+pub fn bool_has_mix_vd<M, N>(vd: VarDecls<'_, N>, b: &BoolExpr<M, usize>) -> KResult<bool> {
+    Ok(match b {
+        BoolExpr::True | BoolExpr::False => false,
+        BoolExpr::CompareOp(_, a, b) => has_mix_vd(vd, &a.0)? || has_mix_vd(vd, &b.0)?,
+        BoolExpr::BinBoolOp(_, a, b) => bool_has_mix_vd(vd, &a.0)? || bool_has_mix_vd(vd, &b.0)?,
+        BoolExpr::UnBoolOp(_, a) => bool_has_mix_vd(vd, &a.0)?,
+    })
+}
+
+/// `Alg_expr.has_progress_dep ~only_time (in_t, _, _, deps) e`.
+pub fn has_progress_dep<M>(only_time: bool, in_t: &DepSet, deps: &[DepSet], e: &Annoted<AlgExpr<M, usize>>) -> KResult<bool> {
+    Ok(match &e.0 {
+        AlgExpr::BinAlgOp(_, a, b) => {
+            has_progress_dep(only_time, in_t, deps, a)? || has_progress_dep(only_time, in_t, deps, b)?
+        }
+        AlgExpr::UnAlgOp(_, a) | AlgExpr::DiffToken(a, _) | AlgExpr::DiffKappaInstance(a, _) => {
+            has_progress_dep(only_time, in_t, deps, a)?
+        }
+        AlgExpr::KappaInstance(_) | AlgExpr::TokenId(_) | AlgExpr::Const(_) => false,
+        AlgExpr::StateAlgOp(StateAlgOp::TimeVar) => true,
+        AlgExpr::StateAlgOp(StateAlgOp::EventVar) => !only_time,
+        AlgExpr::StateAlgOp(_) => false,
+        AlgExpr::AlgVar(i) => progress_aux(in_t, deps, *i as i64)?,
+        AlgExpr::If(c, y, n) => {
+            bool_has_progress_dep(only_time, in_t, deps, c)?
+                || has_progress_dep(only_time, in_t, deps, y)?
+                || has_progress_dep(only_time, in_t, deps, n)?
+        }
+    })
+}
+
+fn progress_aux(in_t: &DepSet, deps: &[DepSet], j: i64) -> KResult<bool> {
+    if in_t.mem(&RevDep::Alg(j)) {
+        return Ok(true);
+    }
+    let s = usize::try_from(j).ok().and_then(|j| deps.get(j)).ok_or_else(KappaError::index_out_of_bounds)?;
+    // `DepSet.exists` scans in increasing order
+    for d in s.elements() {
+        if let RevDep::Alg(k) = d {
+            if progress_aux(in_t, deps, k)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `Alg_expr.bool_has_progress_dep ~only_time vars_deps b`.
+pub fn bool_has_progress_dep<M>(
+    only_time: bool,
+    in_t: &DepSet,
+    deps: &[DepSet],
+    b: &Annoted<BoolExpr<M, usize>>,
+) -> KResult<bool> {
+    Ok(match &b.0 {
+        BoolExpr::True | BoolExpr::False => false,
+        BoolExpr::CompareOp(_, a, b) => {
+            has_progress_dep(only_time, in_t, deps, a)? || has_progress_dep(only_time, in_t, deps, b)?
+        }
+        BoolExpr::BinBoolOp(_, a, b) => {
+            bool_has_progress_dep(only_time, in_t, deps, a)? || bool_has_progress_dep(only_time, in_t, deps, b)?
+        }
+        BoolExpr::UnBoolOp(_, a) => bool_has_progress_dep(only_time, in_t, deps, a)?,
+    })
+}
+
+/// The context of `Alg_expr.propagate_constant ~warning ?max_time
+/// ?max_events ~updated_vars ~vars`.
+///
+/// Evaluation order (warnings are observable): the operands of
+/// `BIN_ALG_OP` left to right (OCaml `match (a, b) with` binds the tuple
+/// components in order), the branches of a non-constant `IF` **no then
+/// yes** (constructor arguments are evaluated right to left).
+pub struct Propagate<'a, 'w, M> {
+    pub warning: &'a mut Warning<'w>,
+    pub max_time: Option<f64>,
+    pub max_events: Option<i64>,
+    pub updated_vars: &'a [usize],
+    /// `vars.(i)` is `(name, value)`; only the value is read
+    pub vars: &'a Vars<M>,
+}
+
+/// `vars` of `propagate_constant`: `(name, value)` per variable.
+pub type Vars<M> = [(Annoted<String>, Annoted<AlgExpr<M, usize>>)];
+
+impl<M: Clone> Propagate<'_, '_, M> {
+    /// `Alg_expr.propagate_constant`
+    pub fn alg(&mut self, e: &Annoted<AlgExpr<M, usize>>) -> KResult<Annoted<AlgExpr<M, usize>>> {
+        let pos = &e.1;
+        Ok(match &e.0 {
+            AlgExpr::BinAlgOp(op, a, b) => {
+                let a2 = self.alg(a)?;
+                let b2 = self.alg(b)?;
+                match (&a2.0, &b2.0) {
+                    (AlgExpr::Const(c1), AlgExpr::Const(c2)) => {
+                        (AlgExpr::Const(Nbr::of_bin_alg_op(*op, *c1, *c2).map_err(nbr_error)?), pos.clone())
+                    }
+                    _ => (AlgExpr::BinAlgOp(*op, Box::new(a2), Box::new(b2)), pos.clone()),
+                }
+            }
+            AlgExpr::UnAlgOp(op, a) => {
+                let a2 = self.alg(a)?;
+                match &a2.0 {
+                    AlgExpr::Const(c) => (AlgExpr::Const(Nbr::of_un_alg_op(*op, *c).map_err(nbr_error)?), pos.clone()),
+                    _ => (AlgExpr::UnAlgOp(*op, Box::new(a2)), pos.clone()),
+                }
+            }
+            AlgExpr::DiffToken(a, t) => {
+                let a2 = self.alg(a)?;
+                match &a2.0 {
+                    AlgExpr::Const(_) => (AlgExpr::Const(Nbr::I(0)), pos.clone()),
+                    _ => (AlgExpr::DiffToken(Box::new(a2), *t), pos.clone()),
+                }
+            }
+            AlgExpr::DiffKappaInstance(a, m) => {
+                let a2 = self.alg(a)?;
+                match &a2.0 {
+                    AlgExpr::Const(_) => (AlgExpr::Const(Nbr::I(0)), pos.clone()),
+                    _ => (AlgExpr::DiffKappaInstance(Box::new(a2), m.clone()), pos.clone()),
+                }
+            }
+            AlgExpr::StateAlgOp(StateAlgOp::EmaxVar) => {
+                let n = match self.max_events {
+                    Some(n) => Nbr::I(n),
+                    None => {
+                        (self.warning)(pos, &mut |f: &mut Formatter| {
+                            f.print_string("[Emax] constant is evaluated to infinity")
+                        });
+                        Nbr::F(f64::INFINITY)
+                    }
+                };
+                (AlgExpr::Const(n), pos.clone())
+            }
+            AlgExpr::StateAlgOp(StateAlgOp::TmaxVar) => {
+                let n = match self.max_time {
+                    Some(t) => Nbr::F(t),
+                    None => {
+                        (self.warning)(pos, &mut |f: &mut Formatter| {
+                            f.print_string("[Tmax] constant is evaluated to infinity")
+                        });
+                        Nbr::F(f64::INFINITY)
+                    }
+                };
+                (AlgExpr::Const(n), pos.clone())
+            }
+            AlgExpr::StateAlgOp(_) => e.clone(),
+            AlgExpr::AlgVar(i) => {
+                if self.updated_vars.contains(i) {
+                    e.clone()
+                } else {
+                    let (_, (y, _)) = self.vars.get(*i).ok_or_else(KappaError::index_out_of_bounds)?;
+                    match y {
+                        AlgExpr::Const(_) | AlgExpr::AlgVar(_) => (y.clone(), pos.clone()),
+                        _ => e.clone(),
+                    }
+                }
+            }
+            AlgExpr::KappaInstance(_) | AlgExpr::TokenId(_) | AlgExpr::Const(_) => e.clone(),
+            AlgExpr::If(c, y, n) => {
+                let c2 = self.bool_(c)?;
+                match c2.0 {
+                    BoolExpr::True => self.alg(y)?,
+                    BoolExpr::False => self.alg(n)?,
+                    _ => {
+                        let n2 = self.alg(n)?;
+                        let y2 = self.alg(y)?;
+                        (AlgExpr::If(Box::new(c2), Box::new(y2), Box::new(n2)), pos.clone())
+                    }
+                }
+            }
+        })
+    }
+
+    /// `Alg_expr.propagate_constant_bool`
+    pub fn bool_(&mut self, e: &Annoted<BoolExpr<M, usize>>) -> KResult<Annoted<BoolExpr<M, usize>>> {
+        let pos = &e.1;
+        let is_const = |b: &BoolExpr<M, usize>| match b {
+            BoolExpr::True => Some(true),
+            BoolExpr::False => Some(false),
+            _ => None,
+        };
+        Ok(match &e.0 {
+            BoolExpr::True | BoolExpr::False => e.clone(),
+            BoolExpr::UnBoolOp(op, a) => {
+                let a2 = self.bool_(a)?;
+                match is_const(&a2.0) {
+                    Some(true) => (BoolExpr::False, pos.clone()),
+                    Some(false) => (BoolExpr::True, pos.clone()),
+                    None => (BoolExpr::UnBoolOp(*op, Box::new(a2)), pos.clone()),
+                }
+            }
+            BoolExpr::BinBoolOp(op, a, b) => {
+                let a2 = self.bool_(a)?;
+                let or = *op == BinBoolOp::Or;
+                match is_const(&a2.0) {
+                    Some(true) if or => (BoolExpr::True, pos.clone()),
+                    Some(false) if !or => (BoolExpr::False, pos.clone()),
+                    Some(_) => self.bool_(b)?,
+                    None => {
+                        let b2 = self.bool_(b)?;
+                        match is_const(&b2.0) {
+                            Some(true) if or => (BoolExpr::True, pos.clone()),
+                            Some(false) if !or => (BoolExpr::False, pos.clone()),
+                            Some(_) => a2,
+                            None => (BoolExpr::BinBoolOp(*op, Box::new(a2), Box::new(b2)), pos.clone()),
+                        }
+                    }
+                }
+            }
+            BoolExpr::CompareOp(op, a, b) => {
+                let a2 = self.alg(a)?;
+                let b2 = self.alg(b)?;
+                match (&a2.0, &b2.0) {
+                    (AlgExpr::Const(n1), AlgExpr::Const(n2)) => {
+                        if Nbr::of_compare_op(*op, *n1, *n2) {
+                            (BoolExpr::True, pos.clone())
+                        } else {
+                            (BoolExpr::False, pos.clone())
+                        }
+                    }
+                    _ => (BoolExpr::CompareOp(*op, Box::new(a2), Box::new(b2)), pos.clone()),
+                }
+            }
+        })
+    }
+}
