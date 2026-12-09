@@ -562,6 +562,9 @@ the `compiler/` error cases and the fuzz corpus.
 | Piece | Rust | Differential vs OCaml |
 |---|---|---|
 | OCaml 4.14 `Format` engine (boxes, breaks, tabulations, max_boxes, format strings incl. `@<n>`) | `ocaml-compat::format` | ✔ 20k random op sequences / format strings (`format` oracle command) |
+| NamedDecls, Signature, Agent, Counters_info, Contact_map, Raw_mixture, LKappa types + JSON | `kappa-ds::{named_decls,error}`, `kappa-sitegraph`, `kappa-terms::{contact_map,raw_mixture,lkappa}`, `kappa-grammar::compiled` | ✔ `ast_compiled` JSON round trip byte-identical (324 v4 / 85 v3); 952 Signature/NamedDecls lookups incl. exceptions |
+| `LKappa_compiler`, `Counters_compiler` | `kappa-grammar::{lkappa_compiler,counters_compiler}` | ✔ `ast_compiled` / error / warnings identical: v4 361 ok + 164 errors, v3 85 + 22; 111 KaSim invocations; 47 `-var` overwrites; mutation fuzz (running) |
+| Navigation, Pattern (PreEnv/Env/finalize, 3 sharing modes), Pattern_compiler | `kappa-sitegraph::navigation`, `kappa-terms::{pattern,pattern_compiler,matching,instantiation}`, `kappa-ds::renaming` | ✔ 406 `dump_cc` round trips; 1224 corpus construction cases (ids, events, env JSON, print, recogn_nav); 3000 fuzz cases |
 
 Findings:
 - Baseline (syntax 4): 323 files compile, 192 fail in the compiler, 1 in
@@ -570,3 +573,12 @@ Findings:
 - `Format.pp_close_tbox` only decrements the box depth when it is below
   `max_boxes` (reproduced); `@<n>` applies only to an immediately following
   literal or data string/char.
+- UB-15 (`find_implicit_infos` shared port arrays), UB-16 (`$SPECIES_OF`
+  name pieces reversed), UB-17 (`Env.of_yojson` recomputes different
+  `recogn_nav`) found and reproduced. UB-11's stack overflow is reproduced as
+  a deterministic `Exn "Stack overflow"` (negative length or chain > 100k).
+- Max-sharing `finalize` takes OCaml > 20 min on the 3 generated files with
+  > 2000 rules; the max-sharing construction test skips them.
+- Remaining: Primitives/Instantiation compile parts, Alg_expr_extra,
+  `Eval.compile`, Model (+ `propagate_constant`, `overwrite_vars`), and the
+  end-to-end stage gate.

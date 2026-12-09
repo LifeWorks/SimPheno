@@ -48,6 +48,9 @@ input, a latent bug, or a performance issue.
 | UB-12 | Medium | counters, signature inference | Same with values 1 and 0: "Internal Error ... Link 2 is problematic! LKappa is either broken or unused!" |
 | UB-13 | Low (latent) | `Contact_map` JSON | `of_yojson (to_yojson c)` reverses both array levels of the contact map |
 | UB-14 | Low | `LKappa.rule_of_json` | Reading a rule whose unary rate has a radius fails (`Invalid_argument "index out of bounds"`) |
+| UB-15 | Medium | `Pattern_compiler.find_implicit_infos` | `A(x[_]), B(y[s.C])` (an `x[_]` with several possible partners before an `y[s.C]`): "Internal Error ... Link 2 is problematic!" |
+| UB-16 | Low | `LKappa_compiler`, `$SPECIES_OF` | The pieces of the `$SPECIES_OF` file name are concatenated in reverse order |
+| UB-17 | Low | `Pattern.Env.of_yojson` | A read-back environment has different `recogn_nav` for some CCs than the one that was dumped |
 
 ---
 
@@ -217,15 +220,30 @@ input, a latent bug, or a performance issue.
   ```
   `KaSim -l 1 t.ka -syntax 4` prints `Stack overflow` after "+ Sanity
   checks" and exits with 3. A single `%init` works.
-- **Cause:** not yet analysed. It happens inside
-  `LKappa_compiler.compil_of_ast` (counter handling, `Counters_compiler`),
-  before `Eval`. To be pinned down while porting `Counters_compiler`.
-- **Fix:** to be determined. A counter without a declared bound should
-  probably be an error ("Invalid counter signature - have to specify
-  min/max bound", which KaSim already reports for declared agents).
-- **Rust:** to be decided while porting. Rust cannot overflow its stack
-  safely, so the port needs a recursion guard that reports what OCaml
-  reports.
+- **Cause:** `Counters_compiler.has_counters` is computed on the *declared*
+  signatures only. With an inferred signature it is false, so the
+  "implicit signature is incompatible with counters" check never fires.
+  `Ast.infer_agent_signatures` then takes the first `CEQ` value it sees (4)
+  as the counter's minimum. The second `%init` (`c{=0}`) gives
+  `corrected_j = 0 - 4 = -4`, and `add_incr` is called with a negative
+  length. It counts down from -3 and never meets its stop condition, so it
+  recurses until the stack is exhausted. `link_incr` with a negative count
+  fails the same way (for example, a `CEQ` test below the minimum together
+  with a positive delta). With values 1 and 0 the length is exactly 0,
+  which leaves a dangling link instead (UB-12). Very long but finite
+  chains (huge counter values) also overflow OCaml's stack; where that
+  happens depends on the stack size.
+- **Fix:** run `has_counters` on the inferred signatures too (or on the
+  rules/inits), so the inference case reports "implicit signature is
+  incompatible with counters". Also reject `CEQ` values outside
+  `[min, max]`.
+- **Rust (`kappa_grammar::counters_compiler`):** `add_incr` and `link_incr`
+  are loops. A negative length, or a chain longer than `MAX_CHAIN`
+  (100 000 agents), returns `counters_compiler::stack_overflow()`, which is
+  `KappaError::Exn("Stack overflow")`: the same text as OCaml's
+  `Printexc.to_string Stack_overflow`. The error is deterministic. For
+  finite chains between OCaml's actual stack limit and `MAX_CHAIN` the two
+  can disagree; the oracle tests (corpus and fuzz) have not hit that range.
 
 ## UB-12: internal error on counters of an undeclared agent (Medium)
 
@@ -271,7 +289,64 @@ input, a latent bug, or a performance issue.
   `lkappa::tests::rule_json_roundtrip` and counted in `oracle_compiled_json`.
 - **Fix:** add `~filenames`.
 
+## UB-15: shared port arrays in `find_implicit_infos` (Medium)
+
+- **OCaml:** `core/term/pattern_compiler.ml`, `find_implicit_infos`
+  (`aux_one`). `LNK_TYPE` (and the `LNK_FREE`/`LNK_ANY` simplifications) are
+  rewritten *in place* in the agent's `ra_ports`, while `LNK_SOME` forks one
+  branch per contact-map partner with `Array.copy` of the **current** agent
+  only. The arrays of the agents after it are shared by all branches, so
+  the second branch finds the first branch's `LNK_VALUE` where its
+  `LNK_TYPE` was: no implicit partner is recorded for it, and the link is
+  left dangling.
+- **Symptom:** with a contact map where `A.x` binds `C.s` and `D.z`,
+  `'bug' A(x[_]), B(y[s.C]) -> A(x[_]), B(y[.]) @ 1` makes KaSim stop with
+  "Internal Error (please report): Bug: Link 2 is problematic! LKappa is
+  either broken or unused!"; the same rule written
+  `B(y[s.C]), A(x[_]) -> ...` compiles and runs.
+- **Rust:** `kappa_terms::pattern_compiler::find_implicit_infos` keeps the
+  port arrays in `Rc<RefCell<..>>` during that phase to reproduce it.
+  Exercised by the `oracle_pattern` fuzz test (random `LNK_SOME`/`LNK_TYPE`
+  rules compared with OCaml).
+- **Fix:** copy the arrays of the remaining agents when forking (or rewrite
+  into a copy instead of in place).
+
 ---
+
+## UB-16: `$SPECIES_OF` file name pieces reversed (Low)
+
+- **OCaml:** `core/grammar/lKappa_compiler.ml`, `translate_clte_into_cgte`,
+  line 2552: `SPECIES_OF (b, List.rev_map map_print l, ...)`. The
+  neighbouring cases (`DIN`, `DINOFF`, ...) use
+  `List.rev_map map_print (List.rev l)`, which keeps the order. This one
+  has no inner `List.rev`.
+- **Symptom:** `translate_clte_into_cgte` runs on every model. In
+  `$SPECIES_OF "a_" [T] ".ka" ...` the print list becomes
+  `".ka" [T] "a_"`, so the snapshot goes to a file named like `.ka3.0a_`.
+  A single-piece name is unaffected.
+- **Fix:** `List.rev_map map_print (List.rev l)` (or `List.map`).
+- **Rust:** reproduced in `lkappa_compiler::translate_clte_into_cgte`
+  (marked "sic, UB-16").
+
+## UB-17: `Pattern.Env.of_yojson` does not restore `recogn_nav` (Low, latent)
+
+- **OCaml:** `core/term/pattern.ml`, `of_yojson` (the CC reader): the
+  `sorts` list is read with `List.iteri` + prepend, so `nodes_by_type` comes
+  back in descending node order, and `recogn_nav` is recomputed from it with
+  `raw_to_navigation`. The navigation stored in a freshly built CC was made
+  from `nodes_by_type` in its original order, so the root and step order can
+  differ. (`recogn_nav` is not part of the JSON.)
+- **Symptom:** over the corpus (both syntaxes), 650 of 15441 CCs (in 141 of
+  406 models) get a different `recogn_nav` after `Env.of_yojson`. The CCs
+  and the JSON are the same, but `Model.of_yojson` users (the JS clients)
+  explore embeddings in a different order from KaSim on the same model.
+- **Rust:** `kappa_terms::pattern::cc_of_yojson` reproduces it. The
+  `oracle_pattern` corpus test checks that the Rust read-back matches the
+  OCaml read-back (`cc_readback` oracle command) and counts the differences
+  from the original.
+- **Fix:** store `recogn_nav` (or the per-type node order) in the JSON.
+  Whether rebuilding `nodes_by_type` in ascending order would be enough has
+  not been checked.
 
 ### Not bugs (recorded so they are not "fixed" by mistake)
 

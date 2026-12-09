@@ -1,0 +1,809 @@
+//! Port of `Pattern_compiler` (core/term/pattern_compiler.ml): from LKappa
+//! rule mixtures to connected components, instantiation events and
+//! transformations.
+//!
+//! **Aliasing reproduced (UB-15):** `find_implicit_infos` rewrites the port
+//! arrays of the agents *in place* (`LNK_TYPE` becomes `LNK_VALUE`, ...),
+//! while the `LNK_SOME` case forks the current agent's array only. A later
+//! agent's array is therefore shared by all the branches of an earlier
+//! fork, and the second branch sees the first branch's rewrite (e.g. an
+//! `LNK_VALUE` where there was an `LNK_TYPE`, so no implicit partner is
+//! added). Port arrays are `Rc<RefCell<..>>` during that phase and read back
+//! once it is over, like OCaml's later stages do.
+//!
+//! Not ported: `lkappa_of_elementary_rule` (needs `Primitives.elementary_rule`)
+//! and the `compile_mode_on` debug print to stderr.
+
+use crate::contact_map::ContactMap;
+use crate::instantiation::{self, Action, BindingState, Event, Site, Test};
+use crate::lkappa::{self, Link as L, RaPort, RuleAgent, RuleInternal, RuleMixture, Switching};
+use crate::matching::Place;
+use crate::pattern::{self, Cc, Id, PreEnv};
+use crate::primitives::transformation::Transformation;
+use crate::raw_mixture;
+use kappa_ds::error::{assert_failure, KResult, KappaError};
+use kappa_ds::loc::Loc;
+use kappa_ds::map::Map;
+use kappa_ds::operator::RevDep;
+use kappa_sitegraph::signature::Signatures;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+type Tr = Transformation<Place>;
+
+fn link_occurence_failure(key: i64, pos: &Loc) -> KappaError {
+    KappaError::internal(
+        format!("Bug: Link {key} is problematic! LKappa is either broken or unused! Please report."),
+        pos,
+    )
+}
+
+fn ports_from_contact_map(cm: &ContactMap, ty: usize, p: usize) -> KResult<&BTreeSet<(usize, usize)>> {
+    Ok(&kappa_ds::error::get(kappa_ds::error::get(cm, ty)?, p)?.1)
+}
+
+fn dummy<T>(x: T) -> (T, Loc) {
+    (x, Loc::dummy())
+}
+
+/// `(free_id, dst_info = (port, agent type), origin = (site, agent type), switch)`
+pub type Todo = (i64, (usize, usize), (usize, usize), Switching);
+
+#[derive(Clone)]
+struct WAgent {
+    ty: usize,
+    erased: bool,
+    ints: Vec<RuleInternal>,
+    syntax: Option<(Vec<RaPort>, Vec<RuleInternal>)>,
+    ports: Rc<RefCell<Vec<RaPort>>>,
+}
+
+fn new_switch(s: Switching) -> Switching {
+    match s {
+        Switching::Maintained => Switching::Maintained,
+        _ => Switching::Freed,
+    }
+}
+
+type Previous = Vec<(Vec<WAgent>, Vec<Todo>)>;
+
+fn aux_ags(
+    cm: &ContactMap,
+    free_id: i64,
+    mut previous: Previous,
+    current: Vec<WAgent>,
+    todos: Vec<Todo>,
+    tail: &[WAgent],
+) -> KResult<Previous> {
+    match tail.split_first() {
+        None => {
+            let mut cur = current;
+            cur.reverse();
+            previous.insert(0, (cur, todos));
+            Ok(previous)
+        }
+        Some((ag, ag_tail)) => aux_one(cm, free_id, previous, current, todos, ag_tail, ag, ag.ports.clone(), 0),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn aux_one(
+    cm: &ContactMap,
+    mut free_id: i64,
+    previous: Previous,
+    current: Vec<WAgent>,
+    mut todos: Vec<Todo>,
+    ag_tail: &[WAgent],
+    ag: &WAgent,
+    ports: Rc<RefCell<Vec<RaPort>>>,
+    mut i: usize,
+) -> KResult<Previous> {
+    let ty = ag.ty;
+    loop {
+        let len = ports.borrow().len();
+        if i == len {
+            let mut cur = current;
+            cur.insert(0, WAgent { ports, ..ag.clone() });
+            return aux_ags(cm, free_id, previous, cur, todos, ag_tail);
+        }
+        let ((link, pos), s) = ports.borrow()[i].clone();
+        match link {
+            L::LnkType(p, a) => {
+                ports.borrow_mut()[i] = (dummy(L::LnkValue(free_id, (p, a))), s);
+                todos.insert(0, (free_id, (p, a), (i, ty), new_switch(s)));
+                free_id += 1;
+            }
+            L::LnkSome => {
+                let mut prev = previous;
+                for &(a, p) in ports_from_contact_map(cm, ty, i)? {
+                    let mut copy = ports.borrow().clone();
+                    copy[i] = (dummy(L::LnkValue(free_id, (p, a))), s);
+                    let mut todos2 = todos.clone();
+                    todos2.insert(0, (free_id, (p, a), (i, ty), new_switch(s)));
+                    prev = aux_one(
+                        cm,
+                        free_id + 1,
+                        prev,
+                        current.clone(),
+                        todos2,
+                        ag_tail,
+                        ag,
+                        Rc::new(RefCell::new(copy)),
+                        i + 1,
+                    )?;
+                }
+                return Ok(prev);
+            }
+            L::LnkValue(..) => {}
+            L::LnkFree => match s {
+                Switching::Maintained | Switching::Erased => {
+                    if ports_from_contact_map(cm, ty, i)?.is_empty() {
+                        ports.borrow_mut()[i] = ((L::LnkAny, pos), s);
+                    }
+                }
+                Switching::Freed => return Err(KappaError::Failure("A free site cannot be freed".into())),
+                Switching::Linked(_) => {}
+            },
+            L::LnkAny | L::AnyFree => {
+                if s != Switching::Maintained && ports_from_contact_map(cm, ty, i)?.is_empty() && s == Switching::Freed {
+                    ports.borrow_mut()[i] = ((L::LnkAny, pos), Switching::Maintained);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+fn materialize(a: &WAgent) -> RuleAgent {
+    RuleAgent {
+        ra_type: a.ty,
+        ra_erased: a.erased,
+        ra_ports: a.ports.borrow().clone(),
+        ra_ints: a.ints.clone(),
+        ra_syntax: a.syntax.clone(),
+    }
+}
+
+/// `find_implicit_infos contact_map ags`
+pub fn find_implicit_infos(cm: &ContactMap, ags: &[RuleAgent]) -> KResult<Vec<(RuleMixture, Vec<Todo>)>> {
+    let w: Vec<WAgent> = ags
+        .iter()
+        .map(|a| WAgent {
+            ty: a.ra_type,
+            erased: a.ra_erased,
+            ints: a.ra_ints.clone(),
+            syntax: a.ra_syntax.clone(),
+            ports: Rc::new(RefCell::new(a.ra_ports.clone())),
+        })
+        .collect();
+    let prev = aux_ags(cm, lkappa::max_link_id(ags) + 1, Vec::new(), Vec::new(), Vec::new(), &w)?;
+    Ok(prev.iter().map(|(m, t)| (m.iter().map(materialize).collect(), t.clone())).collect())
+}
+
+type Work3 = (RuleMixture, Vec<Todo>, bool);
+
+fn with_port(ag: &RuleAgent, i: usize, port: RaPort) -> RuleAgent {
+    let mut ports = ag.ra_ports.clone();
+    ports[i] = port;
+    RuleAgent { ra_ports: ports, ..ag.clone() }
+}
+
+/// `List.rev_append prevs (ag :: ag_tail)`; `prevs` is OCaml's reversed
+/// prefix, given here in mixture order.
+fn rebuild(prevs: &[RuleAgent], ag: RuleAgent, ag_tail: &[RuleAgent]) -> RuleMixture {
+    let mut m: RuleMixture = prevs.to_vec();
+    m.push(ag);
+    m.extend_from_slice(ag_tail);
+    m
+}
+
+#[allow(clippy::too_many_arguments)]
+fn complete_with_candidate(
+    mut outs: Vec<Work3>,
+    prevs: &[RuleAgent],
+    ag: &RuleAgent,
+    ag_tail: &[RuleAgent],
+    id: i64,
+    todo: &[Todo],
+    p_id: usize,
+    dst_info: (usize, usize),
+    p_switch: Switching,
+) -> KResult<Vec<Work3>> {
+    let Some(((link, _), s)) = ag.ra_ports.get(p_id) else { return Ok(outs) };
+    match link {
+        L::LnkAny | L::AnyFree => {
+            if *s == Switching::Maintained {
+                let a = with_port(ag, p_id, (dummy(L::LnkValue(id, dst_info)), p_switch));
+                outs.insert(0, (rebuild(prevs, a, ag_tail), todo.to_vec(), false));
+            } else if *s == Switching::Erased && p_switch == Switching::Freed {
+                let a = with_port(ag, p_id, (dummy(L::LnkValue(id, dst_info)), *s));
+                outs.insert(0, (rebuild(prevs, a, ag_tail), todo.to_vec(), false));
+            }
+        }
+        L::LnkValue(k, x) => {
+            if *x == dst_info {
+                let (yes, no): (Vec<Todo>, Vec<Todo>) = todo
+                    .iter()
+                    .partition(|(j, _, (p2, a2), sw2)| j == k && p_id == *p2 && *a2 == ag.ra_type && *sw2 == p_switch);
+                match yes.len() {
+                    0 => {}
+                    1 => {
+                        let a = with_port(ag, p_id, (dummy(L::LnkValue(id, *x)), *s));
+                        outs.insert(0, (rebuild(prevs, a, ag_tail), no, false));
+                    }
+                    _ => return Err(assert_failure("pattern_compiler.ml", 175)),
+                }
+            }
+        }
+        L::LnkType(..) | L::LnkFree | L::LnkSome => {}
+    }
+    Ok(outs)
+}
+
+fn new_agent_with_one_link(
+    sigs: &Signatures,
+    ty_id: usize,
+    port: usize,
+    link: i64,
+    dst_info: (usize, usize),
+    switch: Switching,
+) -> KResult<RuleAgent> {
+    let arity = sigs.arity(ty_id)?;
+    let mut ports: Vec<RaPort> = vec![(dummy(L::LnkAny), Switching::Maintained); arity];
+    *ports.get_mut(port).ok_or_else(KappaError::index_out_of_bounds)? = (dummy(L::LnkValue(link, dst_info)), switch);
+    Ok(RuleAgent { ra_type: ty_id, ra_ports: ports, ra_ints: vec![RuleInternal::IAny; arity], ra_erased: false, ra_syntax: None })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_one_implicit_info(
+    sigs: &Signatures,
+    id: i64,
+    info: ((usize, usize), (usize, usize), Switching),
+    acc: &mut Vec<RuleAgent>,
+    fresh_only: bool,
+    out: Vec<Work3>,
+    todo: &[Todo],
+    list: &[RuleAgent],
+) -> KResult<Vec<Work3>> {
+    let ((port, ty_id), dst_info, s) = info;
+    match list.split_first() {
+        None => {
+            let mut m: RuleMixture = acc.clone();
+            m.push(new_agent_with_one_link(sigs, ty_id, port, id, dst_info, s)?);
+            let mut out = out;
+            out.insert(0, (m, todo.to_vec(), fresh_only));
+            Ok(out)
+        }
+        Some((ag, ag_tail)) => {
+            acc.push(ag.clone());
+            let out_tail = add_one_implicit_info(sigs, id, info, acc, fresh_only, out, todo, ag_tail);
+            acc.pop();
+            let out_tail = out_tail?;
+            if ty_id == ag.ra_type {
+                complete_with_candidate(out_tail, acc, ag, ag_tail, id, todo, port, dst_info, s)
+            } else {
+                Ok(out_tail)
+            }
+        }
+    }
+}
+
+/// `add_implicit_infos sigs l`: the rule mixtures and whether only fresh
+/// agents were added.
+pub fn add_implicit_infos(sigs: &Signatures, l: Vec<(RuleMixture, Vec<Todo>)>) -> KResult<Vec<(RuleMixture, bool)>> {
+    let mut acc: Vec<(RuleMixture, bool)> = Vec::new();
+    let mut work: Vec<Work3> = l.into_iter().map(|(a, b)| (a, b, true)).collect();
+    while !work.is_empty() {
+        let (m, todo, only_fresh) = work.remove(0);
+        match todo.split_first() {
+            None => acc.insert(0, (m, only_fresh)),
+            Some(((id, info, dst_info, s), todo2)) => {
+                let mut prefix = Vec::new();
+                work = add_one_implicit_info(sigs, *id, (*info, *dst_info, *s), &mut prefix, only_fresh, work, todo2, &m)?;
+            }
+        }
+    }
+    Ok(acc)
+}
+
+fn is_linked_on_port(me: i64, i: i64, id: usize, ((l, _), _): &RaPort) -> bool {
+    match l {
+        L::LnkValue(j, _) if i == *j => id as i64 != me,
+        _ => false,
+    }
+}
+
+fn is_linked_on(i: i64, ag: &RuleAgent) -> bool {
+    ag.ra_ports.iter().enumerate().any(|(k, p)| is_linked_on_port(-1, i, k, p))
+}
+
+type Transf = (Vec<Tr>, Vec<Tr>);
+type LinksTransf = Map<i64, Site<Place>>;
+
+fn define_full_transformation(
+    (mut removed, mut added): Transf,
+    links_transf: LinksTransf,
+    place: Place,
+    site: usize,
+    cand: Tr,
+    switch: Switching,
+) -> (Transf, LinksTransf) {
+    match switch {
+        Switching::Freed => {
+            removed.insert(0, cand);
+            added.insert(0, Transformation::Freed((place, site)));
+            ((removed, added), links_transf)
+        }
+        Switching::Maintained => ((removed, added), links_transf),
+        Switching::Erased => {
+            removed.insert(0, cand);
+            ((removed, added), links_transf)
+        }
+        Switching::Linked(i) => match links_transf.find_option(&i).copied() {
+            None => {
+                let l = links_transf.add(i, (place, site));
+                removed.insert(0, cand);
+                ((removed, added), l)
+            }
+            Some(dst) => {
+                let l = links_transf.remove(&i);
+                removed.insert(0, cand);
+                added.insert(0, Transformation::Linked((place, site), dst));
+                ((removed, added), l)
+            }
+        },
+    }
+}
+
+fn define_positive_transformation(
+    (removed, mut added): Transf,
+    links_transf: LinksTransf,
+    place: Place,
+    site: usize,
+    switch: Switching,
+) -> (Transf, LinksTransf) {
+    match switch {
+        Switching::Freed => {
+            added.insert(0, Transformation::Freed((place, site)));
+            ((removed, added), links_transf)
+        }
+        Switching::Erased | Switching::Maintained => ((removed, added), links_transf),
+        Switching::Linked(i) => match links_transf.find_option(&i).copied() {
+            None => ((removed, added), links_transf.add(i, (place, site))),
+            Some(dst) => {
+                added.insert(0, Transformation::Linked((place, site), dst));
+                ((removed, added), links_transf.remove(&i))
+            }
+        },
+    }
+}
+
+fn add_instantiation_free(actions: &mut Vec<Action<Place>>, pl: Place, s: usize, sw: Switching) {
+    if sw == Switching::Freed {
+        actions.insert(0, Action::Free((pl, s)));
+    }
+}
+
+fn add_side_site(
+    side: &mut Vec<(Site<Place>, BindingState<Place>)>,
+    bt: BindingState<Place>,
+    pl: Place,
+    s: usize,
+    sw: Switching,
+) {
+    if sw != Switching::Maintained {
+        side.insert(0, ((pl, s), bt));
+    }
+}
+
+fn add_freed_side_effect(side: &mut Vec<Site<Place>>, pl: Place, s: usize, ((l, _), sw): &RaPort) {
+    if matches!(l, L::LnkValue(..)) && *sw == Switching::Freed {
+        side.insert(0, (pl, s));
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn make_instantiation(
+    place: Place,
+    links: &Map<i64, Test<Place>>,
+    event: Event<Place>,
+    ref_ports: &[RaPort],
+    is_erased: bool,
+    syntax: &Option<(Vec<RaPort>, Vec<RuleInternal>)>,
+) -> KResult<Event<Place>> {
+    match syntax {
+        None => {
+            let mut e = event;
+            for site_id in (0..ref_ports.len()).rev() {
+                add_freed_side_effect(&mut e.side_effects_dst, place, site_id, &ref_ports[site_id]);
+            }
+            Ok(e)
+        }
+        Some((ports, ints)) => {
+            let mut e = event;
+            if e.tests.is_empty() {
+                return Err(assert_failure("pattern_compiler.ml", 323));
+            }
+            let mut tests = e.tests.remove(0);
+            tests.insert(0, Test::IsHere(place));
+            if is_erased {
+                e.actions.insert(0, Action::Remove(place));
+            }
+            let mut links = links.clone();
+            for (site_id, ((l, _), s)) in ports.iter().enumerate() {
+                match *kappa_ds::error::get(ints, site_id)? {
+                    RuleInternal::IAny | RuleInternal::IAnyErased => {}
+                    RuleInternal::IAnyChanged(j) => e.actions.insert(0, Action::ModInternal((place, site_id), j)),
+                    RuleInternal::IValChanged(i, j) => {
+                        tests.insert(0, Test::HasInternal((place, site_id), i));
+                        if i != j {
+                            e.actions.insert(0, Action::ModInternal((place, site_id), j));
+                        }
+                    }
+                    RuleInternal::IValErased(i) => tests.insert(0, Test::HasInternal((place, site_id), i)),
+                }
+                let s = *s;
+                match l {
+                    L::LnkAny | L::AnyFree => {
+                        if s == Switching::Maintained {
+                            let rp = kappa_ds::error::get(ref_ports, site_id)?;
+                            add_freed_side_effect(&mut e.side_effects_dst, place, site_id, rp);
+                        }
+                        add_instantiation_free(&mut e.actions, place, site_id, s);
+                        add_side_site(&mut e.side_effects_src, BindingState::Any, place, site_id, s);
+                    }
+                    L::LnkFree => {
+                        tests.insert(0, Test::IsFree((place, site_id)));
+                        add_instantiation_free(&mut e.actions, place, site_id, s);
+                    }
+                    L::LnkSome => {
+                        tests.insert(0, Test::IsBound((place, site_id)));
+                        add_instantiation_free(&mut e.actions, place, site_id, s);
+                        add_side_site(&mut e.side_effects_src, BindingState::Bound, place, site_id, s);
+                    }
+                    L::LnkType(b, a) => {
+                        tests.insert(0, Test::HasBindingType((place, site_id), (*a, *b)));
+                        add_instantiation_free(&mut e.actions, place, site_id, s);
+                        add_side_site(&mut e.side_effects_src, BindingState::BoundType((*a, *b)), place, site_id, s);
+                    }
+                    L::LnkValue(i, _) => {
+                        if let Some(x) = links.find_option(i).copied() {
+                            tests.insert(0, x);
+                            links = links.remove(i);
+                        }
+                        add_instantiation_free(&mut e.actions, place, site_id, s);
+                    }
+                }
+            }
+            e.tests.insert(0, tests);
+            Ok(e)
+        }
+    }
+}
+
+struct CcBuild {
+    wk: pattern::Work,
+    transf: Transf,
+    links_transf: LinksTransf,
+    event: Event<Place>,
+    remains: Vec<RuleAgent>,
+}
+
+/// `add_agents_in_cc`: builds one CC starting from `todo` (the first agent).
+fn add_agents_in_cc(
+    id: usize,
+    mut wk: pattern::Work,
+    transf: Transf,
+    links_transf: LinksTransf,
+    event: Event<Place>,
+    remains: Vec<RuleAgent>,
+    todo: Vec<RuleAgent>,
+) -> KResult<CcBuild> {
+    let mut r_l: Map<i64, (usize, usize, usize)> = Map::empty(); // link -> (node id, node type, site)
+    let (mut transf, mut l_t, mut event, mut re, mut acc) = (transf, links_transf, event, remains, todo);
+    loop {
+        if acc.is_empty() {
+            if let Some((key, _)) = r_l.root() {
+                return Err(link_occurence_failure(*key, &Loc::dummy()));
+            }
+            return Ok(CcBuild { wk, transf, links_transf: l_t, event, remains: re });
+        }
+        let ag = acc.remove(0);
+        let node = wk.new_node(ag.ra_type)?;
+        let place = Place::Existing(node, id);
+        if ag.ra_erased {
+            transf.0.insert(0, Transformation::Agent(place));
+        }
+        let mut c_l: Map<i64, Test<Place>> = Map::empty();
+        for site_id in 0..ag.ra_ports.len() {
+            let neg = Transformation::NegativeInternalized((place, site_id));
+            match *kappa_ds::error::get(&ag.ra_ints, site_id)? {
+                RuleInternal::IAny => {}
+                RuleInternal::IAnyErased => transf.0.insert(0, neg),
+                RuleInternal::IAnyChanged(j) => {
+                    transf.0.insert(0, neg);
+                    transf.1.insert(0, Transformation::PositiveInternalized(place, site_id, j));
+                }
+                RuleInternal::IValChanged(i, j) => {
+                    wk.new_internal_state((node, site_id), i)?;
+                    if i != j {
+                        transf.0.insert(0, neg);
+                        transf.1.insert(0, Transformation::PositiveInternalized(place, site_id, j));
+                    }
+                }
+                RuleInternal::IValErased(i) => {
+                    wk.new_internal_state((node, site_id), i)?;
+                    transf.0.insert(0, neg);
+                }
+            }
+            let ((link, pos), s) = ag.ra_ports[site_id].clone();
+            match link {
+                L::LnkAny | L::AnyFree => {
+                    let cand = Transformation::NegativeWhatEver((place, site_id));
+                    (transf, l_t) = define_full_transformation(transf, l_t, place, site_id, cand, s);
+                }
+                L::LnkFree => {
+                    wk.new_free((node, site_id))?;
+                    let cand = Transformation::Freed((place, site_id));
+                    (transf, l_t) = define_full_transformation(transf, l_t, place, site_id, cand, s);
+                }
+                L::LnkSome | L::LnkType(..) => {
+                    return Err(KappaError::internal(
+                        "Try to create the connected components of an ambiguous mixture.",
+                        &Loc::dummy(),
+                    ))
+                }
+                L::LnkValue(i, _) => match r_l.find_option(&i).copied() {
+                    Some((n2, t2, s2)) => {
+                        let dst_place = (Place::Existing((n2, t2), id), s2);
+                        wk.new_link((node, site_id), ((n2, t2), s2))?;
+                        c_l = c_l.add(i, Test::IsBoundTo((place, site_id), dst_place));
+                        let cand = Transformation::Linked((place, site_id), dst_place);
+                        (transf, l_t) = define_full_transformation(transf, l_t, place, site_id, cand, s);
+                        r_l = r_l.remove(&i);
+                    }
+                    None => {
+                        // Tools.array_filter: indices in decreasing order
+                        let mut same: Vec<usize> = ag
+                            .ra_ports
+                            .iter()
+                            .enumerate()
+                            .filter(|(k, p)| is_linked_on_port(site_id as i64, i, *k, p))
+                            .map(|(k, _)| k)
+                            .collect();
+                        same.reverse();
+                        let no_other = |l: &[RuleAgent]| l.iter().all(|x| !is_linked_on(i, x));
+                        if same.len() == 1 && no_other(&acc) && no_other(&re) {
+                            let site2 = same[0];
+                            if site2 > site_id {
+                                wk.new_link((node, site_id), (node, site2))?;
+                                let cand = Transformation::Linked((place, site_id), (place, site2));
+                                (transf, l_t) = define_full_transformation(transf, l_t, place, site_id, cand, s);
+                            } else {
+                                (transf, l_t) = define_positive_transformation(transf, l_t, place, site_id, s);
+                            }
+                            c_l = c_l.add(i, Test::IsBoundTo((place, site_id), (place, site2)));
+                        } else if !same.is_empty() {
+                            return Err(link_occurence_failure(i, &pos));
+                        } else {
+                            r_l = r_l.add(i, (node.0, node.1, site_id));
+                            (transf, l_t) = define_positive_transformation(transf, l_t, place, site_id, s);
+                            let (yes, no): (Vec<RuleAgent>, Vec<RuleAgent>) =
+                                re.iter().cloned().partition(|x| is_linked_on(i, x));
+                            match yes.len() {
+                                0 => {
+                                    if acc.iter().filter(|x| is_linked_on(i, x)).count() == 1 {
+                                        re = no;
+                                    } else {
+                                        return Err(link_occurence_failure(i, &pos));
+                                    }
+                                }
+                                1 if no_other(&acc) => {
+                                    re = no;
+                                    acc.insert(0, yes[0].clone());
+                                }
+                                _ => return Err(link_occurence_failure(i, &pos)),
+                            }
+                        }
+                    }
+                },
+            }
+        }
+        event = make_instantiation(place, &c_l, event, &ag.ra_ports, ag.ra_erased, &ag.ra_syntax)?;
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn complete_with_creation(
+    (removed, mut added): Transf,
+    links_transf: LinksTransf,
+    actions: Vec<Action<Place>>,
+    created: &[raw_mixture::Agent],
+) -> KResult<(Vec<Action<Place>>, Transf)> {
+    let mut create_actions: Vec<Action<Place>> = Vec::new();
+    let mut actions = actions;
+    let mut l_t = links_transf;
+    for (fresh, ag) in created.iter().enumerate() {
+        let place = Place::Fresh(ag.a_type, fresh);
+        added.insert(0, Transformation::Agent(place));
+        let mut intf: Vec<(usize, Option<usize>)> = Vec::new();
+        for site_id in 0..ag.a_ports.len() {
+            let point = match *kappa_ds::error::get(&ag.a_ints, site_id)? {
+                None => (site_id, None),
+                Some(i) => {
+                    added.insert(0, Transformation::PositiveInternalized(place, site_id, i));
+                    actions.insert(0, Action::ModInternal((place, site_id), i));
+                    (site_id, Some(i))
+                }
+            };
+            match ag.a_ports[site_id] {
+                raw_mixture::Link::Free => {
+                    added.insert(0, Transformation::Freed((place, site_id)));
+                    actions.insert(0, Action::Free((place, site_id)));
+                }
+                raw_mixture::Link::Val(i) => match l_t.pop(&i) {
+                    (Some(dst), l2) => {
+                        added.insert(0, Transformation::Linked((place, site_id), dst));
+                        actions.insert(0, Action::BindTo(dst, (place, site_id)));
+                        actions.insert(0, Action::BindTo((place, site_id), dst));
+                        l_t = l2;
+                    }
+                    (None, l2) => l_t = l2.add(i, (place, site_id)),
+                },
+            }
+            intf.insert(0, point);
+        }
+        intf.reverse();
+        create_actions.insert(0, Action::Create(place, intf));
+    }
+    if let Some((i, _)) = l_t.root() {
+        return Err(link_occurence_failure(*i, &Loc::dummy()));
+    }
+    // List.rev_append actions create_actions
+    let mut out: Vec<Action<Place>> = actions.into_iter().rev().collect();
+    out.extend(create_actions);
+    let mut removed = removed;
+    removed.reverse();
+    added.reverse();
+    Ok((out, (removed, added)))
+}
+
+fn incr_origin(o: RevDep) -> RevDep {
+    match o {
+        RevDep::Rule(i) => RevDep::Rule(i + 1),
+        x => x,
+    }
+}
+
+/// One element of the result of `connected_components_of_mixture`:
+/// `((origin, ccs, event, (removed, added)), fresh_only)`.
+#[derive(Debug, Clone)]
+pub struct CompiledMixture {
+    pub origin: Option<RevDep>,
+    pub ccs: Vec<(Id, Rc<Cc>)>,
+    pub event: Event<Place>,
+    pub removed: Vec<Tr>,
+    pub added: Vec<Tr>,
+    pub fresh_only: bool,
+}
+
+/// `connected_components_of_mixture ~debug_mode created (mix, b) (env, origin)`
+pub fn connected_components_of_mixture(
+    debug_mode: bool,
+    created: &[raw_mixture::Agent],
+    (mix, fresh_only): (RuleMixture, bool),
+    env: PreEnv,
+    origin: Option<RevDep>,
+) -> KResult<(CompiledMixture, PreEnv, Option<RevDep>)> {
+    let mut env = env;
+    let mut transf: Transf = (Vec::new(), Vec::new());
+    let mut event: Event<Place> = instantiation::empty_event();
+    let mut l_t: LinksTransf = Map::empty();
+    let mut acc: Vec<(Id, Rc<Cc>)> = Vec::new();
+    let mut id = 0usize;
+    let mut remains = mix;
+    while !remains.is_empty() {
+        let h = remains.remove(0);
+        let wk = pattern::begin_new(&env)?;
+        event.tests.insert(0, Vec::new());
+        let b = add_agents_in_cc(id, wk, transf, l_t, event, remains, vec![h])?;
+        let (env2, inj, cc, cc_id) = b.wk.finish_new(debug_mode, origin)?;
+        let ren = |t: &Tr| t.rename(debug_mode, id, &inj);
+        let added = b.transf.1.iter().map(ren).collect::<KResult<Vec<_>>>()?;
+        let removed = b.transf.0.iter().map(ren).collect::<KResult<Vec<_>>>()?;
+        event = instantiation::rename_abstract_event(debug_mode, id, &inj, &b.event)?;
+        let mut err = None;
+        l_t = b.links_transf.map(&mut |&(p, s): &Site<Place>| match p.rename(debug_mode, id, &inj) {
+            Ok(p2) => (p2, s),
+            Err(e) => {
+                err.get_or_insert(e);
+                (p, s)
+            }
+        });
+        if let Some(e) = err {
+            return Err(e);
+        }
+        transf = (removed, added);
+        env = env2;
+        acc.push((cc_id, cc));
+        id += 1;
+        remains = b.remains;
+    }
+    let (removed, added) = transf;
+    let mut actions = event.actions.clone();
+    for t in &added {
+        if let Transformation::Linked(x, y) = t {
+            if x.0.is_fresh() || y.0.is_fresh() {
+                actions.insert(0, Action::BindTo(*x, *y));
+            } else {
+                actions.insert(0, Action::Bind(*x, *y));
+            }
+        }
+    }
+    let rr: Vec<Tr> = removed.into_iter().rev().collect();
+    let ra: Vec<Tr> = added.into_iter().rev().collect();
+    let (actions2, (removed2, added2)) = complete_with_creation((rr, ra), l_t, actions, created)?;
+    event.actions = actions2;
+    Ok((
+        CompiledMixture { origin, ccs: acc, event, removed: removed2, added: added2, fresh_only },
+        env,
+        origin.map(incr_origin),
+    ))
+}
+
+/// `rule_mixtures_of_ambiguous_rule contact_map sigs precomp_mixs`
+pub fn rule_mixtures_of_ambiguous_rule(
+    contact_map: &ContactMap,
+    sigs: &Signatures,
+    precomp_mixs: &[RuleAgent],
+) -> KResult<Vec<(RuleMixture, bool)>> {
+    let copy: Vec<RuleAgent> = precomp_mixs.iter().map(lkappa::copy_rule_agent).collect();
+    add_implicit_infos(sigs, find_implicit_infos(contact_map, &copy)?)
+}
+
+/// `connected_components_sum_of_ambiguous_rule ~debug_mode ~compile_mode_on
+/// contact_map env ?origin precomp_mixs created`. The mixtures are compiled
+/// from the **last** one (`List_util.fold_right_map`), results in order.
+pub fn connected_components_sum_of_ambiguous_rule(
+    debug_mode: bool,
+    contact_map: &ContactMap,
+    env: PreEnv,
+    origin: Option<RevDep>,
+    precomp_mixs: &[RuleAgent],
+    created: &[raw_mixture::Agent],
+) -> KResult<(Vec<CompiledMixture>, PreEnv, Option<RevDep>)> {
+    let all_mixs = rule_mixtures_of_ambiguous_rule(contact_map, env.sigs(), precomp_mixs)?;
+    let (mut env, mut origin) = (env, origin);
+    let mut out = Vec::with_capacity(all_mixs.len());
+    for m in all_mixs.into_iter().rev() {
+        let (r, e, o) = connected_components_of_mixture(debug_mode, created, m, env, origin)?;
+        out.push(r);
+        env = e;
+        origin = o;
+    }
+    out.reverse();
+    Ok((out, env, origin))
+}
+
+/// `connected_components_sum_of_ambiguous_mixture ~debug_mode
+/// ~compile_mode_on contact_map env ?origin mix`: for each disambiguated
+/// mixture (**reversed** order), its CCs and tests.
+#[allow(clippy::type_complexity)]
+pub fn connected_components_sum_of_ambiguous_mixture(
+    debug_mode: bool,
+    contact_map: &ContactMap,
+    env: PreEnv,
+    origin: Option<RevDep>,
+    mix: &[RuleAgent],
+) -> KResult<(PreEnv, Vec<(Vec<(Id, Rc<Cc>)>, Vec<Vec<Test<Place>>>)>)> {
+    let (rules, env, _) = connected_components_sum_of_ambiguous_rule(debug_mode, contact_map, env, origin, mix, &[])?;
+    let mut out = Vec::with_capacity(rules.len());
+    for r in rules.into_iter().rev() {
+        if !r.removed.is_empty() || !r.added.is_empty() {
+            return Err(assert_failure("pattern_compiler.ml", 723));
+        }
+        out.push((r.ccs, r.event.tests));
+    }
+    Ok((env, out))
+}

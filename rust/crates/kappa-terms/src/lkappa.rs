@@ -85,6 +85,31 @@ pub fn link_of_json<A, An>(
     }
 }
 
+/// `LKappa.print_link pr_port pr_type pr_annot` (`pr_port` receives the
+/// agent type first, like OCaml).
+pub fn print_link<A, An>(
+    pr_port: &dyn Fn(&mut ocaml_compat::format::Formatter, &A, &A),
+    pr_type: &dyn Fn(&mut ocaml_compat::format::Formatter, &A),
+    pr_annot: &dyn Fn(&mut ocaml_compat::format::Formatter, &An),
+    f: &mut ocaml_compat::format::Formatter,
+    l: &Link<A, An>,
+) {
+    match l {
+        Link::AnyFree | Link::LnkAny => f.print_string("#"),
+        Link::LnkType(p, a) => {
+            pr_port(f, a, p);
+            f.print_string(".");
+            pr_type(f, a);
+        }
+        Link::LnkFree => f.print_string("."),
+        Link::LnkSome => f.print_string("_"),
+        Link::LnkValue(i, a) => {
+            f.print_string(i.to_string());
+            pr_annot(f, a);
+        }
+    }
+}
+
 /// `LKappa.string_guard_option_to_json ~filenames`.
 pub fn string_guard_option_to_json(files: &[String], g: &Option<Guard<String>>) -> Json {
     of_option(g, |g| formula_to_json(&|x| yojson_of_annoted(files, x, |s: &String| Json::str(s.as_str())), g))

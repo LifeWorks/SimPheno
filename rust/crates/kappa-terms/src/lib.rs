@@ -3,7 +3,11 @@
 
 pub mod alg_expr;
 pub mod contact_map;
+pub mod instantiation;
 pub mod lkappa;
+pub mod matching;
+pub mod pattern;
+pub mod pattern_compiler;
 pub mod primitives;
 pub mod raw_mixture;
 

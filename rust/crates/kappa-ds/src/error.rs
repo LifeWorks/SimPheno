@@ -24,6 +24,10 @@ pub enum KappaError {
     InvalidArgument(String),
     /// `Failure msg`
     Failure(String),
+    /// Any other OCaml exception (`Assert_failure`, `Renaming.Undefined`,
+    /// ...), as a short description in the spirit of `Printexc.to_string`
+    /// (`Assert_failure` positions are approximate: file and line only).
+    Exn(String),
 }
 
 pub type KResult<T> = Result<T, KappaError>;
@@ -65,6 +69,11 @@ impl KappaError {
     }
 }
 
+/// `assert false` (or a failed `assert`) at `file:line`.
+pub fn assert_failure(file: &str, line: u32) -> KappaError {
+    KappaError::Exn(format!("Assert_failure({file}:{line})"))
+}
+
 /// `v.get(i)` raising OCaml's `Invalid_argument "index out of bounds"`.
 pub fn get<T>(v: &[T], i: usize) -> KResult<&T> {
     v.get(i).ok_or_else(KappaError::index_out_of_bounds)
@@ -82,6 +91,7 @@ impl fmt::Display for KappaError {
             KappaError::NotFound => write!(f, "Not_found"),
             KappaError::InvalidArgument(s) => write!(f, "Invalid_argument({s:?})"),
             KappaError::Failure(s) => write!(f, "Failure({s:?})"),
+            KappaError::Exn(s) => write!(f, "{s}"),
         }
     }
 }

@@ -40,13 +40,26 @@ pub fn parse_files(syntax: Syntax, files: &[String]) -> ParseOutcome {
 /// entries above the stack top (the result then depends on what earlier
 /// parses of the OCaml process left there; here: a fresh process).
 pub fn parse_files_with_stale(syntax: Syntax, files: &[String]) -> (ParseOutcome, bool) {
+    match parse_files_compil_with_stale(syntax, files) {
+        (Ok(compil), stale) => (ParseOutcome::Ok(compil_to_json(&compil).to_compact_string()), stale),
+        (Err(o), stale) => (o, stale),
+    }
+}
+
+/// [`parse_files`] returning the parsed compil itself (input of
+/// `lkappa_compiler::compil_of_ast`); `Err` is any other outcome.
+pub fn parse_files_compil(syntax: Syntax, files: &[String]) -> Result<ParsingCompil, ParseOutcome> {
+    parse_files_compil_with_stale(syntax, files).0
+}
+
+fn parse_files_compil_with_stale(syntax: Syntax, files: &[String]) -> (Result<ParsingCompil, ParseOutcome>, bool) {
     let mut env4: Env<V> = Env::new();
     let mut env3 = Env::new();
     let mut compil = empty_compil();
     for f in files {
         let src = match std::fs::read(f) {
             Ok(s) => s,
-            Err(e) => return (ParseOutcome::Escaped(format!("Sys_error {f}: {e}")), false),
+            Err(e) => return (Err(ParseOutcome::Escaped(format!("Sys_error {f}: {e}"))), false),
         };
         let mut lb = LexBuf::new(f, src);
         compil.filenames.insert(0, f.clone());
@@ -56,10 +69,10 @@ pub fn parse_files_with_stale(syntax: Syntax, files: &[String]) -> (ParseOutcome
         };
         match r {
             Ok(c) => compil = c,
-            Err(o) => return (o, env4.stale_read || env3.stale_read),
+            Err(o) => return (Err(o), env4.stale_read || env3.stale_read),
         }
     }
-    (ParseOutcome::Ok(compil_to_json(&compil).to_compact_string()), env4.stale_read || env3.stale_read)
+    (Ok(compil), env4.stale_read || env3.stale_read)
 }
 
 /// Map a parse failure that is not a syntax error.

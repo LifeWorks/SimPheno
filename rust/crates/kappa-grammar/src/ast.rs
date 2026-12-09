@@ -30,6 +30,10 @@ use kappa_terms::alg_expr::{
 use kappa_terms::counters_info::{CounterSig, Origin};
 use kappa_terms::lkappa::{link_of_json, link_to_json, string_guard_option_of_json, string_guard_option_to_json, Guard, Link};
 use kappa_terms::primitives::{print_expr_of_yojson, print_expr_to_yojson, DinKind, PrintExpr};
+use kappa_ds::error::{KResult, KappaError};
+use kappa_terms::alg_expr::print as alg_print;
+use kappa_terms::lkappa::print_link;
+use ocaml_compat::format::Formatter;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -980,6 +984,360 @@ pub fn compil_of_json(j: &Json) -> JResult<ParsingCompil> {
         conflicts: to_list(get("conflicts")?, |t| sa_triple_of_json(names, t))?,
         sequential_bonds: to_list(get("sequential_bonds")?, |t| sa_triple_of_json(names, t))?,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Checks, signature inference and printers used by LKappa_compiler
+// ---------------------------------------------------------------------------
+
+/// `Ast.no_more_site_on_right error left right`: every port of `right`
+/// is in `left`; otherwise `false`, or with `error` the
+/// `Malformed_Decl` "Site '..' was not mentionned in the left-hand side.".
+pub fn no_more_site_on_right<A, B>(error: bool, left: &[Site<A>], right: &[Site<B>]) -> KResult<bool> {
+    for s in right {
+        if let Site::Port(p) = s {
+            let found = left.iter().any(|l| matches!(l, Site::Port(p2) if p2.port_name.0 == p.port_name.0));
+            if !found {
+                if error {
+                    return Err(KappaError::malformed(
+                        format!("Site '{}' was not mentionned in the left-hand side.", p.port_name.0),
+                        &p.port_name.1,
+                    ));
+                }
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn merge_internal_mod(mut acc: Internal, m: &Option<Annoted<String>>) -> Internal {
+    if let Some((x, pos)) = m {
+        if !acc.iter().any(|(x2, _)| x2.as_deref() == Some(x.as_str())) {
+            acc.insert(0, (Some(x.clone()), pos.clone()));
+        }
+    }
+    acc
+}
+
+fn merge_internals(mut acc: Internal, l: &Internal) -> Internal {
+    for y in l {
+        if y.0.is_none() || acc.iter().any(|(x2, _)| *x2 == y.0) {
+            continue;
+        }
+        acc.insert(0, y.clone());
+    }
+    acc
+}
+
+fn merge_sites_counter(c: CounterSig, mut l: Vec<Site<CounterSig>>) -> Vec<Site<CounterSig>> {
+    for s in &l {
+        if let Site::Counter(c2) = s {
+            if c2.counter_sig_name.0 == c.counter_sig_name.0 {
+                return l;
+            }
+        }
+    }
+    // OCaml stops at the first counter of the same name; a port of the same
+    // name does not stop the search
+    l.push(Site::Counter(c));
+    l
+}
+
+fn merge_sites_port(p: &Port, mut l: Vec<Site<CounterSig>>) -> Vec<Site<CounterSig>> {
+    for s in l.iter_mut() {
+        if let Site::Port(h) = s {
+            if h.port_name.0 == p.port_name.0 {
+                let ints = merge_internals(h.port_int.clone(), &p.port_int);
+                h.port_int = merge_internal_mod(ints, &p.port_int_mod);
+                return l;
+            }
+        }
+    }
+    l.push(Site::Port(Port { port_link: Vec::new(), ..p.clone() }));
+    l
+}
+
+fn merge_sites(acc: Vec<Site<CounterSig>>, s: &[Site<Counter>]) -> Vec<Site<CounterSig>> {
+    s.iter().fold(acc, |acc, x| match x {
+        Site::Port(p) => merge_sites_port(p, acc),
+        Site::Counter(c) => merge_sites_counter(counter_sig_of_counter(c), acc),
+    })
+}
+
+fn merge_agents(mut acc: Vec<AgentSig>, m: &Mixture) -> Vec<AgentSig> {
+    for line in m {
+        for a in line {
+            let ParametricAgent::Present(x, s, _) = a else { continue };
+            let pos = acc.iter().position(|h| matches!(h, ParametricAgent::Present((na, _), _, _) if *na == x.0));
+            match pos {
+                Some(i) => {
+                    let ParametricAgent::Present(_, s2, _) = &acc[i] else { continue };
+                    let merged = merge_sites(s2.clone(), s);
+                    acc[i] = ParametricAgent::Present(x.clone(), merged, AgentMod::NoMod);
+                }
+                None => {
+                    let sites = s
+                        .iter()
+                        .map(|site| match site {
+                            Site::Port(p) => Site::Port(Port { port_link: Vec::new(), ..p.clone() }),
+                            Site::Counter(c) => Site::Counter(counter_sig_of_counter(c)),
+                        })
+                        .collect();
+                    acc.push(ParametricAgent::Present(x.clone(), sites, AgentMod::NoMod));
+                }
+            }
+        }
+    }
+    acc
+}
+
+fn merge_tokens<'a>(mut acc: Vec<Annoted<String>>, l: impl IntoIterator<Item = &'a Annoted<String>>) -> Vec<Annoted<String>> {
+    for tok in l {
+        if !acc.iter().any(|(na, _)| *na == tok.0) {
+            acc.push(tok.clone());
+        }
+    }
+    acc
+}
+
+type SigAcc = (Vec<AgentSig>, Vec<Annoted<String>>);
+
+fn sig_from_rule((ags, toks): SigAcc, r: &Rule) -> SigAcc {
+    match &r.rewrite {
+        RuleContent::Edit(e) => (merge_agents(ags, &e.mix), merge_tokens(toks, e.delta_token.iter().map(|(_, t)| t))),
+        RuleContent::Arrow(a) => {
+            let (ags, toks) = if r.bidirectional {
+                (merge_agents(ags, &a.rhs), merge_tokens(toks, a.add_token.iter().map(|(_, t)| t)))
+            } else {
+                (ags, toks)
+            };
+            (merge_agents(ags, &a.lhs), merge_tokens(toks, a.rm_token.iter().map(|(_, t)| t)))
+        }
+    }
+}
+
+/// `Ast.infer_agent_signatures`.
+pub fn infer_agent_signatures(r: &ParsingCompil) -> ParsingCompil {
+    let mut acc: SigAcc = (r.signatures.clone(), r.tokens.clone());
+    for (_, _, i) in &r.init {
+        acc = match i {
+            InitT::InitMix((m, _)) => (merge_agents(acc.0, m), acc.1),
+            InitT::InitTok(l) => (acc.0, merge_tokens(acc.1, l)),
+        };
+    }
+    for (_, _, (rule, _)) in &r.rules {
+        acc = sig_from_rule(acc, rule);
+    }
+    for ((_, _, ms, _), _) in &r.perturbations {
+        for m in ms {
+            if let ModifExpr::Apply(_, (rule, _)) = m {
+                acc = sig_from_rule(acc, rule);
+            }
+        }
+    }
+    Compil { signatures: acc.0, tokens: acc.1, ..r.clone() }
+}
+
+fn pr_sep_space(f: &mut Formatter) {
+    f.print_space();
+}
+
+fn print_ast_link(f: &mut Formatter, mod_l: &Option<Option<Annoted<i64>>>, l: &[Annoted<PortLink>]) {
+    if !l.is_empty() || mod_l.is_some() {
+        f.print_string("[");
+        for (k, (x, _)) in l.iter().enumerate() {
+            if k > 0 {
+                pr_sep_space(f);
+            }
+            print_link(
+                &|f: &mut Formatter, _: &Annoted<String>, p: &Annoted<String>| f.print_string(&p.0),
+                &|f: &mut Formatter, a: &Annoted<String>| f.print_string(&a.0),
+                &|_: &mut Formatter, _: &()| {},
+                f,
+                x,
+            );
+        }
+        if let Some(x) = mod_l {
+            f.print_string("/");
+            match x {
+                Some((l, _)) => f.print_string(l.to_string()),
+                None => f.print_string("."),
+            }
+        }
+        f.print_string("]");
+    }
+}
+
+fn print_ast_internal(f: &mut Formatter, mod_i: &Option<Annoted<String>>, l: &Internal) {
+    if !l.is_empty() || mod_i.is_some() {
+        f.print_string("{");
+        for (k, (x, _)) in l.iter().enumerate() {
+            if k > 0 {
+                pr_sep_space(f);
+            }
+            f.print_string(x.as_deref().unwrap_or("#"));
+        }
+        if let Some((i, _)) = mod_i {
+            f.print_string("/");
+            f.print_string(i);
+        }
+        f.print_string("}");
+    }
+}
+
+fn print_counter(f: &mut Formatter, c: &Counter) {
+    f.print_string(&c.counter_name.0);
+    f.print_string("{");
+    if let Some((t, _)) = &c.counter_test {
+        f.print_string(match t {
+            CounterTest::Ceq(x) => format!("={x}"),
+            CounterTest::Cgte(x) => format!(">={x}"),
+            CounterTest::Clte(x) => format!("<={x}"),
+            CounterTest::Cvar(x) => format!("={x}"),
+        });
+    }
+    if c.counter_delta.0 != 0 {
+        if c.counter_test.is_some() {
+            f.print_string("/");
+        }
+        f.print_string(format!("+={}", c.counter_delta.0));
+    }
+    f.print_string("}");
+}
+
+fn print_ast_agent(f: &mut Formatter, a: &Agent) {
+    match a {
+        ParametricAgent::Absent(_) => f.print_string("."),
+        ParametricAgent::Present((name, _), l, m) => {
+            f.print_string(name);
+            f.print_string("(");
+            for (k, s) in l.iter().enumerate() {
+                if k > 0 {
+                    f.print_string(" ");
+                }
+                match s {
+                    Site::Port(p) => {
+                        f.print_string(&p.port_name.0);
+                        print_ast_internal(f, &p.port_int_mod, &p.port_int);
+                        print_ast_link(f, &p.port_link_mod, &p.port_link);
+                    }
+                    Site::Counter(c) => print_counter(f, c),
+                }
+            }
+            f.print_string(")");
+            f.print_string(match m {
+                AgentMod::Create => "+",
+                AgentMod::Erase => "-",
+                AgentMod::NoMod => "",
+            });
+        }
+    }
+}
+
+/// `Ast.print_ast_mix`.
+pub fn print_ast_mix(f: &mut Formatter, m: &Mixture) {
+    for (k, line) in m.iter().enumerate() {
+        if k > 0 {
+            f.print_string("\\");
+            f.print_space();
+        }
+        for (j, a) in line.iter().enumerate() {
+            if j > 0 {
+                f.print_string(",");
+                f.print_space();
+            }
+            print_ast_agent(f, a);
+        }
+    }
+}
+
+fn pr_mix_bars(f: &mut Formatter, m: &Mixture) {
+    f.print_string("|");
+    print_ast_mix(f, m);
+    f.print_string("|");
+}
+
+#[allow(clippy::ptr_arg)]
+fn pr_tok_plain(f: &mut Formatter, t: &String) {
+    f.print_string(t);
+}
+
+#[allow(clippy::ptr_arg)]
+fn pr_var_quoted(f: &mut Formatter, x: &String) {
+    f.print_string("'");
+    f.print_string(x);
+    f.print_string("'");
+}
+
+/// `Ast.print_ast_alg_expr`.
+pub fn print_ast_alg_expr(f: &mut Formatter, e: &MixExpr) {
+    alg_print(&pr_mix_bars, &pr_tok_plain, &pr_var_quoted, f, e);
+}
+
+fn print_one_size(f: &mut Formatter, tk: &[TokenDelta], mix: &Mixture) {
+    print_ast_mix(f, mix);
+    if !tk.is_empty() {
+        f.print_string(" | ");
+    }
+    for (k, ((nb, _), (n, _))) in tk.iter().enumerate() {
+        if k > 0 {
+            f.print_string(" + ");
+        }
+        print_ast_alg_expr(f, nb);
+        f.print_string(" ");
+        f.print_string(n);
+    }
+}
+
+fn print_rates_one_dir(f: &mut Formatter, un: &Option<RateUn>, def: &MixExpr) {
+    print_ast_alg_expr(f, def);
+    if let Some(((d, _), max_dist)) = un {
+        f.print_string(" {");
+        print_ast_alg_expr(f, d);
+        if let Some((md, _)) = max_dist {
+            f.print_space();
+            f.print_string(":");
+            print_ast_alg_expr(f, md);
+        }
+        f.print_string("}");
+    }
+}
+
+/// `Ast.print_ast_rule`.
+pub fn print_ast_rule(f: &mut Formatter, r: &Rule) {
+    f.open_hbox();
+    match &r.rewrite {
+        RuleContent::Edit(e) => {
+            f.open_hbox();
+            print_one_size(f, &e.delta_token, &e.mix);
+            f.print_string(" ");
+            f.close_box();
+        }
+        RuleContent::Arrow(a) => {
+            f.open_hbox();
+            print_one_size(f, &a.rm_token, &a.lhs);
+            f.print_string(" ");
+            f.print_string(if r.bidirectional { "<->" } else { "->" });
+            f.print_space();
+            print_one_size(f, &a.add_token, &a.rhs);
+            f.close_box();
+        }
+    }
+    f.print_string(" @ ");
+    print_rates_one_dir(f, &r.k_un, &r.k_def.0);
+    match (&r.k_op, &r.k_op_un) {
+        (None, None) => {}
+        (None, _) => {
+            f.print_string(" , ");
+            print_rates_one_dir(f, &r.k_op_un, &AlgExpr::Const(Nbr::I(0)));
+        }
+        (Some(a), _) => {
+            f.print_string(" , ");
+            print_rates_one_dir(f, &r.k_op_un, &a.0);
+        }
+    }
+    f.close_box();
 }
 
 #[cfg(test)]

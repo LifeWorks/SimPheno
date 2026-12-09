@@ -229,6 +229,7 @@ name = "kappa-sitegraph"
 version = "0.1.0"
 dependencies = [
  "kappa-ds",
+ "ocaml-compat",
  "oracle-client",
  "serde_json",
 ]
@@ -239,6 +240,9 @@ version = "0.1.0"
 dependencies = [
  "kappa-ds",
  "kappa-sitegraph",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
 ]
 
 [[package]]

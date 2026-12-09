@@ -58,6 +58,9 @@ let render_fmt (pr : Format.formatter -> unit) =
 
 let loc_json loc = `String (esc_bytes (Loc.to_string loc))
 
+(* [compile] with "stop_after": the stage after which to stop *)
+exception Stop_after
+
 (* LKappa.rule_mixture_to_json is not exported: go through rule_to_json *)
 let rule_mixture_to_json filenames m =
   let r =
@@ -646,6 +649,7 @@ let handle req =
           l
       | _ -> []
     in
+    let stop_after = match field "stop_after" req with `String s -> Some s | _ -> None in
     let opt_float k = match field k req with `Null -> None | j -> Some (to_float j) in
     let opt_int k = match field k req with `Null -> None | j -> Some (to_int j) in
     let warnings = ref [] in
@@ -691,8 +695,11 @@ let handle req =
        in
        let syntax_version = if v4 then Ast.V4 else Ast.V3 in
        let _conf = Configuration.parse ast.Ast.configurations in
+       (* with stop_after: mark that parsing and Configuration.parse succeeded *)
+       if stop_after <> None then stage "configured" (`Bool true);
        let d = LKappa_compiler.compil_of_ast ~warning ~debug_mode:false ~syntax_version ~var_overwrite ast in
        stage "ast_compiled" (ast_compiled_to_json d);
+       if stop_after = Some "ast_compiled" then raise Stop_after;
        let env, has_tracking, init_l =
          Eval.compile ~outputs ~pause:(fun f -> f ()) ~return:(fun x -> x) ~debug_mode:false ~sharing
            ~compile_mode_on:false d.LKappa_compiler.agents_sig d.LKappa_compiler.counters_info
@@ -724,7 +731,9 @@ let handle req =
            ~updated_vars:d.LKappa_compiler.updated_alg_vars ~alg_overwrite:[] env
        in
        stage "model_batch" (Model.to_yojson batch)
-     with e -> stage "error" (exn_json e));
+     with
+    | Stop_after -> ()
+    | e -> stage "error" (exn_json e));
     `Assoc
       (List.rev !stages
       @ [ "warnings", `List (List.rev !warnings); "logs", `List (List.rev !logs) ])
@@ -867,6 +876,127 @@ let handle req =
     ignore res;
     Format.pp_print_flush ppf ();
     `Assoc [ "out", `String (Buffer.contents buf) ]
+  | `String "cc_readback" ->
+    (* Phase 3c: Pattern.Env.of_yojson of a dump_cc text, and the recogn_nav
+       it recomputes for each domain point. *)
+    let env = Pattern.Env.of_yojson (Yojson.Basic.from_string (Yojson.Basic.Util.to_string (field "env" req))) in
+    let points : Obj.t array = Obj.obj (Obj.field (Obj.repr env) 4) in
+    `Assoc
+      [
+        ( "recogn_nav",
+          `List
+            (Array.to_list
+               (Array.map (fun p -> Navigation.to_yojson (cc_recogn_nav (Obj.obj (Obj.field p 0)))) points)) );
+        "env", `String (Yojson.Basic.to_string (Pattern.Env.to_yojson env));
+      ]
+  | `String "cc_build" ->
+    (* Phase 3c: build a Pattern.PreEnv from LKappa rules / mixtures through
+       Pattern_compiler, finalize it, and dump everything. JSON inputs are
+       sent as text (the OCaml readers are key-order sensitive). The contact
+       map is Contact_map.to_yojson text: of_yojson reverses both array
+       levels (UB-13), so it is reversed back here. Stops at the first
+       exception. *)
+    let str k = Yojson.Basic.Util.to_string (field k req) in
+    let jstr k = Yojson.Basic.from_string (str k) in
+    let filenames = Array.of_list (List.map Yojson.Basic.Util.to_string (Yojson.Basic.Util.to_list (field "filenames" req))) in
+    let sigs = Signature.of_json (jstr "sigs") in
+    let contact_map =
+      Array.map (fun a -> Array.of_list (List.rev (Array.to_list a)))
+        (Array.of_list (List.rev (Array.to_list (Contact_map.of_yojson (jstr "contact_map")))))
+    in
+    let counters_info = Counters_info.of_yojson ~filenames (jstr "counters_info") in
+    let sharing =
+      match field "sharing" req with
+      | `String "none" -> Pattern.No_sharing
+      | `String "max" -> Pattern.Max_sharing
+      | _ -> Pattern.Compatible_patterns
+    in
+    let exn_json = function
+      | ExceptionDefn.Malformed_Decl (m, l) -> `List [ `String "Malformed_Decl"; `String (esc_bytes m); loc_json l ]
+      | ExceptionDefn.Internal_Error (m, l) -> `List [ `String "Internal_Error"; `String (esc_bytes m); loc_json l ]
+      | e -> `List [ `String "exn"; `String (esc_bytes (Printexc.to_string e)) ]
+    in
+    let ma = Matching.Agent.to_yojson in
+    let tr = function
+      | Primitives.Transformation.Agent a -> `Assoc [ "Agent", ma a ]
+      | Primitives.Transformation.Freed (a, s) -> `Assoc [ "Freed", `List [ ma a; `Int s ] ]
+      | Primitives.Transformation.Linked ((a, s), (b, t)) ->
+        `Assoc [ "Linked", `List [ ma a; `Int s; ma b; `Int t ] ]
+      | Primitives.Transformation.NegativeWhatEver (a, s) -> `Assoc [ "NegativeWhatEver", `List [ ma a; `Int s ] ]
+      | Primitives.Transformation.PositiveInternalized (a, s, i) ->
+        `Assoc [ "PositiveInternalized", `List [ ma a; `Int s; `Int i ] ]
+      | Primitives.Transformation.NegativeInternalized (a, s) ->
+        `Assoc [ "NegativeInternalized", `List [ ma a; `Int s ] ]
+    in
+    let origin_json = function
+      | None -> `Null
+      | Some o -> Operator.rev_dep_to_yojson o
+    in
+    let ccs_json a = `List (Array.to_list (Array.map (fun (id, _) -> Pattern.id_to_yojson id) a)) in
+    let results = ref [] in
+    let out = ref [] in
+    (try
+       let preenv =
+         List.fold_left
+           (fun preenv item ->
+             let origin =
+               match field "origin" item with `Null -> None | j -> Some (Operator.rev_dep_of_yojson j)
+             in
+             let _, rule = LKappa.rule_of_json ~filenames (Yojson.Basic.from_string (Yojson.Basic.Util.to_string (field "rule" item))) in
+             match field "kind" item with
+             | `String "mixture" ->
+               let preenv', l =
+                 Pattern_compiler.connected_components_sum_of_ambiguous_mixture ~debug_mode:false
+                   ~compile_mode_on:false contact_map preenv ?origin rule.LKappa.r_mix
+               in
+               results :=
+                 `List
+                   (List.map
+                      (fun (ccs, tests) ->
+                        `List
+                          [ ccs_json ccs;
+                            `List (List.map (fun l -> `List (List.map (Instantiation.test_to_json ma) l)) tests) ])
+                      l)
+                 :: !results;
+               preenv'
+             | _ ->
+               let rules, (preenv', origin') =
+                 Pattern_compiler.connected_components_sum_of_ambiguous_rule ~debug_mode:false
+                   ~compile_mode_on:false contact_map preenv ?origin rule.LKappa.r_mix rule.LKappa.r_created
+               in
+               results :=
+                 `Assoc
+                   [
+                     ( "rules",
+                       `List
+                         (List.map
+                            (fun ((o, ccs, ev, (rm, ad)), b) ->
+                              `List
+                                [ origin_json o; ccs_json ccs; Instantiation.event_to_json ma ev;
+                                  `List (List.map tr rm); `List (List.map tr ad); `Bool b ])
+                            rules) );
+                     "origin", origin_json origin';
+                   ]
+                 :: !results;
+               preenv')
+           (Pattern.PreEnv.empty sigs counters_info)
+           (Yojson.Basic.Util.to_list (field "items" req))
+       in
+       let env, stat = Pattern.finalize ~debug_mode:false ~sharing preenv contact_map in
+       out :=
+         [
+           "env", `String (Yojson.Basic.to_string (Pattern.Env.to_yojson env));
+           "stat", `List [ `Int stat.Pattern.PreEnv.stat_nodes; `Int stat.Pattern.PreEnv.stat_nav_steps ];
+           "print", `String (esc_bytes (Format.asprintf "%a" (Pattern.Env.print ~noCounters:false) env));
+           ( "recogn_nav",
+             let dom = Obj.repr env in
+             let points : Obj.t array = Obj.obj (Obj.field dom 4) in
+             `List
+               (Array.to_list
+                  (Array.map (fun p -> Navigation.to_yojson (cc_recogn_nav (Obj.obj (Obj.field p 0)))) points)) );
+         ]
+     with e -> out := [ "error", exn_json e ]);
+    `Assoc (("results", `List (List.rev !results)) :: !out)
   | _ -> failwith "unknown cmd"
 
 let () =

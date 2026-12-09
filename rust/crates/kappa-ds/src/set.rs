@@ -240,6 +240,11 @@ impl<T: Ord + Clone> Set<T> {
         false
     }
 
+    /// OCaml `choose`: the **root** element (shape-dependent, not the minimum).
+    pub fn choose(&self) -> Option<&T> {
+        self.0.as_ref().map(|n| &n.value)
+    }
+
     pub fn min_elt(&self) -> Option<&T> {
         let mut n = self.0.as_ref()?;
         while let Some(l) = n.left.0.as_ref() {

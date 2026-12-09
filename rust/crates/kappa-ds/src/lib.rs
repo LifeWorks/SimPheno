@@ -14,5 +14,6 @@ pub mod nbr;
 pub mod operator;
 pub mod operator_json;
 pub mod random_tree;
+pub mod renaming;
 pub mod set;
 pub mod val_map;

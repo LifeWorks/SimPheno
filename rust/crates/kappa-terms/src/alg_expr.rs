@@ -231,6 +231,196 @@ pub fn bool_of_yojson<M, I>(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Helpers and printers
+// ---------------------------------------------------------------------------
+
+/// `Alg_expr.has_mix` without `?var_decls` (variables have no mixture).
+pub fn has_mix<M, I>(e: &AlgExpr<M, I>) -> bool {
+    match e {
+        AlgExpr::BinAlgOp(_, a, b) => has_mix(&a.0) || has_mix(&b.0),
+        AlgExpr::UnAlgOp(_, a) | AlgExpr::DiffToken(a, _) | AlgExpr::DiffKappaInstance(a, _) => has_mix(&a.0),
+        AlgExpr::StateAlgOp(_) | AlgExpr::Const(_) | AlgExpr::AlgVar(_) => false,
+        AlgExpr::TokenId(_) | AlgExpr::KappaInstance(_) => true,
+        AlgExpr::If(c, y, n) => has_mix(&y.0) || has_mix(&n.0) || bool_has_mix(&c.0),
+    }
+}
+
+/// `Alg_expr.bool_has_mix` without `?var_decls`.
+pub fn bool_has_mix<M, I>(b: &BoolExpr<M, I>) -> bool {
+    match b {
+        BoolExpr::True | BoolExpr::False => false,
+        BoolExpr::CompareOp(_, a, b) => has_mix(&a.0) || has_mix(&b.0),
+        BoolExpr::BinBoolOp(_, a, b) => bool_has_mix(&a.0) || bool_has_mix(&b.0),
+        BoolExpr::UnBoolOp(_, a) => bool_has_mix(&a.0),
+    }
+}
+
+/// The message of the `Failure` raised by `Alg_expr.map_on_mixture` on a
+/// `DIFF_KAPPA_INSTANCE`.
+pub const MAP_ON_MIXTURE_DIFF_FAILURE: &str =
+    "Alg_expr.map_on_mixture doesn't know what to do of DIFF_KAPPA_INSTANCE";
+
+/// `Alg_expr.map_on_mixture f`; `Err` is OCaml's `Failure` on a
+/// `DIFF_KAPPA_INSTANCE` (the only failure, so evaluation order is moot).
+pub fn map_on_mixture<M, I: Clone>(
+    f: &mut dyn FnMut(&M) -> AlgExpr<M, I>,
+    e: &Annoted<AlgExpr<M, I>>,
+) -> Result<Annoted<AlgExpr<M, I>>, String> {
+    let p = e.1.clone();
+    let b = |x: Annoted<AlgExpr<M, I>>| Box::new(x);
+    Ok((
+        match &e.0 {
+            AlgExpr::KappaInstance(i) => f(i),
+            AlgExpr::DiffKappaInstance(..) => return Err(MAP_ON_MIXTURE_DIFF_FAILURE.to_string()),
+            AlgExpr::Const(n) => AlgExpr::Const(*n),
+            AlgExpr::AlgVar(v) => AlgExpr::AlgVar(v.clone()),
+            AlgExpr::TokenId(v) => AlgExpr::TokenId(v.clone()),
+            AlgExpr::DiffToken(a, i) => AlgExpr::DiffToken(b(map_on_mixture(f, a)?), i.clone()),
+            AlgExpr::StateAlgOp(o) => AlgExpr::StateAlgOp(*o),
+            AlgExpr::BinAlgOp(o, x, y) => {
+                let y = map_on_mixture(f, y)?;
+                AlgExpr::BinAlgOp(*o, b(map_on_mixture(f, x)?), b(y))
+            }
+            AlgExpr::UnAlgOp(o, x) => AlgExpr::UnAlgOp(*o, b(map_on_mixture(f, x)?)),
+            AlgExpr::If(c, x, y) => {
+                let y = map_on_mixture(f, y)?;
+                let x = map_on_mixture(f, x)?;
+                AlgExpr::If(Box::new(map_bool_on_mixture(f, c)?), b(x), b(y))
+            }
+        },
+        p,
+    ))
+}
+
+/// `Alg_expr.map_bool_on_mixture f`.
+pub fn map_bool_on_mixture<M, I: Clone>(
+    f: &mut dyn FnMut(&M) -> AlgExpr<M, I>,
+    e: &Annoted<BoolExpr<M, I>>,
+) -> Result<Annoted<BoolExpr<M, I>>, String> {
+    let p = e.1.clone();
+    Ok((
+        match &e.0 {
+            BoolExpr::True => BoolExpr::True,
+            BoolExpr::False => BoolExpr::False,
+            BoolExpr::BinBoolOp(o, x, y) => {
+                let y = map_bool_on_mixture(f, y)?;
+                BoolExpr::BinBoolOp(*o, Box::new(map_bool_on_mixture(f, x)?), Box::new(y))
+            }
+            BoolExpr::UnBoolOp(o, x) => BoolExpr::UnBoolOp(*o, Box::new(map_bool_on_mixture(f, x)?)),
+            BoolExpr::CompareOp(o, x, y) => {
+                let y = map_on_mixture(f, y)?;
+                BoolExpr::CompareOp(*o, Box::new(map_on_mixture(f, x)?), Box::new(y))
+            }
+        },
+        p,
+    ))
+}
+
+/// A `Format` printer of `'a`.
+pub type Pr<'a, T> = &'a dyn Fn(&mut ocaml_compat::format::Formatter, &T);
+
+/// `Alg_expr.print pr_mix pr_tok pr_var` (no boxes nor break hints: the
+/// literals are printed as strings, which `Format` lays out identically).
+pub fn print<M, I>(pr_mix: Pr<M>, pr_tok: Pr<I>, pr_var: Pr<I>, f: &mut ocaml_compat::format::Formatter, e: &AlgExpr<M, I>) {
+    match e {
+        AlgExpr::Const(n) => f.print_string(n.to_ocaml_string()),
+        AlgExpr::AlgVar(l) => pr_var(f, l),
+        AlgExpr::KappaInstance(m) => pr_mix(f, m),
+        AlgExpr::TokenId(t) => {
+            f.print_string("|");
+            pr_tok(f, t);
+            f.print_string("|");
+        }
+        AlgExpr::StateAlgOp(op) => f.print_string(op.to_ocaml_string()),
+        AlgExpr::BinAlgOp(op, a, b) => {
+            // Operator.print_bin_alg_op
+            if matches!(op, kappa_ds::operator::BinAlgOp::Max | kappa_ds::operator::BinAlgOp::Min) {
+                f.print_string(op.to_ocaml_string());
+                f.print_string(" (");
+                print(pr_mix, pr_tok, pr_var, f, &a.0);
+                f.print_string(") (");
+                print(pr_mix, pr_tok, pr_var, f, &b.0);
+                f.print_string(")");
+            } else {
+                f.print_string("(");
+                print(pr_mix, pr_tok, pr_var, f, &a.0);
+                f.print_string(" ");
+                f.print_string(op.to_ocaml_string());
+                f.print_string(" ");
+                print(pr_mix, pr_tok, pr_var, f, &b.0);
+                f.print_string(")");
+            }
+        }
+        AlgExpr::UnAlgOp(op, a) => {
+            f.print_string(op.to_ocaml_string());
+            f.print_string("(");
+            print(pr_mix, pr_tok, pr_var, f, &a.0);
+            f.print_string(")");
+        }
+        AlgExpr::If(c, y, n) => {
+            print_bool(pr_mix, pr_tok, pr_var, f, &c.0);
+            f.print_string(" [?] ");
+            print(pr_mix, pr_tok, pr_var, f, &y.0);
+            f.print_string(" [:] ");
+            print(pr_mix, pr_tok, pr_var, f, &n.0);
+        }
+        AlgExpr::DiffToken(e, t) => {
+            f.print_string("diff(");
+            print(pr_mix, pr_tok, pr_var, f, &e.0);
+            f.print_string(",");
+            pr_tok(f, t);
+            f.print_string(")");
+        }
+        AlgExpr::DiffKappaInstance(e, m) => {
+            f.print_string("diff(");
+            print(pr_mix, pr_tok, pr_var, f, &e.0);
+            f.print_string(",");
+            pr_mix(f, m);
+            f.print_string(")");
+        }
+    }
+}
+
+/// `Alg_expr.print_bool pr_mix pr_tok pr_var`.
+pub fn print_bool<M, I>(
+    pr_mix: Pr<M>,
+    pr_tok: Pr<I>,
+    pr_var: Pr<I>,
+    f: &mut ocaml_compat::format::Formatter,
+    b: &BoolExpr<M, I>,
+) {
+    match b {
+        BoolExpr::True => f.print_string("[true]"),
+        BoolExpr::False => f.print_string("[false]"),
+        BoolExpr::UnBoolOp(op, a) => {
+            f.print_string(op.to_ocaml_string());
+            f.print_string(" (");
+            print_bool(pr_mix, pr_tok, pr_var, f, &a.0);
+            f.print_string(")");
+        }
+        BoolExpr::BinBoolOp(op, a, b) => {
+            f.print_string("(");
+            print_bool(pr_mix, pr_tok, pr_var, f, &a.0);
+            f.print_string(" ");
+            f.print_string(op.to_ocaml_string());
+            f.print_string(" ");
+            print_bool(pr_mix, pr_tok, pr_var, f, &b.0);
+            f.print_string(")");
+        }
+        BoolExpr::CompareOp(op, a, b) => {
+            f.print_string("(");
+            print(pr_mix, pr_tok, pr_var, f, &a.0);
+            f.print_string(" ");
+            f.print_string(op.to_ocaml_string());
+            f.print_string(" ");
+            print(pr_mix, pr_tok, pr_var, f, &b.0);
+            f.print_string(")");
+        }
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

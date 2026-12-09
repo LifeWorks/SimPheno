@@ -7,4 +7,5 @@
 
 pub mod agent;
 pub mod counters_info;
+pub mod navigation;
 pub mod signature;
