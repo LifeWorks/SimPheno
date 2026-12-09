@@ -417,6 +417,9 @@ integration suite (`tests/integration/{cflows,kade,reachability_analysis,...}`).
 
 ## 11. Progress log
 
+Upstream bugs found along the way (reproduced on purpose, to be fixed after
+the rewrite) are tracked in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md).
+
 Decisions (2026-12-08): Tier A first ✔ · bit-exact seeded reproduction ✔ ·
 Rust workspace in `rust/` ✔ · feature priority left to judgement (SimPheno's
 actual KaSim usage was not inspected).
