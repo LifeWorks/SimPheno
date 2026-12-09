@@ -438,4 +438,32 @@ actual KaSim usage was not inspected).
 | `Random.State` (D1) | `ocaml-compat::random` | ✔ 600k ops, 300 seeds incl. empty/negative/63-bit/multi-word, full-state fingerprint |
 | `SetMap.Set` (D3) | `kappa-ds::set` | ✔ 600k ops incl. shape-dependent `random`. **Finding:** `random` is post-order, so the AVL shape matters |
 | `Random_tree` (D2) | `kappa-ds::random_tree` | ✔ 600k ops incl. ∞/tiny/huge weights, lazy slot layout |
-| `SetMap.Map`, `IntCollection` (D4), `ValMap` (D5), `List_util.random` (D6), `Nbr` (D11), printf (D9), DynArray, ... | todo | todo |
+| `SetMap.Map` | `kappa-ds::map` | ✔ 200 cases × 2.5k ops on 4 slots, tree shape compared (pre-order key+height) incl. `split`/`update`/`diff`/`map2`/`merge`/`filter_one`. Separate test for the `union` quirk |
+| `IntCollection` (D4) | `kappa-ds::int_collection` | ✔ 600k ops: swap-remove positions, `random`, reverse-order `fold` |
+| `ValMap` (D5) | `kappa-ds::val_map` | ✔ 600k ops, shape + per-node Int64 acc, incl. weights near 2^62 |
+| `List_util.random` (D6) | `kappa-ds::list_util` | ✔ 50k picks incl. empty lists (`Invalid_argument`, RNG untouched) |
+| `Nbr` (D11), printf (D9), DynArray, rest of `Mods`/`Tools` | todo | todo |
+
+Findings from Phase 1 (each one would otherwise have shown up as an
+unexplained divergence in Phase 4):
+- **`SetMap.Map.join` only rebalances the root**, so trees produced by
+  `split`/`update`/`diff`/`map2` can have subtrees off by ≥3 in height. The
+  port reproduces the shapes; `check_invariants(strict=false)` covers them.
+- **`SetMap.Map.union` bug (upstream):** when the first map is shorter it
+  re-inserts the first map's root key in place of the second's. Unused in
+  Tier A; ported as-is.
+- **`ValMap.create` height is `1 + min(hl, hr)`** (not max), so ValMap
+  trees are far from AVL. Ported as-is.
+- **`ValMap` weight drift (upstream bug, affects KaSim results):** the double
+  rotations in `bal` give the demoted node `acc_l - acc_lrr`, which still
+  contains the promoted node's weight. Minimal OCaml repro: inserting
+  `8:10 40:10 46:100 22:100 13:1 9:1 30:100 50:10 26:100 37:10 16:1 42:10`
+  leaves key 22 with weight 0 and key 40 with 110. Key 22 can then never be
+  drawn by `ValMap.random` (used to sample rectangular instances of
+  multi-CC rules in `generic_rule_interpreter.ml`). Totals stay correct until
+  a key with a drifted weight is removed. Reproduced on purpose (bit-exact
+  decision); the fix is a candidate for a later, explicitly non-bit-exact
+  option and for an upstream report.
+- **D11 in practice:** a test with values compounding past 2^62 diverged
+  (OCaml 63-bit vs Rust i64 wrap-around). Simulation code that can overflow
+  must use an explicit 63-bit wrapping int type.

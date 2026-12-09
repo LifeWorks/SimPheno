@@ -1,5 +1,7 @@
 //! Layer 2: `RandomTree` vs OCaml `Random_tree` (picks, totals, lazy slot layout).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
+
 use kappa_ds::random_tree::{RandomTree, TreeError};
 use ocaml_compat::lockstep::rng_fingerprint;
 use ocaml_compat::random::State;
@@ -45,7 +47,7 @@ fn random_tree_matches_ocaml() {
                             1 if case % 4 == 0 => f64::INFINITY,
                             2 => g.unit() * 1e-300,          // tiny
                             3 => g.unit() * 1e12,            // huge
-                            4 => ((g.next() % 1000) as f64), // integral
+                            4 => (g.next() % 1000) as f64, // integral
                             _ => g.unit() * 10.0,
                         };
                         json!(["add", id, fbits(w)])

@@ -1,6 +1,8 @@
 //! Layer 2: `kappa_ds::set::Set<i64>` vs OCaml `Mods.IntSet`, including the
 //! shape-dependent `random`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
+
 use kappa_ds::set::Set;
 use ocaml_compat::lockstep::rng_fingerprint;
 use ocaml_compat::random::State;
