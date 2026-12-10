@@ -62,14 +62,14 @@ fn self_init_bits() -> i64 {
 
 /// `Filename.temp_file prefix suffix`
 fn temp_file(prefix: &str, suffix: &str) -> Result<String, Failure> {
-    let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+    let dir = std::env::var_os("TMPDIR").map_or_else(|| "/tmp".into(), |d| ocaml_compat::ostr::of_os(&d));
     let mut prng = State::make(&random_seed());
     let mut last = None;
     for _ in 0..=1000 {
         let rnd = prng.bits() & 0xFF_FFFF;
         let name = kappa_files::concat(&dir, &format!("{prefix}{rnd:06x}{suffix}"));
         use std::os::unix::fs::OpenOptionsExt;
-        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&name) {
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(ocaml_compat::ostr::path(&name)) {
             Ok(_) => return Ok(name),
             Err(e) => last = Some(kappa_files::sys_error(&name, &e)),
         }
@@ -87,7 +87,7 @@ struct Ctx {
 impl Ctx {
     fn remove_trace(&mut self) {
         if let Some(d) = self.tmp_trace.take() {
-            let _ = std::fs::remove_file(d);
+            let _ = std::fs::remove_file(ocaml_compat::ostr::path(&d));
         }
     }
 
@@ -234,7 +234,7 @@ fn run_inner(argv: &[String]) -> i32 {
 
 /// `Kappa_files.set_dir`
 fn set_dir(ctx: &mut Ctx, s: &str) -> Result<(), Failure> {
-    match std::fs::metadata(s) {
+    match std::fs::metadata(ocaml_compat::ostr::path(s)) {
         Ok(m) if !m.is_dir() => {
             with_err(|f| {
                 f.print_string(format!("'{s}' is not a directory"));
@@ -257,7 +257,7 @@ fn read_input() -> Result<String, Failure> {
     let mut b = [0u8; 1];
     loop {
         match std::io::stdin().read(&mut b) {
-            Ok(1) if b[0] == b'\n' => return Ok(String::from_utf8_lossy(&acc).into_owned()),
+            Ok(1) if b[0] == b'\n' => return Ok(ocaml_compat::ostr::of_bytes(&acc)),
             Ok(1) => acc.push(b[0]),
             _ => {
                 return Err(Failure::Kappa(KappaError::InvalidArgument("Tools.Read_input: cannot read stream".into())))
@@ -272,7 +272,7 @@ fn check_not_exists(ctx: &mut Ctx, file: &str) -> Result<(), Failure> {
         return Ok(());
     }
     let file = ctx.outputs.files.path(file);
-    if std::path::Path::new(&file).exists() {
+    if ocaml_compat::ostr::path(&file).exists() {
         with_err(|f| {
             f.print_string(format!("File '{file}' already exists do you want to erase (y/N)?"));
             f.print_newline();
@@ -410,7 +410,7 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
     if !ctx.outputs.files.marshalized.is_empty() {
         let x = ctx.outputs.files.path(&ctx.outputs.files.marshalized.clone());
         kappa_files::mk_dir_r(&kappa_files::dirname(&x))?;
-        std::fs::write(&x, c.package.encode())
+        std::fs::write(ocaml_compat::ostr::path(&x), c.package.encode())
             .map_err(|e| Failure::Exn(format!("Sys_error({})", ocaml_string(&kappa_files::sys_error(&x, &e)))))?;
     }
     let cpu_time = progress::sys_time();
@@ -453,7 +453,7 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
     if let Some(f) = &a.domain_output_file {
         let j = c.env.domain().to_yojson()?;
         let p = ctx.outputs.files.path(f);
-        std::fs::write(&p, format!("{}\n", j.to_compact_string()))
+        std::fs::write(ocaml_compat::ostr::path(&p), ocaml_compat::ostr::into_bytes(format!("{}\n", j.to_compact_string())))
             .map_err(|e| Failure::Exn(format!("Sys_error({})", ocaml_string(&kappa_files::sys_error(&p, &e)))))?;
     }
     ctx.outputs.flush_warning();
@@ -538,7 +538,7 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
         args.push(ctx.outputs.files.dir.clone());
         args.push(ctx.outputs.files.path(dump));
         let prog = kastor_path();
-        match std::process::Command::new(&prog).args(&args).status() {
+        match std::process::Command::new(ocaml_compat::ostr::path(&prog)).args(args.iter().map(|a| ocaml_compat::ostr::path(a))).status() {
             Err(_) => {
                 return Err(Failure::Kappa(KappaError::malformed(
                     format!("Executable '{prog}' can not be found to compute stories."),
@@ -587,7 +587,7 @@ fn trace_header(uuid: i64, c: &Compiled) -> Result<Vec<u8>, Failure> {
 
 /// The KaStor executable next to ours (`finalize` in KaSim.ml)
 fn kastor_path() -> String {
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| argv0());
+    let exe = std::env::current_exe().map(|p| ocaml_compat::ostr::of_os(p.as_os_str())).unwrap_or_else(|_| argv0());
     let predir = kappa_files::dirname(&exe);
     let dir = if kappa_files::is_implicit(&exe) && predir == "." { String::new() } else { format!("{predir}/") };
     if kappa_files::basename(&predir) == "main" {

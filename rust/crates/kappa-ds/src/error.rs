@@ -8,6 +8,7 @@
 //! reproduce OCaml's `try ... with` exactly.
 
 use crate::loc::Loc;
+use ocaml_compat::ostr::{self, OBytes};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,13 +35,13 @@ pub type KResult<T> = Result<T, KappaError>;
 
 impl KappaError {
     /// `Malformed_Decl (msg, loc)`.
-    pub fn malformed(msg: impl AsRef<[u8]>, loc: &Loc) -> KappaError {
-        KappaError::MalformedDecl(msg.as_ref().to_vec(), loc.clone())
+    pub fn malformed(msg: impl OBytes, loc: &Loc) -> KappaError {
+        KappaError::MalformedDecl(msg.obytes().into_owned(), loc.clone())
     }
 
     /// `Internal_Error (msg, loc)`.
-    pub fn internal(msg: impl AsRef<[u8]>, loc: &Loc) -> KappaError {
-        KappaError::InternalError(msg.as_ref().to_vec(), loc.clone())
+    pub fn internal(msg: impl OBytes, loc: &Loc) -> KappaError {
+        KappaError::InternalError(msg.obytes().into_owned(), loc.clone())
     }
 
     /// `Invalid_argument "index out of bounds"`, what OCaml array accesses raise.
@@ -82,7 +83,7 @@ pub fn get<T>(v: &[T], i: usize) -> KResult<&T> {
 impl fmt::Display for KappaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let lm = |f: &mut fmt::Formatter<'_>, k: &str, m: &[u8], l: &Loc| {
-            write!(f, "{k}({}, {})", String::from_utf8_lossy(m), l.to_ocaml_string())
+            write!(f, "{k}({}, {})", ostr::of_bytes(m), l.to_ocaml_string())
         };
         match self {
             KappaError::MalformedDecl(m, l) => lm(f, "Malformed_Decl", m, l),

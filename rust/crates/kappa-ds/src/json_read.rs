@@ -253,7 +253,11 @@ impl Parser<'_> {
                                 }
                                 c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
                             }
-                            out.push(char::from_u32(c).ok_or_else(|| self.err("invalid code point"))?);
+                            // Yojson stores the UTF-8 bytes of the code
+                            // point; strings are byte strings (ocaml_compat::ostr)
+                            let ch = char::from_u32(c).ok_or_else(|| self.err("invalid code point"))?;
+                            let mut buf = [0u8; 4];
+                            out.extend(ch.encode_utf8(&mut buf).bytes().map(char::from));
                         }
                         _ => return Err(self.err("invalid escape")),
                     }

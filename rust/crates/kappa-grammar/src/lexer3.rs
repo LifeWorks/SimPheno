@@ -72,7 +72,7 @@ fn keyword_or_id(x: &str) -> Token {
 }
 
 fn st(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
+    ocaml_compat::ostr::of_bytes(b)
 }
 
 fn err(lb: &LexBuf, parts: &[&[u8]]) -> LexError {

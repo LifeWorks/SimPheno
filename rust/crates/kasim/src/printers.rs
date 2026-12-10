@@ -16,7 +16,7 @@ use ocaml_compat::format::{asprint, BoxType, Formatter};
 pub fn plot_legend(env: &Model, no_counters: bool) -> KResult<Vec<String>> {
     Ok(kappa_printer::plot_legend(no_counters, env)?
         .into_iter()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map(|b| ocaml_compat::ostr::of_bytes(&b))
         .collect())
 }
 
@@ -28,7 +28,7 @@ pub fn ast_rule_names(env: &Model) -> KResult<Vec<String>> {
         .map(|i| {
             let mut r = Ok(());
             let b = asprint(|f| r = model::print_ast_rule(f, false, Some(env), i));
-            r.map(|()| String::from_utf8_lossy(&b).into_owned())
+            r.map(|()| ocaml_compat::ostr::of_bytes(&b))
         })
         .collect()
 }

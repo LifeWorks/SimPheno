@@ -32,7 +32,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 fn loc_json(l: &Loc) -> Json {
-    Json::String(esc_bytes(l.to_ocaml_string().as_bytes()))
+    Json::String(esc_bytes(&ocaml_compat::ostr::to_bytes(&l.to_ocaml_string())))
 }
 
 fn pexn(e: &KappaError) -> Json {
@@ -43,7 +43,7 @@ fn pexn(e: &KappaError) -> Json {
         KappaError::MalformedDecl(m, l) => k("Malformed_Decl", m, l),
         KappaError::InternalError(m, l) => k("Internal_Error", m, l),
         KappaError::SyntaxError(m, l) => k("Syntax_Error", m, l),
-        e => Json::List(vec![Json::String("exn".into()), Json::String(esc_bytes(e.to_string().as_bytes()))]),
+        e => Json::List(vec![Json::String("exn".into()), Json::String(esc_bytes(&ocaml_compat::ostr::to_bytes(&e.to_string())))]),
     }
 }
 
@@ -182,15 +182,7 @@ impl Checker {
         };
         let s = if syntax == Syntax::V4 { 4 } else { 3 };
         let req = json!({"cmd": "printers", "syntax": s, "files": files, "debug": debug, "graph": with_graph});
-        let line = match self.oracle.call_raw(&req) {
-            Ok(l) => l,
-            Err(e) => {
-                assert!(e.to_string().contains("UTF-8"), "{what}: oracle: {e}");
-                self.oracle = Oracle::spawn().unwrap();
-                self.bump("unreadable".into());
-                return None;
-            }
-        };
+        let line = self.oracle.call_raw(&req).unwrap_or_else(|e| panic!("{what}: oracle: {e}"));
         let Json::Assoc(exp) = parse(&line).unwrap_or_else(|e| panic!("{what}: {e}")) else { panic!() };
         let ek: Vec<&str> = exp.iter().map(|(k, _)| k.as_str()).collect();
         let gk: Vec<&str> = got.iter().map(|(k, _)| k.as_str()).collect();
@@ -292,9 +284,6 @@ fn printers_match_ocaml_on_fuzz() {
             let f = &files[g.below(files.len())];
             let src = std::fs::read(f).unwrap();
             let m = gcommon::mutate(&mut g, &src);
-            if std::str::from_utf8(&m).is_err() {
-                continue;
-            }
             let path = tmp.join(format!("case{tried}.ka"));
             std::fs::write(&path, &m).unwrap();
             let p = path.to_string_lossy().to_string();
@@ -314,6 +303,9 @@ fn printers_match_ocaml_on_fuzz() {
                     == Some(true)
             {
                 kept += 1;
+                if std::str::from_utf8(&m).is_err() {
+                    c.bump("kept, not UTF-8".into());
+                }
                 if with_graph {
                     c.bump("with graph".into());
                 }

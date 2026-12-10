@@ -26,7 +26,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 fn loc_json(l: &Loc) -> Json {
-    Json::String(esc_bytes(l.to_ocaml_string().as_bytes()))
+    Json::String(esc_bytes(&ocaml_compat::ostr::to_bytes(&l.to_ocaml_string())))
 }
 
 fn error_json(e: &KappaError) -> Json {
@@ -37,7 +37,7 @@ fn error_json(e: &KappaError) -> Json {
         KappaError::MalformedDecl(m, l) => k("Malformed_Decl", m, l),
         KappaError::InternalError(m, l) => k("Internal_Error", m, l),
         KappaError::SyntaxError(m, l) => k("Syntax_Error", m, l),
-        e => Json::List(vec![Json::String("exn".into()), Json::String(esc_bytes(e.to_string().as_bytes()))]),
+        e => Json::List(vec![Json::String("exn".into()), Json::String(esc_bytes(&ocaml_compat::ostr::to_bytes(&e.to_string())))]),
     }
 }
 
@@ -75,17 +75,7 @@ impl Checker {
         let s = if syntax == Syntax::V4 { 4 } else { 3 };
         let ow: Vec<_> = overwrite.iter().map(|(n, v)| json!([n, v.to_ocaml_string()])).collect();
         let req = json!({"cmd": "compile", "syntax": s, "files": files, "stop_after": "ast_compiled", "var_overwrite": ow});
-        let line = match self.oracle.call_raw(&req) {
-            Ok(l) => l,
-            Err(e) => {
-                // non-UTF-8 bytes of a mutated input echoed raw by the OCaml
-                // JSON writer: not comparable, skip and restart
-                assert!(e.to_string().contains("UTF-8"), "{what}: oracle: {e}");
-                self.oracle = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
-                *self.stats.entry(format!("{syntax:?} unreadable")).or_insert(0) += 1;
-                return None;
-            }
-        };
+        let line = self.oracle.call_raw(&req).unwrap_or_else(|e| panic!("{what}: oracle: {e}"));
         let resp = parse(&line).unwrap_or_else(|e| panic!("{what}: {e}"));
         let tag = if member("configured", &resp).unwrap() == &Json::Null {
             "not configured"
@@ -232,6 +222,9 @@ fn lkappa_compiler_fuzz_matches_ocaml() {
                     .is_some()
             {
                 kept += 1;
+                if std::str::from_utf8(&m).is_err() {
+                    *c.stats.entry("kept, not UTF-8".into()).or_insert(0) += 1;
+                }
             }
             std::fs::remove_file(&path).unwrap();
         }

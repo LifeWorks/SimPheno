@@ -75,12 +75,25 @@ mutants (the Phase 3 compile-fuzz generator,
 `kappa-grammar/tests/common`) are run through both KaSims as
 `KaSim case.ka -mode batch -l 0 -d out -seed 1` (half the mutants with
 `-syntax 3`); stdout, stderr and the exit status must be identical
-(`took Xs` masked). Mutants that are not valid UTF-8 are not generated;
-cases OCaml needs more than 20 s for are skipped.
+(`took Xs` masked). Mutants need not be valid UTF-8 (OCaml strings are
+bytes, see `ocaml_compat::ostr`); cases OCaml needs more than 20 s for are
+skipped.
 
 ```sh
 cd rust && cargo test --release -p kasim --test messages_fuzz -- --nocapture
 ```
+
+## Non-UTF-8 names: `rust/crates/kasim/tests/non_utf8.rs`
+
+Hand-written models and command lines whose labels, variable/observable/
+token names, `$PRINT`/`$PRINTF` texts, output file names (`$SNAPSHOT`,
+`$DIN`, `$PRINTF`, `$SPECIES_OF`, `$STOP`, `-o`, `-d`, `-trace`,
+`-mixture`, the model file itself) and `-var` names contain bytes
+0x80–0xFF, invalid sequences and valid multi-byte UTF-8, plus compile and
+lexer errors quoting them (both syntaxes). Both KaSims run as in the
+message gate; stdout, stderr, exit status and every file left in the
+working directory (names and contents; stories by OCaml KaStor) must be
+identical, uuid values and durations masked.
 
 ## Fast cargo test: `rust/crates/kasim/tests/integration_tier_a.rs`
 

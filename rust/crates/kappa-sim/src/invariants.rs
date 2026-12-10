@@ -158,11 +158,11 @@ fn check_graph(sim: &Sim) -> Result<(), Mismatch> {
                 let mut sf = ocaml_compat::format::Formatter::new();
                 crate::data::print_cc(&mut sf, &cc);
                 sf.print_flush();
-                species = format!("; species of {r}: {}", String::from_utf8_lossy(&sf.take_buffer()));
+                species = format!("; species of {r}: {}", ocaml_compat::ostr::of_bytes(&sf.take_buffer()));
             }
             return fail(format!(
                 "roots of pattern {pat} ({}): missing {:?}, spurious {:?}{species}",
-                String::from_utf8_lossy(&pf.take_buffer()),
+                ocaml_compat::ostr::of_bytes(&pf.take_buffer()),
                 f.difference(&s).collect::<Vec<_>>(),
                 s.difference(&f).collect::<Vec<_>>()
             ));

@@ -57,6 +57,13 @@ pub const FRAGMENTS: &[&str] = &[
     "repeat", "alarm", "INF", "inf", "[T]", "[E-]", "[Tsim]", "%mod: ", "%token: t", "|t|",
 ];
 
+/// Non-UTF-8 fragments (OCaml strings are bytes: labels, strings and
+/// comments may hold any byte; elsewhere they are lexer errors).
+pub const BYTE_FRAGMENTS: &[&[u8]] = &[
+    b"\x80", b"\xff", b"\xc3", b"\xe9", b"'\xe9\xff'", b"'l\xc3\xa9\x80'", b"\"\xc3\xa9\x80\xfe\"", b"/* \xfe\xff */",
+    b"// \xe9\n",
+];
+
 /// Mutate `src`: a few insertions of fragments, deletions, and swaps.
 pub fn mutate(g: &mut SplitMix, src: &[u8]) -> Vec<u8> {
     let mut v = src.to_vec();
@@ -64,7 +71,8 @@ pub fn mutate(g: &mut SplitMix, src: &[u8]) -> Vec<u8> {
         let at = if v.is_empty() { 0 } else { g.below(v.len() + 1) };
         match g.below(4) {
             0 | 1 => {
-                let f = FRAGMENTS[g.below(FRAGMENTS.len())].as_bytes();
+                let k = g.below(FRAGMENTS.len() + BYTE_FRAGMENTS.len());
+                let f = FRAGMENTS.get(k).map_or_else(|| BYTE_FRAGMENTS[k - FRAGMENTS.len()], |f| f.as_bytes());
                 v.splice(at..at, f.iter().copied());
             }
             2 => {

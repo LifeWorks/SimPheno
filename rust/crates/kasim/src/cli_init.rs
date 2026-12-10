@@ -53,7 +53,7 @@ impl From<crate::kappa_files::FileError> for Failure {
 /// OCaml `%S` (`String.escaped` between quotes)
 pub fn ocaml_string(s: &str) -> String {
     let mut o = String::from("\"");
-    for b in s.bytes() {
+    for &b in ocaml_compat::ostr::to_bytes(s).iter() {
         match b {
             b'"' => o.push_str("\\\""),
             b'\\' => o.push_str("\\\\"),
@@ -107,7 +107,7 @@ fn parse_failure(o: ParseOutcome) -> Failure {
 
 /// `open_in f` + read everything (`Err`: the `Sys_error` text)
 fn read_file(f: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(f).map_err(|e| format!("Sys_error({})", ocaml_string(&crate::kappa_files::sys_error(f, &e))))
+    std::fs::read(ocaml_compat::ostr::path(f)).map_err(|e| format!("Sys_error({})", ocaml_string(&crate::kappa_files::sys_error(f, &e))))
 }
 
 /// `Format.printf "%s@." s` on the std formatter
@@ -282,7 +282,7 @@ pub fn get_compilation(a: &Args, warnings: &mut Warnings) -> Result<Compiled, Fa
                 "Simulation package seems to have been created with a different version of KaSim, aborting...".into(),
             )
         };
-        let bytes = std::fs::read(f).map_err(|e| bad(format!("Sys_error({})", ocaml_string(&crate::kappa_files::sys_error(f, &e)))))?;
+        let bytes = std::fs::read(ocaml_compat::ostr::path(f)).map_err(|e| bad(format!("Sys_error({})", ocaml_string(&crate::kappa_files::sys_error(f, &e)))))?;
         if !a.input_files.is_empty() {
             warnings.push(kappa_sim::data::render_warning(Some(&Loc::dummy()), &mut |f| {
                 f.print_string("Simulation package loaded, all kappa files are ignored")

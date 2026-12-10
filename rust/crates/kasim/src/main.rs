@@ -7,10 +7,10 @@ fn main() {
     let bytes: Vec<Vec<u8>> = raw.iter().skip(1).map(|a| a.as_bytes().to_vec()).collect();
     // OCaml opens the lockstep trace when its module is initialised
     if let Err(e) = kappa_sim::lockstep::init(&bytes) {
-        eprintln!("Fatal error: exception {e}");
+        ocaml_compat::stdio::print_err(format!("Fatal error: exception {e}\n"));
         std::process::exit(2);
     }
-    let argv: Vec<String> = raw.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let argv: Vec<String> = raw.iter().map(|a| ocaml_compat::ostr::of_os(a)).collect();
     // OCaml recursion is deep (big initial mixtures, counters): large stack
     let code = std::thread::Builder::new()
         .stack_size(1 << 30)

@@ -30,8 +30,13 @@ Baseline status (2026-12-08, OCaml 4.14.2): **full `make check` passes**
 JSON lines on stdin → JSON lines on stdout. Commands: `random`, `random_tree`,
 `intset`, `printf` (see `dev/oracle/kappa_oracle.ml`; it grows with each
 porting phase). Floats travel as 16 hex digits of their IEEE bits, and int64
-values as decimal strings. Rust tests reach it through the `oracle-client`
-crate. They **fail** when the oracle is missing, unless `KAPPA_SKIP_ORACLE=1`.
+values as decimal strings. Strings are OCaml byte strings: Yojson writes
+names (labels, file names, ...) raw, so an answer line need not be UTF-8;
+`oracle-client` reads it as bytes and decodes it one char per byte, the
+port's representation of OCaml strings (`ocaml_compat::ostr`). Messages
+are additionally `esc_bytes`-escaped (`\xHH` for bytes >= 0x80 and `\`),
+compared with `kappa_ds::json::esc_bytes` of the Rust bytes. Rust tests
+reach it through the `oracle-client` crate. They **fail** when the oracle is missing, unless `KAPPA_SKIP_ORACLE=1`.
 
 ```sh
 echo '{"cmd":"random","seed":[42],"ops":[["bits"],["float","3ff0000000000000"]]}' \

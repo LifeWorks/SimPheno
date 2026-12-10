@@ -86,35 +86,44 @@ impl Oracle {
     }
 
     /// Send one request, get the raw response line (without the newline),
-    /// byte-for-byte as OCaml's `Yojson.Basic.to_string` wrote it. No
+    /// byte-for-byte as OCaml's `Yojson.Basic.to_string` wrote it (one char
+    /// per byte, see `ocaml_compat::ostr`). No
     /// `"error"` check.
     pub fn call_raw(&mut self, req: &Value) -> Result<String, OracleError> {
         writeln!(self.stdin, "{req}")?;
         self.stdin.flush()?;
-        let mut line = String::new();
-        if self.stdout.read_line(&mut line)? == 0 {
-            return Err(OracleError::Protocol("oracle closed its output".into()));
-        }
-        if line.ends_with('\n') {
-            line.pop();
-        }
-        Ok(line)
+        self.read_answer()
     }
 
     /// Send one request, get one response. An `{"error": ...}` answer is an Err.
     pub fn call(&mut self, req: &Value) -> Result<Value, OracleError> {
         writeln!(self.stdin, "{req}")?;
         self.stdin.flush()?;
-        let mut line = String::new();
-        if self.stdout.read_line(&mut line)? == 0 {
-            return Err(OracleError::Protocol("oracle closed its output".into()));
-        }
+        let line = self.read_answer()?;
         let v: Value = serde_json::from_str(&line)
             .map_err(|e| OracleError::Protocol(format!("bad json {e}: {line}")))?;
         if let Some(err) = v.get("error") {
             return Err(OracleError::Protocol(format!("oracle error: {err} for {req}")));
         }
         Ok(v)
+    }
+}
+
+impl Oracle {
+    /// One answer line. OCaml strings are bytes and the oracle's JSON writer
+    /// echoes them raw, so the line need not be UTF-8: it is decoded as an
+    /// OCaml string, one char per byte (`ocaml_compat::ostr`), the
+    /// representation the port uses for every OCaml string.
+    fn read_answer(&mut self) -> Result<String, OracleError> {
+        let mut line = Vec::new();
+        if self.stdout.read_until(b'\n', &mut line)? == 0 {
+            return Err(OracleError::Protocol("oracle closed its output".into()));
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        }
+        // = ocaml_compat::ostr::of_bytes (not a dependency: ocaml-compat tests use this crate)
+        Ok(line.iter().map(|&b| char::from(b)).collect())
     }
 }
 

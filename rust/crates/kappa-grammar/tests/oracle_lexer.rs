@@ -60,7 +60,7 @@ pub fn lex(syntax: u8, file: &str, src: Vec<u8>) -> (Vec<Value>, Value) {
                 }
             }
             Err(LexError::Syntax(msg, loc)) => {
-                return (out, json!([esc_bytes(&msg), esc_bytes(loc.to_ocaml_string().as_bytes())]));
+                return (out, json!([esc_bytes(&msg), esc_bytes(&ocaml_compat::ostr::to_bytes(&loc.to_ocaml_string()))]));
             }
             Err(LexError::Failure(f)) => return (out, json!({"failure": f})),
             Err(e) => return (out, json!(format!("{e:?}"))),

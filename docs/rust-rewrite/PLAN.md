@@ -597,9 +597,10 @@ Findings:
 - Perf fixes (no behaviour change): the lexers copied the rest of the input
   for every token (quadratic on 5 MB files); `complete_with_creation`
   prepended to `Vec`s (quadratic on big initial mixtures).
-- Known limitation (front-end): AST identifiers are Rust `String`s, so
-  invalid UTF-8 in a name is replaced (OCaml keeps the bytes); the compile
-  fuzz skips non-UTF-8 mutants.
+- ~~Known limitation (front-end): invalid UTF-8 in a name was replaced~~
+  Resolved in Phase 5b: OCaml strings are held as Rust `String`s with one
+  char per byte (`ocaml_compat::ostr`), so names keep their bytes and the
+  fuzz runs every mutant.
 - `Alg_expr_extra` is not needed by this path (not ported).
 - Phase 3 gate met: all stages byte-identical on the corpus, invocations,
   options sample and fuzz.
@@ -667,7 +668,7 @@ Split:
 - Phase 4 gate met (commit 7a6621028). Verified independently: 57/57 Tier-A
   traces identical (Rust suite run: 36 s), clippy clean, tests green.
 
-### Phase 5: outputs + CLI — in progress (started 2026-12-09)
+### Phase 5: outputs + CLI — done (2026-12-10)
 Split:
 - **5a, outputs, CLI and messages** (`kasim`, `kappa-sim`, new `kappa-cli`
   if useful): plot/data files (`-o` csv/tsv/svg, `-p`, `$PLOT`), `$PRINT`
@@ -750,3 +751,56 @@ UB-21 (negative-activity error names the wrong rule), UB-22 (buffered
 warnings show the counter at flush time).
 Not done (Phase 6): interactive mode (`-mode interactive`, exits 2 with a
 message), `Outputs.input_modifications`.
+
+#### 5b: non-UTF-8 names — done (2026-12-10)
+OCaml strings are bytes. The port now holds every OCaml string in a Rust
+`String` with **one char per byte** (ISO 8859-1 decoding,
+`ocaml_compat::ostr`): `chars().count()` is `String.length`, `String`
+ordering is OCaml's bytewise `compare` (code point order = byte order), and
+the program's own ASCII literals and `format!` mix freely with input names,
+so no type in AST/compiler/model/outputs had to change. Bytes are converted
+only at the boundaries: input with `ostr::of_bytes`/`of_os` (lexemes of
+both lexers, argv, `TMPDIR`, the executable path, stdin answers, formatter
+buffers turned back into strings, `strerror`), output through the
+`ostr::OBytes` trait taken by `Formatter::print_string`/`print_text`/
+`printf` (`Arg::s`), `stdio::print_out`/`print_err` and
+`KappaError::malformed`/`internal` (a `str` is encoded, a `[u8]` is raw),
+`ostr::into_bytes` for the JSON writers (snapshots, flux maps, trace), and
+`ostr::path` for every file system path and the KaStor command line.
+`Format` measures the encoded bytes, so line breaking counts bytes as OCaml
+does (also for valid multi-byte UTF-8, which is now two chars). The JSON
+reader stores `\uXXXX` escapes as their UTF-8 bytes (as Yojson). The
+`-make-sim` package (DV-1) stores names as their bytes. The `$DIN` HTML
+scripts are included as bytes (`include_bytes!`), since they contain
+UTF-8 (`×`). The oracle protocol is unchanged: the Rust client reads
+answer lines as bytes and decodes them with the same one-char-per-byte rule
+(`call`/`call_raw`), so nothing has to be skipped.
+
+Gates:
+1. Skips removed: the compile fuzz (`oracle_compile`), `oracle_lkappa_compiler`,
+   `oracle_printers`, `oracle_ast_json` and `messages_fuzz` run every mutant;
+   the mutator now also inserts non-UTF-8 fragments
+   (`BYTE_FRAGMENTS`: lone bytes 0x80/0xFF/0xC3/0xE9, labels, strings and
+   comments holding them). Results: compile fuzz 1000/1000 compiling cases
+   identical (35,135 mutants tried, 94 of the kept cases not UTF-8);
+   lkappa fuzz 1500/1500 (119 not UTF-8); printers fuzz 1000/1000 (93 not
+   UTF-8); lexer fuzz 2000+2000, parse fuzz identical; messages fuzz
+   **2510/2516 identical, 6 skipped (OCaml > 20 s), 0 differ** (2000
+   mutants, 226 not UTF-8). No skip for a non-UTF-8 reason is left.
+2. `kasim/tests/non_utf8.rs` (INTEGRATION.md): 37 cases (a model using
+   non-UTF-8 and multi-byte labels, variables, observables, `$PRINT`/
+   `$PRINTF` texts and files, `$SNAPSHOT` `.ka`/`.dot`/`.json`, `$DIN`
+   `.json`/`.html`/dot, `$SPECIES_OF`, `$STOP`, `-o` csv/svg/tsv, `-d`,
+   `-trace` + KaStor stories, `-var`, `-mixture`, a non-UTF-8 model file
+   name, `--debug`/`--compile`, missing files; 14 compile/lexer errors
+   quoting such names × both syntaxes): stdout, stderr, exit status and
+   every file (names and contents) identical, uuid/durations masked (and the
+   `git describe` version in the usage message, which depends on the
+   commit each binary was built at).
+3. No regression: `cargo clippy --release --all-targets` clean, `cargo test
+   --release` green; `integration_compare.sh` on the 7 kinds **159/159
+   OK**; lockstep suite **57/57 OK** against the reference;
+   `examples_compare.sh` **297/297 identical**, 129 skipped as in 5a (the
+   full run was made under load: 6 runs that OCaml did not finish in time
+   or that were killed were rerun alone and are identical).
+New upstream bugs: none.

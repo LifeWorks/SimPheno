@@ -75,15 +75,15 @@ impl Package {
             rec(&mut out, b'D', b"");
         }
         for (n, v) in &self.var_overwrite {
-            rec(&mut out, b'V', n.as_bytes());
+            rec(&mut out, b'V', &ocaml_compat::ostr::to_bytes(n));
             rec(&mut out, b'W', &nbr_bytes(*v));
         }
         for (n, c) in &self.files {
-            rec(&mut out, b'F', n.as_bytes());
+            rec(&mut out, b'F', &ocaml_compat::ostr::to_bytes(n));
             rec(&mut out, b'C', c);
         }
         if let Some((n, c)) = &self.mixture {
-            rec(&mut out, b'M', n.as_bytes());
+            rec(&mut out, b'M', &ocaml_compat::ostr::to_bytes(n));
             rec(&mut out, b'N', c);
         }
         out
@@ -107,7 +107,8 @@ impl Package {
             recs.push((tag, v));
             rest = r;
         }
-        let utf8 = |v: &[u8]| String::from_utf8(v.to_vec()).map_err(|e| e.to_string());
+        // names are OCaml strings: stored as their bytes
+        let text = |v: &[u8]| -> Result<String, String> { Ok(ocaml_compat::ostr::of_bytes(v)) };
         let mut p = Package {
             syntax: Syntax::V4,
             sharing: SharingLevel::CompatiblePatterns,
@@ -129,20 +130,20 @@ impl Package {
                     }
                 }
                 b'R' => {
-                    p.rescale = Some(f64::from_bits(u64::from_str_radix(&utf8(v)?, 16).map_err(|e| e.to_string())?))
+                    p.rescale = Some(f64::from_bits(u64::from_str_radix(&text(v)?, 16).map_err(|e| e.to_string())?))
                 }
                 b'D' => p.debug_mode = true,
                 b'V' => {
                     let Some((b'W', w)) = it.next() else { return Err("bad variable record".into()) };
-                    p.var_overwrite.push((utf8(v)?, nbr_of(w)?));
+                    p.var_overwrite.push((text(v)?, nbr_of(w)?));
                 }
                 b'F' => {
                     let Some((b'C', c)) = it.next() else { return Err("bad file record".into()) };
-                    p.files.push((utf8(v)?, c.to_vec()));
+                    p.files.push((text(v)?, c.to_vec()));
                 }
                 b'M' => {
                     let Some((b'N', c)) = it.next() else { return Err("bad mixture record".into()) };
-                    p.mixture = Some((utf8(v)?, c.to_vec()));
+                    p.mixture = Some((text(v)?, c.to_vec()));
                 }
                 _ => return Err(format!("unknown record {tag}")),
             }

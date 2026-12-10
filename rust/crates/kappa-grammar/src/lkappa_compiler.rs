@@ -1094,7 +1094,7 @@ fn give_rule_label(
             f.print_string(format!("r{id}: "));
             print_ast_rule(&mut f, r);
             f.print_flush();
-            let s = String::from_utf8_lossy(&f.take_buffer()).into_owned();
+            let s = ocaml_compat::ostr::of_bytes(&f.take_buffer());
             Ok(((id + 1, set), s))
         }
         Some((lab, pos)) => {

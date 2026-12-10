@@ -67,7 +67,6 @@ fn run() {
     assert!(files.len() > 100, "found only {} .ka files", files.len());
     let mut failures = Vec::new();
     let mut lossy = Vec::new();
-    let mut non_utf8 = Vec::new();
     for syntax in [4, 3] {
         let (mut ok, mut errors, mut identical) = (0, 0, 0);
         for f in &files {
@@ -82,10 +81,7 @@ fn run() {
             if resp.get("roundtrip") != Some(&json!(true)) {
                 lossy.push(format!("v{syntax} {rel}"));
             }
-            let Ok(text) = String::from_utf8(unesc_bytes(text)) else {
-                non_utf8.push(format!("v{syntax} {rel}"));
-                continue;
-            };
+            let text = ocaml_compat::ostr::of_bytes(&unesc_bytes(text));
             let j = match parse(&text) {
                 Ok(j) => j,
                 Err(e) => {
@@ -122,9 +118,6 @@ fn run() {
     eprintln!("OCaml JSON round trip lossy (roundtrip=false) for {} parses:", lossy.len());
     for l in &lossy {
         eprintln!("  {l}");
-    }
-    if !non_utf8.is_empty() {
-        eprintln!("non-UTF-8 compil JSON (not compared): {non_utf8:?}");
     }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }

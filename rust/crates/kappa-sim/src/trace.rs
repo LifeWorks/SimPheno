@@ -272,7 +272,7 @@ pub fn write_step(s: &Step) -> Vec<u8> {
         }
     }
     o.push(']');
-    o.into_bytes()
+    ocaml_compat::ostr::into_bytes(o)
 }
 
 /// `Trace.init_trace_file ~uuid env desc` (`model` is `Model.to_yojson`)
@@ -290,7 +290,7 @@ pub fn trace_header(uuid: i64, model: &Json) -> Vec<u8> {
     o.push_str("},\n\"model\":");
     model.write(&mut o);
     o.push_str(",\n\"trace\":[");
-    o.into_bytes()
+    ocaml_compat::ostr::into_bytes(o)
 }
 
 #[cfg(test)]

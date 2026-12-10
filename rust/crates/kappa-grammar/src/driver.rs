@@ -53,7 +53,7 @@ pub fn parse_files_compil(syntax: Syntax, files: &[String]) -> Result<ParsingCom
 }
 
 fn parse_files_compil_with_stale(syntax: Syntax, files: &[String]) -> (Result<ParsingCompil, ParseOutcome>, bool) {
-    parse_with(syntax, files, |f| std::fs::read(f).map_err(|e| format!("Sys_error {f}: {e}")))
+    parse_with(syntax, files, |f| std::fs::read(ocaml_compat::ostr::path(f)).map_err(|e| format!("Sys_error {f}: {e}")))
 }
 
 /// [`parse_files_compil`] on in-memory sources `(file name, contents)`.

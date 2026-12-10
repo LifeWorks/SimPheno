@@ -199,7 +199,7 @@ use ocaml_compat::format::{BoxType, Formatter};
 
 /// `Tools.not_an_id s`: names that must be quoted.
 pub fn not_an_id(s: &str) -> bool {
-    let b = s.as_bytes();
+    let b = ocaml_compat::ostr::to_bytes(s);
     if b.is_empty() {
         return true;
     }

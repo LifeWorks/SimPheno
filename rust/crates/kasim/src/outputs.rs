@@ -381,7 +381,7 @@ impl Outputs {
             print_dot_snapshot(&mut f, colors, uuid, s);
             (".dot", f.take_buffer())
         } else if check_suffix(file, ".json") {
-            (".json", write_snapshot(s).into_bytes())
+            (".json", ocaml_compat::ostr::into_bytes(write_snapshot(s)))
         } else {
             let mut f = Formatter::new();
             print_snapshot(&mut f, Some(uuid), s);
@@ -403,7 +403,7 @@ impl Outputs {
             f.print_flush();
             f.take_buffer()
         } else if check_suffix(din_name, ".json") {
-            write_din(&self.names.din_rules, d, end).into_bytes()
+            ocaml_compat::ostr::into_bytes(write_din(&self.names.din_rules, d, end))
         } else {
             let mut f = Formatter::new();
             print_dot_din(&mut f, self.uuid, &self.names.din_rules, d);
@@ -713,8 +713,9 @@ pub fn write_din(rules: &[String], d: &DinData, end: f64) -> String {
     ob
 }
 
-const COMMON_JS: &str = include_str!("../../../../gui/js_lib/viz/common.js");
-const FLUX_JS: &str = include_str!("../../../../gui/js_lib/flux.js");
+// raw bytes (OCaml includes the files as strings; they hold UTF-8)
+const COMMON_JS: &[u8] = include_bytes!("../../../../gui/js_lib/viz/common.js");
+const FLUX_JS: &[u8] = include_bytes!("../../../../gui/js_lib/flux.js");
 
 /// `Pp_html.graph_page` + `Data.print_html_din`
 pub fn print_html_din(f: &mut Formatter, rules: &[String], d: &DinData, end: f64) {

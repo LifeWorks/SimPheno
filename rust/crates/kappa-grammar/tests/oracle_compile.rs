@@ -24,7 +24,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 fn loc_json(l: &Loc) -> Json {
-    Json::String(esc_bytes(l.to_ocaml_string().as_bytes()))
+    Json::String(esc_bytes(&ocaml_compat::ostr::to_bytes(&l.to_ocaml_string())))
 }
 
 fn error_json(e: &KappaError) -> Json {
@@ -35,7 +35,7 @@ fn error_json(e: &KappaError) -> Json {
         KappaError::MalformedDecl(m, l) => k("Malformed_Decl", m, l),
         KappaError::InternalError(m, l) => k("Internal_Error", m, l),
         KappaError::SyntaxError(m, l) => k("Syntax_Error", m, l),
-        e => Json::List(vec![Json::String("exn".into()), Json::String(esc_bytes(e.to_string().as_bytes()))]),
+        e => Json::List(vec![Json::String("exn".into()), Json::String(esc_bytes(&ocaml_compat::ostr::to_bytes(&e.to_string())))]),
     }
 }
 
@@ -84,7 +84,7 @@ fn rust_answer(st: &Stages) -> Vec<(String, Json)> {
         "warnings",
         Json::List(st.warnings.iter().map(|(m, l)| Json::List(vec![Json::String(esc_bytes(m)), loc_json(l)])).collect()),
     );
-    push("logs", Json::List(st.logs.iter().map(|s| Json::String(esc_bytes(s.as_bytes()))).collect()));
+    push("logs", Json::List(st.logs.iter().map(|s| Json::String(esc_bytes(&ocaml_compat::ostr::to_bytes(s)))).collect()));
     out
 }
 
@@ -128,17 +128,7 @@ impl Checker {
         if let Some(e) = opts.max_events {
             req["max_events"] = json!(e);
         }
-        let line = match self.oracle.call_raw(&req) {
-            Ok(l) => l,
-            Err(e) => {
-                // non-UTF-8 bytes of a mutated input echoed raw by the OCaml
-                // JSON writer: not comparable, skip and restart
-                assert!(e.to_string().contains("UTF-8"), "{what}: oracle: {e}");
-                self.respawn();
-                self.bump(format!("{:?} unreadable", opts.syntax));
-                return None;
-            }
-        };
+        let line = self.oracle.call_raw(&req).unwrap_or_else(|e| panic!("{what}: oracle: {e}"));
         let resp = parse(&line).unwrap_or_else(|e| panic!("{what}: {e}"));
         let Json::Assoc(exp) = resp else { panic!("{what}: not an object") };
         let mut got = rust_answer(&st);
@@ -336,11 +326,6 @@ fn compile_fuzz_matches_ocaml() {
             let f = &files[g.below(files.len())];
             let src = std::fs::read(f).unwrap();
             let m = common::mutate(&mut g, &src);
-            // the Rust AST holds identifiers as `String` (invalid UTF-8 is
-            // replaced): only valid UTF-8 mutants are comparable
-            if std::str::from_utf8(&m).is_err() {
-                continue;
-            }
             let path = tmp.join(format!("case{tried}.ka"));
             std::fs::write(&path, &m).unwrap();
             let p = path.to_string_lossy().to_string();
@@ -360,6 +345,9 @@ fn compile_fuzz_matches_ocaml() {
                 let tag = c.check(std::slice::from_ref(&p), &opts, &format!("case {tried} from {f} ({syntax:?}), at {p}"));
                 if tag.is_some_and(|t| t == "ok (model_batch)") {
                     kept += 1;
+                    if std::str::from_utf8(&m).is_err() {
+                        c.bump("kept, not UTF-8".into());
+                    }
                 }
             }
             std::fs::remove_file(&path).unwrap();

@@ -903,7 +903,7 @@ impl Graph {
                 f.print_string(format!(" has become negative ({})", ocaml_compat::printf::format_f(act, 6)));
             });
             r?;
-            return Err(KappaError::malformed(String::from_utf8_lossy(&msg).into_owned(), &pos));
+            return Err(KappaError::malformed(msg, &pos));
         }
         let old_act = self.get_activity(id)?;
         self.set_activity(id, act)?;

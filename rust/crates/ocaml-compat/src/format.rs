@@ -7,6 +7,8 @@
 //! Semantic tags (`@{<t>`) are accepted; as in a default OCaml formatter
 //! (`print_tags = mark_tags = false`) they print nothing.
 
+use crate::ostr::OBytes;
+use std::borrow::Cow;
 use crate::printf::{format_e, format_f, format_g, string_of_float};
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -415,9 +417,9 @@ impl Formatter {
         }
     }
 
-    pub fn print_string(&mut self, s: impl AsRef<[u8]>) {
-        let s = s.as_ref();
-        self.print_as(s.len() as i64, s);
+    pub fn print_string(&mut self, s: impl OBytes) {
+        let s = s.obytes();
+        self.print_as(s.len() as i64, &s);
     }
 
     pub fn print_int(&mut self, i: i64) {
@@ -496,8 +498,9 @@ impl Formatter {
     }
     /// `Format.pp_print_text`: spaces become `print_space`, newlines
     /// `force_newline`.
-    pub fn print_text(&mut self, s: impl AsRef<[u8]>) {
-        let s = s.as_ref();
+    pub fn print_text(&mut self, s: impl OBytes) {
+        let s = s.obytes();
+        let s: &[u8] = &s;
         let (mut left, mut right) = (0, 0);
         while right != s.len() {
             match s[right] {
@@ -604,7 +607,7 @@ impl Formatter {
     /// `Format.fprintf ppf fmt args` with OCaml `Format` format strings.
     pub fn printf(&mut self, fmt: &str, args: &mut [Arg<'_>]) -> Result<(), FormatError> {
         let mut out = Vec::new();
-        parse_format(fmt.as_bytes(), args, &mut out)?;
+        parse_format(&crate::ostr::to_bytes(fmt), args, &mut out)?;
         self.run(out);
         Ok(())
     }
@@ -630,7 +633,8 @@ impl Formatter {
 /// An argument of [`Formatter::printf`]: `%s`, `%d`/`%i`, floats, `%c`,
 /// `%b`, and `%a`/`%t` (a printer closure; for `%a` it captures the value).
 pub enum Arg<'a> {
-    S(&'a [u8]),
+    /// `%s`: raw bytes (see [`Arg::s`] for strings)
+    S(Cow<'a, [u8]>),
     I(i64),
     F(f64),
     C(u8),
@@ -639,8 +643,9 @@ pub enum Arg<'a> {
 }
 
 impl<'a> Arg<'a> {
-    pub fn s(s: &'a (impl AsRef<[u8]> + ?Sized)) -> Arg<'a> {
-        Arg::S(s.as_ref())
+    /// `%s` of an OCaml string (`str`, one char per byte) or of raw bytes.
+    pub fn s(s: &'a (impl OBytes + ?Sized)) -> Arg<'a> {
+        Arg::S(s.obytes())
     }
 }
 

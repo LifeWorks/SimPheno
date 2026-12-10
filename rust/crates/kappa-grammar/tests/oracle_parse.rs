@@ -16,13 +16,13 @@ use serde_json::{json, Value};
 fn rust_response(syntax: Syntax, files: &[String]) -> (Value, bool) {
     let (r, stale) = parse_files_with_stale(syntax, files);
     let v = match r {
-        ParseOutcome::Ok(compil) => json!({"ok": esc_bytes(compil.as_bytes())}),
+        ParseOutcome::Ok(compil) => json!({"ok": esc_bytes(&ocaml_compat::ostr::to_bytes(&compil))}),
         ParseOutcome::Errors(errs) => json!({"errors": errs
             .iter()
-            .map(|(m, l)| json!([esc_bytes(m), esc_bytes(l.to_ocaml_string().as_bytes())]))
+            .map(|(m, l)| json!([esc_bytes(m), esc_bytes(&ocaml_compat::ostr::to_bytes(&l.to_ocaml_string()))]))
             .collect::<Vec<_>>()}),
         ParseOutcome::InternalError(m, l) => {
-            json!({"internal_error": [[esc_bytes(&m), esc_bytes(l.to_ocaml_string().as_bytes())]]})
+            json!({"internal_error": [[esc_bytes(&m), esc_bytes(&ocaml_compat::ostr::to_bytes(&l.to_ocaml_string()))]]})
         }
         ParseOutcome::Escaped(e) => json!({"escaped": e}),
         ParseOutcome::Diverges => json!({"diverges": true}),

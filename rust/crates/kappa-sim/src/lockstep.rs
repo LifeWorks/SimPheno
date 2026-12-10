@@ -76,7 +76,7 @@ pub fn init(args: &[Vec<u8>]) -> Result<(), String> {
         .create(true)
         .append(true)
         .open(&path)
-        .map_err(|e| format!("Sys_error(\"{}: {e}\")", path.to_string_lossy()))?;
+        .map_err(|e| format!("Sys_error(\"{}: {e}\")", ocaml_compat::ostr::of_os(&path)))?;
     let header = format!(
         "{{\"start\":[{}]}}\n",
         args.iter().map(|a| ocaml_quote(a)).collect::<Vec<_>>().join(",")

@@ -225,7 +225,7 @@ fn modification_text(env: &Model, dm: bool, m: &Modification) -> KResult<String>
         f.close_box();
     });
     r?;
-    Ok(String::from_utf8_lossy(&b).into_owned())
+    Ok(ocaml_compat::ostr::of_bytes(&b))
 }
 
 impl<'m> Sim<'m> {
@@ -300,7 +300,7 @@ impl<'m> Sim<'m> {
                         }
                         f.close_box();
                         f.print_flush();
-                        String::from_utf8_lossy(&f.take_buffer()).into_owned()
+                        ocaml_compat::ostr::of_bytes(&f.take_buffer())
                     }
                 };
                 self.graph.add_tracked(outputs, cc, &name, tests);

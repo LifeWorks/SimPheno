@@ -12,6 +12,7 @@
 //! Thread-local: KaSim runs on one (big-stack) thread.
 
 use crate::format::Formatter;
+use crate::ostr::OBytes;
 use std::cell::RefCell;
 use std::io::Write;
 
@@ -72,13 +73,13 @@ pub fn with_err<R>(f: impl FnOnce(&mut Formatter) -> R) -> R {
 }
 
 /// `print_string` (straight to the `stdout` channel).
-pub fn print_out(b: impl AsRef<[u8]>) {
-    emit(false, b.as_ref());
+pub fn print_out(b: impl OBytes) {
+    emit(false, &b.obytes());
 }
 
 /// `prerr_string` (straight to the `stderr` channel).
-pub fn print_err(b: impl AsRef<[u8]>) {
-    emit(true, b.as_ref());
+pub fn print_err(b: impl OBytes) {
+    emit(true, &b.obytes());
 }
 
 /// Tests: collect what would go to stdout/stderr instead of writing it.

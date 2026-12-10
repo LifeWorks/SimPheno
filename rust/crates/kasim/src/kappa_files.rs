@@ -127,7 +127,7 @@ pub fn error_message(e: &io::Error) -> String {
                 e.to_string()
             } else {
                 // SAFETY: non-null C string from strerror
-                unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+                ocaml_compat::ostr::of_bytes(unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes())
             }
         }
         None => e.to_string(),
@@ -157,11 +157,11 @@ fn unix_error(fun_name: &str, arg: &str, e: &io::Error) -> FileError {
 
 /// `Kappa_files.mk_dir_r` (with `Unix.handle_unix_error`)
 pub fn mk_dir_r(d: &str) -> Result<(), FileError> {
-    if std::path::Path::new(d).exists() {
+    if ocaml_compat::ostr::path(d).exists() {
         return Ok(());
     }
     mk_dir_r(&dirname(d))?;
-    std::fs::DirBuilder::new().mode(0o775).create(d).map_err(|e| unix_error("mkdir", d, &e))
+    std::fs::DirBuilder::new().mode(0o775).create(ocaml_compat::ostr::path(d)).map_err(|e| unix_error("mkdir", d, &e))
 }
 
 /// `Kappa_files` global state
@@ -186,7 +186,7 @@ fn open_gen(p: &str, truncate: bool) -> io::Result<File> {
     } else {
         o.create_new(true);
     }
-    o.open(p)
+    o.open(ocaml_compat::ostr::path(p))
 }
 
 impl KappaFiles {

@@ -123,7 +123,7 @@ pub fn parse(result: &[Def]) -> KResult<Parsed> {
             "progressBarSymbol" => {
                 // `String.unsafe_get v 0`: the terminating NUL of an empty string
                 let (v, _) = get_value(pos_p, param, values)?;
-                conf.progress_char = v.as_bytes().first().copied().unwrap_or(0);
+                conf.progress_char = ocaml_compat::ostr::to_bytes(v).first().copied().unwrap_or(0);
             }
             "dumpIfDeadlocked" => {
                 let (v, pos_v) = get_value(pos_p, param, values)?;

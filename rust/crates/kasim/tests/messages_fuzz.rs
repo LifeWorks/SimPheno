@@ -9,8 +9,8 @@
 //! identical (durations, `took Xs`, masked). Both run as `<dir>/bin/KaSim`
 //! (argv[0] is printed), `bin` a symlink switched between the OCaml
 //! binaries and a copy of ours next to symlinks to the OCaml tools. Cases
-//! on which OCaml needs more than 20s are skipped, as are mutants that are
-//! not valid UTF-8 (identifiers are `String`s in the Rust AST).
+//! on which OCaml needs more than 20s are skipped. Mutants need not be
+//! valid UTF-8 (OCaml strings are bytes; see `ocaml_compat::ostr`).
 //!
 //! Needs the OCaml build (`_build/install/default/bin`); skipped with a
 //! message otherwise, or when `KAPPA_SKIP_ORACLE` is set. The corpus part
@@ -169,14 +169,13 @@ fn kasim_messages_match_ocaml() {
     let want: usize = std::env::var("KAPPA_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
     let mut g = common::SplitMix(0x4D53_4746);
     let mut n_mut = 0;
+    let mut n_non_utf8 = 0;
     while n_mut < want {
         let f = small[g.below(small.len())];
         let m = common::mutate(&mut g, &std::fs::read(root.join(f)).unwrap());
         let syntax3 = g.below(2) == 0;
-        if std::str::from_utf8(&m).is_err() {
-            continue;
-        }
         n_mut += 1;
+        n_non_utf8 += usize::from(std::str::from_utf8(&m).is_err());
         cases.push((format!("mutant {n_mut} of {f}"), m, syntax3));
     }
 
@@ -206,7 +205,7 @@ fn kasim_messages_match_ocaml() {
     });
     let (ok, skipped, fails) = results.into_inner().unwrap();
     eprintln!(
-        "messages: {} cases ({} corpus files, {n_mut} mutants): {ok} identical, {skipped} skipped (OCaml timeout), {} differ",
+        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout), {} differ",
         cases.len(),
         files.len(),
         fails.len()

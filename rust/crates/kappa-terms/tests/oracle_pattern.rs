@@ -74,10 +74,10 @@ struct Item {
 fn exn_json(e: &KappaError) -> Json {
     match e {
         KappaError::MalformedDecl(m, l) => {
-            Json::List(vec![Json::str("Malformed_Decl"), Json::str(esc_bytes(m)), Json::str(esc_bytes(l.to_ocaml_string().as_bytes()))])
+            Json::List(vec![Json::str("Malformed_Decl"), Json::str(esc_bytes(m)), Json::str(esc_bytes(&ocaml_compat::ostr::to_bytes(&l.to_ocaml_string())))])
         }
         KappaError::InternalError(m, l) => {
-            Json::List(vec![Json::str("Internal_Error"), Json::str(esc_bytes(m)), Json::str(esc_bytes(l.to_ocaml_string().as_bytes()))])
+            Json::List(vec![Json::str("Internal_Error"), Json::str(esc_bytes(m)), Json::str(esc_bytes(&ocaml_compat::ostr::to_bytes(&l.to_ocaml_string())))])
         }
         e => Json::List(vec![Json::str("exn"), Json::str(e.to_string())]),
     }

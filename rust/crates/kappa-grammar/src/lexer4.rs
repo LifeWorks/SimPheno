@@ -35,7 +35,7 @@ fn keyword_or_id(x: &str) -> Token {
 }
 
 fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
+    ocaml_compat::ostr::of_bytes(b)
 }
 
 fn syntax_error(lb: &LexBuf, msg: &[u8]) -> LexError {
@@ -205,7 +205,7 @@ pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
             lb.new_line();
             Token::Comment(self::s(&lex[2..2 + n]))
         }
-        R::BlockComment => Token::Comment(inline_comment(lb, Vec::new())?),
+        R::BlockComment => Token::Comment(self::s(&inline_comment(lb, Vec::new())?)),
         R::Eol => {
             lb.new_line();
             Token::Newline
@@ -311,7 +311,7 @@ enum C {
 
 /// The OCaml `inline_comment acc` rule (after `/*`): returns the comment
 /// text, without the final `*/`.
-fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<String, LexError> {
+fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError> {
     loop {
         lb.begin();
         let s = lb.rest_owned();
@@ -382,7 +382,7 @@ fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<String, LexError>
                 lb.new_line();
                 acc.extend_from_slice(&lex);
             }
-            C::End | C::Eof => return Ok(String::from_utf8_lossy(&acc).into_owned()),
+            C::End | C::Eof => return Ok(acc),
             C::StarNewline => {
                 lb.new_line();
                 acc.extend_from_slice(b"*\n");
@@ -392,7 +392,7 @@ fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<String, LexError>
             }
             C::Nested => {
                 let inner = inline_comment(lb, b"/*".to_vec())?;
-                acc.extend_from_slice(inner.as_bytes());
+                acc.extend_from_slice(&inner);
                 acc.extend_from_slice(b"*/");
             }
             C::SlashNewline => {
