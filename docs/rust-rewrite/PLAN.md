@@ -804,3 +804,24 @@ Gates:
    full run was made under load: 6 runs that OCaml did not finish in time
    or that were killed were rerun alone and are identical).
 New upstream bugs: none.
+
+### Phase 6: remaining Tier-A features + hardening — in progress (started 2026-12-10)
+`kappy` talks to OCaml `KappaSwitchman`, which spawns the `KaSimAgent`
+binary (`core/agents/KaSimAgent.ml`, `core/api/kasim_mpi.ml`,
+`kappa_facade.ml`): a Rust `KaSimAgent` is what puts kappy on the Rust
+simulator. Split:
+- **6a, interactive + agent**: `KaSim -mode interactive` (and the pause /
+  `$`-command loop of `core/main/KaSim.ml`), and a Rust `KaSimAgent`
+  (same JSON protocol). Gate: scripted interactive sessions byte-identical;
+  recorded request/response transcripts (incl. the ones `tests/kappy`
+  produces) byte-identical between OCaml and Rust `KaSimAgent`;
+  `tests/kappy` passes with the Rust agent.
+- **6b, random-model differential fuzzing**: a generator of valid random
+  Kappa models (agents, sites, states, counters, tokens, rates, `%mod`
+  perturbations, observables, snapshots) run through both KaSim binaries
+  over several seeds: lockstep traces and all outputs byte-identical. A
+  nightly script; a long first run in place of "2 weeks of nightly fuzzing"
+  (which stays a post-rewrite activity).
+- **6c, performance** (after 6a/6b): profile and speed up the Rust engine
+  with every gate still green. Gate: ≥ OCaml speed on `examples/large`
+  and the slowest examples.
