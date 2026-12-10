@@ -595,6 +595,610 @@ pub fn max_link_id(r: &[RuleAgent]) -> i64 {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Printers
+// ---------------------------------------------------------------------------
+
+use crate::alg_expr::{try_print as alg_print, TPr};
+use kappa_sitegraph::counters_info::{get_counter_sig, CountersInfo};
+use ocaml_compat::format::{BoxType, Formatter};
+use raw_mixture::IncrT;
+
+fn comma(f: &mut Formatter) {
+    f.print_string(",");
+    f.print_space();
+}
+
+/// `print_link_annot ~ltypes sigs f (s, a)`
+fn print_link_annot(f: &mut Formatter, ltypes: bool, sigs: &Signatures, (s, a): &(usize, usize)) -> KResult<()> {
+    if ltypes {
+        f.print_string("/*");
+        sigs.print_site(f, *a, *s)?;
+        f.print_string(".");
+        sigs.print_agent(f, *a)?;
+        f.print_string("*/");
+    }
+    Ok(())
+}
+
+/// `print_link (Signature.print_site sigs) (Signature.print_agent sigs) pr_annot`
+fn print_ra_link(
+    f: &mut Formatter,
+    sigs: &Signatures,
+    pr_annot: TPr<(usize, usize)>,
+    l: &RaLink,
+) -> KResult<()> {
+    match l {
+        Link::AnyFree | Link::LnkAny => f.print_string("#"),
+        Link::LnkType(p, a) => {
+            sigs.print_site(f, *a, *p)?;
+            f.print_string(".");
+            sigs.print_agent(f, *a)?;
+        }
+        Link::LnkFree => f.print_string("."),
+        Link::LnkSome => f.print_string("_"),
+        Link::LnkValue(i, a) => {
+            f.print_string(i.to_string());
+            pr_annot(f, a)?;
+        }
+    }
+    Ok(())
+}
+
+/// `print_rule_internal sigs ~show_erased ag_ty site f i`
+fn print_rule_internal(
+    f: &mut Formatter,
+    sigs: &Signatures,
+    show_erased: bool,
+    ag_ty: usize,
+    site: usize,
+    i: &RuleInternal,
+) -> KResult<()> {
+    match i {
+        RuleInternal::IAny => {}
+        RuleInternal::IAnyChanged(j) => {
+            f.print_string("{#/");
+            sigs.print_internal_state(f, ag_ty, site, *j)?;
+            f.print_string("}");
+        }
+        RuleInternal::IAnyErased => {
+            f.print_string("{#");
+            if show_erased {
+                f.print_string("--");
+            }
+            f.print_string("}");
+        }
+        RuleInternal::IValChanged(i, j) => {
+            f.print_string("{");
+            sigs.print_internal_state(f, ag_ty, site, *i)?;
+            if i != j {
+                f.print_string("/");
+                sigs.print_internal_state(f, ag_ty, site, *j)?;
+            }
+            f.print_string("}");
+        }
+        RuleInternal::IValErased(i) => {
+            f.print_string("{");
+            sigs.print_internal_state(f, ag_ty, site, *i)?;
+            if show_erased {
+                f.print_string("--");
+            }
+            f.print_string("}");
+        }
+    }
+    Ok(())
+}
+
+/// `print_switching ~show_erased f s`
+fn print_switching(f: &mut Formatter, show_erased: bool, s: &Switching) {
+    match s {
+        Switching::Linked(i) => f.print_string(format!("/{i}")),
+        Switching::Freed => f.print_string("/."),
+        Switching::Maintained => {}
+        Switching::Erased => {
+            if show_erased {
+                f.print_string("--")
+            }
+        }
+    }
+}
+
+/// `print_rule_link sigs ~show_erased ~ltypes f ((e, _), s)`
+fn print_rule_link(f: &mut Formatter, sigs: &Signatures, show_erased: bool, ltypes: bool, p: &RaPort) -> KResult<()> {
+    f.print_string("[");
+    print_ra_link(f, sigs, &|f, a| print_link_annot(f, ltypes, sigs, a), &p.0 .0)?;
+    print_switching(f, show_erased, &p.1);
+    f.print_string("]");
+    Ok(())
+}
+
+/// `print_counter_delta counters _convert j f switch`
+fn print_counter_delta(f: &mut Formatter, counters: &mut IncrT, j: i64, switch: &Switching) -> KResult<()> {
+    match switch {
+        Switching::Linked(i) => {
+            let root = raw_mixture::find(counters, *i);
+            let (s, (_, is_counter)) = counters.rank.get(root);
+            let delta = if is_counter { s - 1 } else { j - i };
+            f.print_string(format!("/+={delta}"));
+            Ok(())
+        }
+        Switching::Freed => Err(KappaError::internal("Cannot erase all increment agents", &Loc::dummy())),
+        Switching::Maintained | Switching::Erased => Ok(()),
+    }
+}
+
+/// `print_rule_intf ~noCounters sigs counters_info ~show_erased ~ltypes
+/// ag_ty f (ports, ints, counters, created_counters)`
+#[allow(clippy::too_many_arguments)]
+fn print_rule_intf(
+    f: &mut Formatter,
+    no_counters: bool,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    show_erased: bool,
+    ltypes: bool,
+    ag_ty: usize,
+    ports: &[RaPort],
+    ints: &[RuleInternal],
+    counters: &mut IncrT,
+    created_counters: &mut IncrT,
+) -> KResult<()> {
+    let mut empty = true;
+    for (i, port) in ports.iter().enumerate() {
+        let shown = match port {
+            ((Link::LnkAny, _), Switching::Maintained) => *kappa_ds::error::get(ints, i)? != RuleInternal::IAny,
+            _ => true,
+        };
+        if !shown {
+            continue;
+        }
+        let ((e, _), switch) = port;
+        let is_counter = match e {
+            Link::AnyFree | Link::LnkFree | Link::LnkAny | Link::LnkType(..) | Link::LnkSome => false,
+            Link::LnkValue(j, _) => {
+                let mut attempt = || -> KResult<bool> {
+                    let root = raw_mixture::find(counters, *j);
+                    let (c, (eq, is_counter2)) = counters.rank.get(root);
+                    if is_counter2 && !no_counters {
+                        let cs = get_counter_sig(None, sigs, counters_info, ag_ty, i)?;
+                        let min_value = match &cs.counter_sig_min {
+                            None | Some((None, _)) => {
+                                let mut g = Formatter::new();
+                                g.print_string("Counter ");
+                                sigs.print_site(&mut g, ag_ty, i)?;
+                                g.print_string(" in agent ");
+                                sigs.print_agent(&mut g, ag_ty)?;
+                                g.print_string(" should have a lower bound");
+                                g.print_flush();
+                                return Err(KappaError::SyntaxError(g.take_buffer(), Loc::dummy()));
+                            }
+                            Some((Some(m), _)) => *m,
+                        };
+                        if !empty {
+                            f.print_space();
+                        }
+                        sigs.print_site(f, ag_ty, i)?;
+                        f.print_string("{");
+                        // print_counter_test (c - 1, min_value, eq, visible):
+                        // both conversions print `>=`
+                        let v = (c - 1).wrapping_add(min_value);
+                        if eq {
+                            f.print_string(format!("={v}"));
+                        } else {
+                            f.print_string(format!(">={v}"));
+                        }
+                        print_counter_delta(f, created_counters, *j, switch)?;
+                        f.print_string("}");
+                        Ok(true)
+                    } else {
+                        Ok(false)
+                    }
+                };
+                // `try ... with Invalid_argument _ -> false`
+                match attempt() {
+                    Ok(b) => b,
+                    Err(KappaError::InvalidArgument(_)) => false,
+                    Err(e) => return Err(e),
+                }
+            }
+        };
+        if !is_counter {
+            let int_i = *kappa_ds::error::get(ints, i)?;
+            if !empty {
+                f.print_space();
+            }
+            sigs.print_site(f, ag_ty, i)?;
+            print_rule_internal(f, sigs, show_erased, ag_ty, i, &int_i)?;
+            print_rule_link(f, sigs, show_erased, ltypes, port)?;
+        }
+        empty = false;
+    }
+    Ok(())
+}
+
+/// `LKappa.union_find_counters sigs mix`
+pub fn union_find_counters(sigs: Option<&Signatures>, mix: &[RuleAgent]) -> KResult<IncrT> {
+    let mut t = raw_mixture::create(1);
+    if let Some(sigs) = sigs {
+        for ag in mix {
+            if let Some((before, after)) = sigs.ports_if_counter_agent(ag.ra_type) {
+                let a = &kappa_ds::error::get(&ag.ra_ports, after)?.0 .0;
+                let b = &kappa_ds::error::get(&ag.ra_ports, before)?.0 .0;
+                match b {
+                    Link::AnyFree | Link::LnkFree | Link::LnkAny | Link::LnkType(..) | Link::LnkSome => {}
+                    Link::LnkValue(lnk_b, _) => match a {
+                        Link::LnkValue(lnk_a, _) => raw_mixture::union(&mut t, *lnk_b, *lnk_a),
+                        Link::AnyFree | Link::LnkFree => {
+                            let root = raw_mixture::find(&mut t, *lnk_b);
+                            let (s, _) = t.rank.get(root);
+                            t.rank.set(root, (s, (true, true)));
+                        }
+                        Link::LnkAny => {
+                            let root = raw_mixture::find(&mut t, *lnk_b);
+                            let (s, _) = t.rank.get(root);
+                            t.rank.set(root, (s, (false, true)));
+                        }
+                        Link::LnkType(..) | Link::LnkSome => {
+                            return Err(KappaError::internal(
+                                "Port a of __counter_agent agent not well specified",
+                                &Loc::dummy(),
+                            ))
+                        }
+                    },
+                }
+            }
+        }
+    }
+    Ok(t)
+}
+
+/// `print_rule_agent ~noCounters sigs counters_info ~ltypes counters
+/// created_counters f ag`
+#[allow(clippy::too_many_arguments)]
+pub fn print_rule_agent(
+    f: &mut Formatter,
+    no_counters: bool,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    ltypes: bool,
+    counters: &mut IncrT,
+    created_counters: &mut IncrT,
+    ag: &RuleAgent,
+) -> KResult<()> {
+    sigs.print_agent(f, ag.ra_type)?;
+    f.print_string("(");
+    f.open_box_gen(0, BoxType::HBox);
+    print_rule_intf(
+        f,
+        no_counters,
+        sigs,
+        counters_info,
+        false,
+        ltypes,
+        ag.ra_type,
+        &ag.ra_ports,
+        &ag.ra_ints,
+        counters,
+        created_counters,
+    )?;
+    f.close_box();
+    f.print_string(")");
+    if ag.ra_erased {
+        f.print_string("-");
+    }
+    Ok(())
+}
+
+/// `print_rule_mixture ~noCounters sigs counters_info ~ltypes created f mix`
+pub fn print_rule_mixture(
+    f: &mut Formatter,
+    no_counters: bool,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    ltypes: bool,
+    created: &[raw_mixture::Agent],
+    mix: &[RuleAgent],
+) -> KResult<()> {
+    let mut counter_agents = union_find_counters(Some(sigs), mix)?;
+    let mut created_incr = raw_mixture::union_find_counters(Some(sigs), created)?;
+    let mut some = false;
+    for h in mix {
+        if sigs.is_counter_agent(h.ra_type) && !no_counters {
+            continue;
+        }
+        if some {
+            comma(f);
+        }
+        print_rule_agent(f, no_counters, sigs, counters_info, ltypes, &mut counter_agents, &mut created_incr, h)?;
+        some = true;
+    }
+    Ok(())
+}
+
+fn print_internal_lhs(f: &mut Formatter, sigs: &Signatures, ag_ty: usize, site: usize, i: &RuleInternal) -> KResult<()> {
+    match i {
+        RuleInternal::IAny => {}
+        RuleInternal::IAnyChanged(_) | RuleInternal::IAnyErased => f.print_string("{#}"),
+        RuleInternal::IValChanged(i, _) | RuleInternal::IValErased(i) => {
+            f.print_string("{");
+            sigs.print_internal_state(f, ag_ty, site, *i)?;
+            f.print_string("}");
+        }
+    }
+    Ok(())
+}
+
+fn print_internal_rhs(f: &mut Formatter, sigs: &Signatures, ag_ty: usize, site: usize, i: &RuleInternal) -> KResult<()> {
+    match i {
+        RuleInternal::IAny => {}
+        RuleInternal::IAnyChanged(j) | RuleInternal::IValChanged(_, j) => {
+            f.print_string("{");
+            sigs.print_internal_state(f, ag_ty, site, *j)?;
+            f.print_string("}");
+        }
+        RuleInternal::IAnyErased | RuleInternal::IValErased(_) => {
+            return Err(kappa_ds::error::assert_failure("term/lKappa.ml", 334))
+        }
+    }
+    Ok(())
+}
+
+fn print_link_rhs(f: &mut Formatter, ltypes: bool, sigs: &Signatures, p: &RaPort) -> KResult<()> {
+    match &p.1 {
+        Switching::Linked(i) => f.print_string(i.to_string()),
+        Switching::Freed => f.print_string("."),
+        Switching::Maintained => print_ra_link(f, sigs, &|f, a| print_link_annot(f, ltypes, sigs, a), &p.0 .0)?,
+        Switching::Erased => return Err(kappa_ds::error::assert_failure("term/lKappa.ml", 359)),
+    }
+    Ok(())
+}
+
+fn print_intf_lhs(f: &mut Formatter, ltypes: bool, sigs: &Signatures, ag: &RuleAgent) -> KResult<()> {
+    let ag_ty = ag.ra_type;
+    let mut empty = true;
+    for (i, p) in ag.ra_ports.iter().enumerate() {
+        let shown = match &p.0 .0 {
+            Link::LnkAny => match kappa_ds::error::get(&ag.ra_ints, i)? {
+                RuleInternal::IAny | RuleInternal::IAnyErased | RuleInternal::IAnyChanged(_) => false,
+                RuleInternal::IValChanged(..) | RuleInternal::IValErased(_) => true,
+            },
+            _ => true,
+        };
+        if shown {
+            let int_i = *kappa_ds::error::get(&ag.ra_ints, i)?;
+            if !empty {
+                f.print_space();
+            }
+            sigs.print_site(f, ag_ty, i)?;
+            print_internal_lhs(f, sigs, ag_ty, i, &int_i)?;
+            f.print_string("[");
+            print_ra_link(f, sigs, &|f, a| print_link_annot(f, ltypes, sigs, a), &p.0 .0)?;
+            f.print_string("]");
+            empty = false;
+        }
+    }
+    Ok(())
+}
+
+fn print_intf_rhs(f: &mut Formatter, ltypes: bool, sigs: &Signatures, ag: &RuleAgent) -> KResult<()> {
+    let ag_ty = ag.ra_type;
+    let mut empty = true;
+    for (i, p) in ag.ra_ports.iter().enumerate() {
+        let shown = match p {
+            ((Link::LnkAny, _), Switching::Maintained) => match kappa_ds::error::get(&ag.ra_ints, i)? {
+                RuleInternal::IAny => false,
+                RuleInternal::IValChanged(i, j) => i != j,
+                RuleInternal::IAnyErased | RuleInternal::IAnyChanged(_) | RuleInternal::IValErased(_) => true,
+            },
+            _ => true,
+        };
+        if shown {
+            let int_i = *kappa_ds::error::get(&ag.ra_ints, i)?;
+            if !empty {
+                f.print_space();
+            }
+            sigs.print_site(f, ag_ty, i)?;
+            print_internal_rhs(f, sigs, ag_ty, i, &int_i)?;
+            f.print_string("[");
+            print_link_rhs(f, ltypes, sigs, p)?;
+            f.print_string("]");
+            empty = false;
+        }
+    }
+    Ok(())
+}
+
+/// `print_agent_lhs ~ltypes sigs f ag`
+fn print_agent_lhs(f: &mut Formatter, ltypes: bool, sigs: &Signatures, ag: &RuleAgent) -> KResult<()> {
+    sigs.print_agent(f, ag.ra_type)?;
+    f.print_string("(");
+    f.open_box_gen(0, BoxType::HBox);
+    print_intf_lhs(f, ltypes, sigs, ag)?;
+    f.close_box();
+    f.print_string(")");
+    Ok(())
+}
+
+/// `print_agent_rhs ~ltypes sigs f ag`
+fn print_agent_rhs(f: &mut Formatter, ltypes: bool, sigs: &Signatures, ag: &RuleAgent) -> KResult<()> {
+    if !ag.ra_erased {
+        sigs.print_agent(f, ag.ra_type)?;
+        f.print_string("(");
+        f.open_box_gen(0, BoxType::HBox);
+        print_intf_rhs(f, ltypes, sigs, ag)?;
+        f.close_box();
+        f.print_string(")");
+    }
+    Ok(())
+}
+
+/// `print_rhs ~noCounters ~ltypes sigs counters_info created f mix`
+fn print_rhs(
+    f: &mut Formatter,
+    no_counters: bool,
+    ltypes: bool,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    created: &[raw_mixture::Agent],
+    mix: &[RuleAgent],
+) -> KResult<()> {
+    let mut empty = true;
+    for h in mix {
+        if !empty {
+            comma(f);
+        }
+        if h.ra_erased {
+            f.print_string(".");
+        } else {
+            print_agent_rhs(f, ltypes, sigs, h)?;
+        }
+        empty = false;
+    }
+    raw_mixture::print(f, no_counters, false, !empty, Some(sigs), Some(counters_info), created)
+}
+
+/// `|%a|` of `print_rule_mixture ~ltypes:false []`, the mixture printer of
+/// rule rates and token amounts.
+fn rule_mixture_pr<'a>(
+    no_counters: bool,
+    sigs: &'a Signatures,
+    counters_info: &'a CountersInfo,
+) -> impl Fn(&mut Formatter, &RuleMixture) -> KResult<()> + 'a {
+    move |f: &mut Formatter, m: &RuleMixture| {
+        f.print_string("|");
+        print_rule_mixture(f, no_counters, sigs, counters_info, false, &[], m)?;
+        f.print_string("|");
+        Ok(())
+    }
+}
+
+/// `print_rates ~noCounters sigs counters_info pr_tok pr_var f r`
+fn print_rates(
+    f: &mut Formatter,
+    no_counters: bool,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    pr_tok: TPr<usize>,
+    pr_var: TPr<usize>,
+    r: &Rule,
+) -> KResult<()> {
+    let pm = rule_mixture_pr(no_counters, sigs, counters_info);
+    f.print_string(" @ ");
+    alg_print(&pm, pr_tok, pr_var, f, &r.r_rate.0)?;
+    if let Some(((ra, _), max_dist)) = &r.r_un_rate {
+        f.print_string(" {");
+        alg_print(&pm, pr_tok, pr_var, f, ra)?;
+        if let Some((md, _)) = max_dist {
+            // `Pp.option` (with_space defaults to true)
+            f.print_space();
+            f.print_string(":");
+            alg_print(&pm, pr_tok, pr_var, f, md)?;
+        }
+        f.print_string("}");
+    }
+    Ok(())
+}
+
+fn print_guard_inner(f: &mut Formatter, g: &Guard<String>) {
+    match g {
+        Formula::True => f.print_string("TRUE"),
+        Formula::False => f.print_string("FALSE"),
+        Formula::P((i, _)) => f.print_string(i),
+        Formula::And(a, b) => {
+            f.open_box(0);
+            print_guard_inner(f, a);
+            f.print_string(" && ");
+            print_guard_inner(f, b);
+            f.close_box();
+        }
+        Formula::Or(a, b) => {
+            f.open_box(0);
+            f.print_string("(");
+            print_guard_inner(f, a);
+            f.print_string(" || ");
+            print_guard_inner(f, b);
+            f.print_string(")");
+            f.close_box();
+        }
+        Formula::Not(a) => {
+            f.open_box(0);
+            f.print_string("[not] ");
+            print_guard_inner(f, a);
+            f.close_box();
+        }
+        Formula::Imply(a, b) => {
+            f.open_box(0);
+            f.print_string("(");
+            print_guard_inner(f, a);
+            f.print_string(" => ");
+            print_guard_inner(f, b);
+            f.print_string(")");
+            f.close_box();
+        }
+    }
+}
+
+/// `print_rule ~noCounters ~full sigs counters_info pr_tok pr_var f guard r`
+#[allow(clippy::too_many_arguments)]
+pub fn print_rule(
+    f: &mut Formatter,
+    no_counters: bool,
+    full: bool,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    pr_tok: TPr<usize>,
+    pr_var: TPr<usize>,
+    guard: &Option<Guard<String>>,
+    r: &Rule,
+) -> KResult<()> {
+    f.open_box_gen(0, BoxType::HBox);
+    if let Some(g) = guard {
+        f.print_string("#[ ");
+        print_guard_inner(f, g);
+        f.print_string(" ]");
+        f.print_space();
+    }
+    if full || r.r_edit_style {
+        print_rule_mixture(f, no_counters, sigs, counters_info, false, &r.r_created, &r.r_mix)?;
+        raw_mixture::print(f, no_counters, true, !r.r_mix.is_empty(), Some(sigs), Some(counters_info), &r.r_created)?;
+    } else {
+        for (k, a) in r.r_mix.iter().enumerate() {
+            if k > 0 {
+                comma(f);
+            }
+            print_agent_lhs(f, false, sigs, a)?;
+        }
+        if !r.r_mix.is_empty() && !r.r_created.is_empty() {
+            comma(f);
+        }
+        for k in 0..r.r_created.len() {
+            if k > 0 {
+                comma(f);
+            }
+            f.print_string(".");
+        }
+        f.print_string(" -> ");
+        print_rhs(f, no_counters, false, sigs, counters_info, &r.r_created, &r.r_mix)?;
+    }
+    if !r.r_delta_tokens.is_empty() {
+        f.print_string(" | ");
+    }
+    let pm = rule_mixture_pr(no_counters, sigs, counters_info);
+    for (k, ((nb, _), tk)) in r.r_delta_tokens.iter().enumerate() {
+        if k > 0 {
+            comma(f);
+        }
+        alg_print(&pm, pr_tok, pr_var, f, nb)?;
+        f.print_string(" ");
+        pr_tok(f, tk)?;
+    }
+    if full {
+        print_rates(f, no_counters, sigs, counters_info, pr_tok, pr_var, r)?;
+    }
+    f.close_box();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

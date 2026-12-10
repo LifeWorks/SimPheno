@@ -145,6 +145,103 @@ pub fn rename_abstract_event(debug_mode: bool, id: usize, inj: &Renaming, e: &Ev
     subst_map_agent_in_event(|p: Place| p.rename(debug_mode, id, inj), e)
 }
 
+/// `weight` (of `sort_abstract_action_list`)
+fn weight<A>(a: &Action<A>) -> usize {
+    match a {
+        Action::Create(..) => 1,
+        Action::ModInternal(..) | Action::Bind(..) | Action::BindTo(..) | Action::Free(..) => 2,
+        Action::Remove(_) => 0,
+    }
+}
+
+/// `sort_abstract_action_list` (`Tools.sort_by_priority weight 2`): a
+/// stable sort by increasing weight
+pub fn sort_abstract_action_list<A>(l: Vec<Action<A>>) -> Vec<Action<A>> {
+    let mut buckets: [Vec<Action<A>>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for a in l {
+        let k = weight(&a);
+        buckets[k].push(a);
+    }
+    let [b0, b1, b2] = buckets;
+    b0.into_iter().chain(b1).chain(b2).collect()
+}
+
+/// `concretize_test ~debug_mode inj2graph` (`f` is
+/// `Matching.Agent.concretize ~debug_mode inj2graph`)
+pub fn concretize_test<A: Copy, B>(f: &impl Fn(&A) -> KResult<B>, t: &Test<A>) -> KResult<Test<B>> {
+    Ok(match t {
+        Test::IsHere(a) => Test::IsHere(f(a)?),
+        Test::HasInternal((a, s), i) => Test::HasInternal((f(a)?, *s), *i),
+        Test::IsFree((a, s)) => Test::IsFree((f(a)?, *s)),
+        Test::IsBound((a, s)) => Test::IsBound((f(a)?, *s)),
+        Test::HasBindingType((a, s), b) => Test::HasBindingType((f(a)?, *s), *b),
+        Test::IsBoundTo((a, s), (a2, s2)) => {
+            let x = f(a)?;
+            Test::IsBoundTo((x, *s), (f(a2)?, *s2))
+        }
+    })
+}
+
+/// `concretize_action ~debug_mode inj2graph`
+pub fn concretize_action<A: Copy, B>(f: &impl Fn(&A) -> KResult<B>, a: &Action<A>) -> KResult<Action<B>> {
+    Ok(match a {
+        Action::Create(ag, l) => Action::Create(f(ag)?, l.clone()),
+        Action::ModInternal((a, s), i) => Action::ModInternal((f(a)?, *s), *i),
+        Action::Bind((a, s), (a2, s2)) => {
+            let x = f(a)?;
+            Action::Bind((x, *s), (f(a2)?, *s2))
+        }
+        Action::BindTo((a, s), (a2, s2)) => {
+            let x = f(a)?;
+            Action::BindTo((x, *s), (f(a2)?, *s2))
+        }
+        Action::Free((a, s)) => Action::Free((f(a)?, *s)),
+        Action::Remove(a) => Action::Remove(f(a)?),
+    })
+}
+
+/// `concretize_binding_state ~debug_mode inj2graph`
+pub fn concretize_binding_state<A: Copy, B>(
+    f: &impl Fn(&A) -> KResult<B>,
+    b: &BindingState<A>,
+) -> KResult<BindingState<B>> {
+    Ok(match b {
+        BindingState::Any => BindingState::Any,
+        BindingState::Free => BindingState::Free,
+        BindingState::Bound => BindingState::Bound,
+        BindingState::BoundType(t) => BindingState::BoundType(*t),
+        BindingState::BoundTo((a, s)) => BindingState::BoundTo((f(a)?, *s)),
+    })
+}
+
+/// `concretize_event ~debug_mode inj2graph e` (`List.rev_map` everywhere,
+/// actions then sorted by `sort_abstract_action_list`)
+pub fn concretize_event<A: Copy, B>(f: &impl Fn(&A) -> KResult<B>, e: &Event<A>) -> KResult<Event<B>> {
+    Ok(Event {
+        tests: e
+            .tests
+            .iter()
+            .map(|l| l.iter().rev().map(|t| concretize_test(f, t)).collect::<KResult<Vec<_>>>())
+            .collect::<KResult<Vec<_>>>()?,
+        actions: sort_abstract_action_list(
+            e.actions.iter().rev().map(|a| concretize_action(f, a)).collect::<KResult<Vec<_>>>()?,
+        ),
+        side_effects_src: e
+            .side_effects_src
+            .iter()
+            .rev()
+            .map(|((a, s), b)| Ok(((f(a)?, *s), concretize_binding_state(f, b)?)))
+            .collect::<KResult<Vec<_>>>()?,
+        side_effects_dst: e.side_effects_dst.iter().rev().map(|(a, s)| Ok((f(a)?, *s))).collect::<KResult<Vec<_>>>()?,
+        connectivity_tests: e
+            .connectivity_tests
+            .iter()
+            .rev()
+            .map(|t| concretize_test(f, t))
+            .collect::<KResult<Vec<_>>>()?,
+    })
+}
+
 fn quark_to_json<A>(f: &impl Fn(&A) -> Json, (a, s): &Site<A>) -> Json {
     Json::List(vec![f(a), Json::Int(*s as i64)])
 }

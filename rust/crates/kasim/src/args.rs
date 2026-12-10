@@ -7,7 +7,7 @@
 use kappa_ds::nbr::Nbr;
 use kappa_grammar::driver::Syntax;
 use kappa_terms::pattern::SharingLevel;
-use ocaml_compat::parse::{float_of_string, int_of_string};
+use ocaml_compat::parse::int_of_string;
 
 /// `Kasim_args.directive_unit`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,20 +91,80 @@ impl Default for Args {
 /// How the parsing ended without a usable [`Args`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Exit {
-    /// print to stdout, exit 0 (`-help`, `--version`)
+    /// `Arg.Help`: print to stdout, exit 0
     Info(String),
-    /// `Arg.Bad`/`Arg.Help`-style error: print to stderr, exit 2
+    /// `Arg.Bad`: print to stderr, exit 2
     Bad(String),
+    /// `--version` (`Common_args.do_version`): `Format.print_string`
+    /// + `print_newline` on stdout, exit 0
+    Version,
 }
 
-pub const USAGE: &str = "KaSim 4.1.3 (Rust port):\nUsage is KaSim [-l time] [-p delta_t] [-o output_file] input_files\n";
+/// `Version.version_string` (`git describe --always --dirty` at build
+/// time, as `dev/get-git-version.ml`; see build.rs)
+pub const VERSION: &str = env!("KAPPA_VERSION_STRING");
+
+/// `KaSim.usage_msg`
+pub fn usage_msg() -> String {
+    format!("KaSim {VERSION}:\nUsage is KaSim [-l time] [-p delta_t] [-o output_file] input_files\n")
+}
 
 enum Spec {
     Unit(fn(&mut Args)),
     Str(fn(&mut Args, &str) -> Result<(), String>),
     Float(fn(&mut Args, f64) -> Result<(), String>),
     Int(fn(&mut Args, i64) -> Result<(), String>),
+    /// `-var`: `Arg.Tuple [String; String]`
     Var,
+    /// `--version`
+    Version,
+}
+
+/// The options in `Arg` order with their documentation
+/// (`Run_cli_args.options @ Kasim_args.options @ Common_args.options`).
+const DOCS: &[(&str, &str)] = &[
+    ("-i", "name of a kappa file to use as input (can be used multiple times for multiple input files)"),
+    ("-initial", "Min time of simulation (arbitrary time unit)"),
+    ("-l", "Limit of the simulation"),
+    ("-t", "Deprecated option"),
+    ("-p", "plot period: time interval between points in plot (default: 1.0)"),
+    ("-o", "file name for data output"),
+    ("-d", "Specifies directory name where output file(s) should be stored"),
+    (
+        "-mode",
+        "either \"batch\" to never ask anything to the user or \"interactive\" to ask something before doing anything",
+    ),
+    ("-syntax", "Use explicit notation for free site"),
+    ("-mixture", "Take the initial state from this file (ignore %init from other files)"),
+    ("-var", "Set a variable to a given value"),
+    ("-load-sim", "load simulation package instead of kappa files"),
+    ("-rescale", "Apply rescaling factor to initial condition"),
+    ("-u", "unit (time/event) in which limit and plot period are specified"),
+    ("-e", "Deprecated option"),
+    ("-make-sim", "save kappa files as a simulation package"),
+    ("-dump-cc", "file name for dumping the domain of observables"),
+    ("-trace", "file name for dumping the simulation trace"),
+    ("--time-independent", "Disable the use of time is story heuritics (for test suite)"),
+    ("-seed", "Seed for the random number generator"),
+    ("--print-efficiency", "KaSim tells how fast it runs"),
+    ("-sharing", "Level of sharing computed between patterns during initialization (None/Compatible/Max)"),
+    ("--compile", "Display rule compilation as action list"),
+    ("-log", "file name of the file to regenerate the exact same simulation"),
+    ("--no-log", "Do not generate a file to redo the exact same simulation"),
+    ("--version", "display version number"),
+    ("--debug", "Enable debug mode"),
+    ("--backtrace", "Backtracing exceptions"),
+    ("--gluttony", "Lower gc activity for a faster but memory intensive simulation"),
+];
+
+/// `Arg.usage_string speclist usage_msg` (with the added `-help`/`--help`)
+pub fn usage_string() -> String {
+    let mut b = format!("{}\n", usage_msg());
+    for (k, d) in DOCS {
+        b.push_str(&format!("  {k} {d}\n"));
+    }
+    b.push_str("  -help  Display this list of options\n  --help  Display this list of options\n");
+    b
 }
 
 fn spec(key: &str) -> Option<Spec> {
@@ -213,6 +273,7 @@ fn spec(key: &str) -> Option<Spec> {
         }),
         "--no-log" => Spec::Unit(|a| a.log_file = None),
         // Common_args
+        "--version" => Spec::Version,
         "--debug" => Spec::Unit(|a| a.debug = true),
         "--backtrace" => Spec::Unit(|a| a.backtrace = true),
         "--gluttony" => Spec::Unit(|_| ()),
@@ -222,71 +283,115 @@ fn spec(key: &str) -> Option<Spec> {
     })
 }
 
-/// `Arg.parse` of KaSim's options on `argv` (without the program name).
+/// `Arg` internal errors (`Arg.error`)
+enum ArgError {
+    Unknown(String),
+    Missing(String),
+    Wrong(String, String, &'static str),
+    Message(String),
+}
+
+/// `Arg.parse` of KaSim's options on `argv` (`argv[0]` is the program
+/// name, used in error messages as OCaml does).
 pub fn parse(argv: &[String]) -> Result<Args, Exit> {
+    let progname = argv.first().map_or("(?)", |s| s.as_str()).to_string();
+    let convert = |e: ArgError| -> Exit {
+        let mut b = String::new();
+        let help = matches!(&e, ArgError::Unknown(s) if s == "-help" || s == "--help");
+        match e {
+            ArgError::Unknown(s) if s == "-help" || s == "--help" => {}
+            ArgError::Unknown(s) => b.push_str(&format!("{progname}: unknown option '{s}'.\n")),
+            ArgError::Missing(s) => b.push_str(&format!("{progname}: option '{s}' needs an argument.\n")),
+            ArgError::Wrong(o, a, exp) => {
+                b.push_str(&format!("{progname}: wrong argument '{a}'; option '{o}' expects {exp}.\n"))
+            }
+            ArgError::Message(s) => b.push_str(&format!("{progname}: {s}.\n")),
+        }
+        b.push_str(&usage_string());
+        if help {
+            Exit::Info(b)
+        } else {
+            Exit::Bad(b)
+        }
+    };
     let mut a = Args::default();
-    let mut i = 0;
-    let bad = |m: String| Exit::Bad(format!("KaSim: {m}.\n{USAGE}"));
-    while i < argv.len() {
-        let arg = &argv[i];
-        i += 1;
-        if !arg.starts_with('-') {
-            a.input_files.insert(0, arg.clone());
-            continue;
-        }
-        if arg == "-help" || arg == "--help" {
-            return Err(Exit::Info(USAGE.to_string()));
-        }
-        if arg == "--version" {
-            return Err(Exit::Info("Kappa Simulator: 4.1.3 (Rust port)\n".to_string()));
-        }
-        let (key, inline): (&str, Option<String>) = match spec(arg) {
-            Some(_) => (arg.as_str(), None),
-            None => match arg.split_once('=') {
-                Some((k, v)) if spec(k).is_some() => (k, Some(v.to_string())),
-                _ => return Err(bad(format!("unknown option '{arg}'"))),
-            },
-        };
-        let Some(sp) = spec(key) else { return Err(bad(format!("unknown option '{arg}'"))) };
-        let mut inline = inline;
-        let mut next = |i: &mut usize| -> Result<String, Exit> {
-            if let Some(v) = inline.take() {
-                return Ok(v);
-            }
-            match argv.get(*i) {
-                Some(v) => {
-                    *i += 1;
-                    Ok(v.clone())
+    let mut cur = 1;
+    while cur < argv.len() {
+        let s = &argv[cur];
+        if s.starts_with('-') {
+            let (sp, follow): (Spec, Option<String>) = match spec(s) {
+                Some(sp) => (sp, None),
+                None => match s.split_once('=') {
+                    Some((k, v)) => match spec(k) {
+                        Some(sp) => (sp, Some(v.to_string())),
+                        None => return Err(convert(ArgError::Unknown(s.clone()))),
+                    },
+                    None => return Err(convert(ArgError::Unknown(s.clone()))),
+                },
+            };
+            let get_arg = |cur: usize| -> Result<String, Exit> {
+                match &follow {
+                    Some(v) => Ok(v.clone()),
+                    None => match argv.get(cur + 1) {
+                        Some(v) => Ok(v.clone()),
+                        None => Err(convert(ArgError::Missing(s.clone()))),
+                    },
                 }
-                None => Err(Exit::Bad(format!("KaSim: option '{key}' needs an argument.\n{USAGE}"))),
+            };
+            let consume = |cur: &mut usize| {
+                if follow.is_none() {
+                    *cur += 1
+                }
+            };
+            let no_arg = || -> Result<(), Exit> {
+                match &follow {
+                    None => Ok(()),
+                    Some(v) => Err(convert(ArgError::Wrong(s.clone(), v.clone(), "no argument"))),
+                }
+            };
+            let user = |r: Result<(), String>| r.map_err(|m| convert(ArgError::Message(m)));
+            match sp {
+                Spec::Unit(f) => {
+                    no_arg()?;
+                    f(&mut a)
+                }
+                Spec::Version => {
+                    no_arg()?;
+                    return Err(Exit::Version);
+                }
+                Spec::Str(f) => {
+                    let v = get_arg(cur)?;
+                    user(f(&mut a, &v))?;
+                    consume(&mut cur);
+                }
+                Spec::Float(f) => {
+                    let v = get_arg(cur)?;
+                    let x = ocaml_compat::parse::float_of_string(&v)
+                        .map_err(|_| convert(ArgError::Wrong(s.clone(), v.clone(), "a float")))?;
+                    user(f(&mut a, x))?;
+                    consume(&mut cur);
+                }
+                Spec::Int(f) => {
+                    let v = get_arg(cur)?;
+                    let x = int_of_string(&v).map_err(|_| convert(ArgError::Wrong(s.clone(), v.clone(), "an integer")))?;
+                    user(f(&mut a, x))?;
+                    consume(&mut cur);
+                }
+                Spec::Var => {
+                    no_arg()?;
+                    // Tuple [String name; String value]: follow is None here
+                    let name = get_arg(cur)?;
+                    cur += 1;
+                    let v = get_arg(cur)?;
+                    let n = Nbr::of_string(&v).map_err(|_| convert(ArgError::Message(format!("\"{v}\" is not a valid value"))))?;
+                    a.alg_var_overwrite.insert(0, (name, n));
+                    cur += 1;
+                }
             }
-        };
-        match sp {
-            Spec::Unit(f) => f(&mut a),
-            Spec::Str(f) => {
-                let v = next(&mut i)?;
-                f(&mut a, &v).map_err(|m| Exit::Bad(format!("KaSim: {m}\n{USAGE}")))?
-            }
-            Spec::Float(f) => {
-                let v = next(&mut i)?;
-                let x = float_of_string(&v)
-                    .map_err(|_| bad(format!("wrong argument '{v}'; option '{key}' expects a float")))?;
-                f(&mut a, x).map_err(|m| Exit::Bad(format!("KaSim: {m}\n{USAGE}")))?
-            }
-            Spec::Int(f) => {
-                let v = next(&mut i)?;
-                let x = int_of_string(&v)
-                    .map_err(|_| bad(format!("wrong argument '{v}'; option '{key}' expects an integer")))?;
-                f(&mut a, x).map_err(|m| Exit::Bad(format!("KaSim: {m}\n{USAGE}")))?
-            }
-            Spec::Var => {
-                let name = next(&mut i)?;
-                let v = next(&mut i)?;
-                let n = Nbr::of_string(&v)
-                    .map_err(|_| Exit::Bad(format!("KaSim: \"{v}\" is not a valid value\n{USAGE}")))?;
-                a.alg_var_overwrite.insert(0, (name, n));
-            }
+        } else {
+            a.input_files.insert(0, s.clone());
         }
+        cur += 1;
     }
     Ok(a)
 }
@@ -297,7 +402,7 @@ mod tests {
     use super::*;
 
     fn p(s: &str) -> Args {
-        parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap()
+        parse(&std::iter::once("KaSim").chain(s.split_whitespace()).map(String::from).collect::<Vec<_>>()).unwrap()
     }
 
     #[test]
@@ -314,7 +419,7 @@ mod tests {
         let a = p("-l=4 -i m.ka");
         assert_eq!(a.max_value, Some(4.));
         assert_eq!(a.input_files, vec!["m.ka".to_string()]);
-        assert!(matches!(parse(&["-zz".to_string()]), Err(Exit::Bad(_))));
-        assert!(matches!(parse(&["-l".to_string()]), Err(Exit::Bad(_))));
+        assert!(matches!(parse(&["K".to_string(), "-zz".to_string()]), Err(Exit::Bad(_))));
+        assert!(matches!(parse(&["K".to_string(), "-l".to_string()]), Err(Exit::Bad(_))));
     }
 }

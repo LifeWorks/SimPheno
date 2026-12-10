@@ -312,6 +312,71 @@ impl Signatures {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Printers (`Signature.print_*`): the name is looked up (and may raise)
+// before anything is printed, as in OCaml.
+// ---------------------------------------------------------------------------
+
+use ocaml_compat::format::Formatter;
+
+impl Signatures {
+    /// `Signature.print_agent sigs f ag_ty`
+    pub fn print_agent(&self, f: &mut Formatter, ag_ty: usize) -> KResult<()> {
+        let n = self.agent_of_num(ag_ty)?;
+        f.print_string(n);
+        Ok(())
+    }
+
+    /// `Signature.print_site sigs ag_ty f id`
+    pub fn print_site(&self, f: &mut Formatter, ag_ty: usize, id: usize) -> KResult<()> {
+        let n = self.site_of_id(ag_ty, id)?;
+        f.print_string(n);
+        Ok(())
+    }
+
+    /// `Signature.print_internal_state sigs ag_ty site f id`
+    pub fn print_internal_state(&self, f: &mut Formatter, ag_ty: usize, site: usize, id: usize) -> KResult<()> {
+        let n = self.internal_state_of_id(ag_ty, site, id)?;
+        f.print_string(n);
+        Ok(())
+    }
+
+    /// `Signature.print_site_internal_state sigs ag_ty site f i`
+    pub fn print_site_internal_state(&self, f: &mut Formatter, ag_ty: usize, site: usize, i: Option<usize>) -> KResult<()> {
+        match i {
+            None => self.print_site(f, ag_ty, site),
+            Some(id) => {
+                // `Format.fprintf f "%s{%s}" (site_of_id ..) (internal_state_of_id ..)`:
+                // arguments are evaluated right to left
+                let st = self.internal_state_of_id(ag_ty, site, id)?;
+                let si = self.site_of_id(ag_ty, site)?;
+                f.print_string(format!("{si}{{{st}}}"));
+                Ok(())
+            }
+        }
+    }
+
+    /// `Signature.print_counter sigs ag_ty f id`
+    pub fn print_counter(&self, f: &mut Formatter, ag_ty: usize, id: usize) -> KResult<()> {
+        let c = counter_of_site_id(id, self.get(ag_ty)?)?;
+        print_counter_info(f, c);
+        Ok(())
+    }
+}
+
+/// `Signature.print_counter_info f c`
+pub fn print_counter_info(f: &mut Formatter, c: Option<&CounterInfo>) {
+    let Some(c) = c else { return };
+    match (c.counter_info_min, c.counter_info_max) {
+        (Some(i), Some(j)) if i == c.counter_default_value => f.print_string(format!("{{={i}/+={j}}}")),
+        (i, j) => {
+            let o = |x: Option<i64>| x.map_or("-oo".to_string(), |i| i.to_string());
+            f.print_string(format!("{{-={}/={}/+={}}}", o(i), c.counter_default_value, o(j)))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

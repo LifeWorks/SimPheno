@@ -4,6 +4,7 @@
 pub mod alg_expr;
 pub mod contact_map;
 pub mod instantiation;
+pub mod kappa_printer;
 pub mod lkappa;
 pub mod matching;
 pub mod model;

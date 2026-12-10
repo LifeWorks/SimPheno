@@ -514,9 +514,10 @@ fn split_rule(
     Ok(out)
 }
 
-/// `split_counter_variables_into_separate_rules ~warning ~debug_mode:false`.
+/// `split_counter_variables_into_separate_rules ~warning ~debug_mode`.
 pub fn split_counter_variables_into_separate_rules(
     warning: &mut Warning,
+    debug_mode: bool,
     compil: &ParsingCompil,
 ) -> KResult<ParsingCompil> {
     let rules = prepare_counters(&compil.rules)?;
@@ -528,6 +529,21 @@ pub fn split_counter_variables_into_separate_rules(
         acc = s;
     }
     acc.reverse();
+    if debug_mode {
+        // `Format.printf "@.ast rules@."; List.iter (Format.printf "@.%s = %a"
+        // label Ast.print_ast_rule r)`
+        ocaml_compat::stdio::with_out(|f| {
+            f.print_newline();
+            f.print_string("ast rules");
+            f.print_newline();
+            for (s, _, (r, _)) in &acc {
+                f.print_newline();
+                f.print_string(s.as_ref().map_or("", |(l, _)| l.as_str()));
+                f.print_string(" = ");
+                crate::ast::print_ast_rule(f, r);
+            }
+        });
+    }
     Ok(ParsingCompil { rules: acc, ..compil.clone() })
 }
 

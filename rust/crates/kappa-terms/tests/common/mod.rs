@@ -16,7 +16,7 @@ pub fn corpus() -> Vec<String> {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if p.is_dir() {
-                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git") {
+                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git" | ".claude") {
                     walk(&p, root, out);
                 }
             } else if name.ends_with(".ka") {

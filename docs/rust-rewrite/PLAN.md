@@ -690,3 +690,63 @@ Split:
 - **5b, non-UTF-8 identifiers**: AST names keep their raw bytes as OCaml does,
   so the compile fuzz can stop skipping non-UTF-8 mutants. Gate: the fuzz
   rerun with those mutants included, all byte-identical.
+
+#### 5a: outputs, CLI and messages — done (2026-12-09)
+`kasim` now follows `core/main/KaSim.ml` and `core/cli` step by step:
+`Arg`-exact option parsing and messages (`args.rs`), `Kappa_files` naming,
+`-d` creation and `~N` collision rules (`kappa_files.rs`), `Outputs` (plot
+csv/tsv/svg incl. `Pp_svg`, `$PRINT`, snapshots `.ka`/`.dot`/`.json` with
+the seeded dot colours, flux maps dot/html/json, species, activities,
+`inputs.ka`, buffered warnings), progress bar, `--print-efficiency`, the
+`--compile`/`--debug` dumps and debug prints, KaStor launch, exception
+handlers and exit codes (`lib.rs`). Persistent `std_formatter`/
+`err_formatter` emulation: `ocaml_compat::stdio`. The trace (`-trace`, and
+the temporary trace of stories) is written by `kappa_sim::trace` from the
+concrete events of `update_edges` (`Instantiation.concretize_event`,
+`path_tests`, tracked observables). The model printers (`Kappa_printer`,
+`Model`, `LKappa`/`Raw_mixture` print, `Data.print_initial_inputs`,
+`Rule_interpreter.print`) are in `kappa_terms::kappa_printer` and
+`kappa_sim::model_print`, checked against a new `printers` oracle command
+by `kappa-sim/tests/oracle_printers.rs` (corpus in both syntaxes, ¼ with
+debug on, plus 1000 compile-fuzz mutants).
+
+Gates (INTEGRATION.md describes the scripts):
+1. `dev/oracle/integration_compare.sh`, Tier A: **57/57 tests identical**
+   (every `output/` file incl. `LOG`/`error.log`, after the Makefile filter
+   *and* raw with only uuids, KaSa's launch date and KaStor's dot
+   generation time masked; exit statuses equal; no `.ref` that OCaml
+   matches is missed by Rust).
+2. Same script on `cflows` (37), `trace_analysis` (8), `kade` (27),
+   `kasa_preprocessing` (30): **102/102 identical**; the stories are computed
+   by OCaml KaStor from the Rust `-trace` files.
+3. `dev/oracle/examples_compare.sh` (all `examples/**/*.ka`, seeds 1–3,
+   20000 events, plot every 200 events, `-trace`, plus the models' own
+   outputs): **297/297 runs identical** (stdout, stderr, status, every file);
+   43 models (129 runs) skipped because OCaml itself fails on them alone
+   (41: exit 2/3, mostly parts of multi-file models) or times out (2,
+   `*_V20_NTactivationTGF_20`).
+4. `kasim/tests/messages_fuzz.rs`: 516 corpus files + 2000 mutants
+   (`-l 0`, half the mutants `-syntax 3`): **2511/2516 identical**
+   stdout/stderr/exit status, 5 skipped (OCaml > 20 s), 0 differ.
+5. `cargo clippy --release --all-targets` clean; `cargo test --release`
+   green except `kappa-sim/tests/oracle_edges.rs` with the rebuilt oracle
+   (see below); fast subset of gate 1: `kasim/tests/integration_tier_a.rs`
+   (13 tests). Lockstep suite: 57/57 identical to the reference.
+
+The test corpora (`tests/common/mod.rs` of kappa-grammar, kappa-terms,
+kappa-sim) now skip `.claude/` (agent worktrees hold whole repository
+copies, which doubled the corpus and changed the fuzz cases).
+
+Resolved (2026-12-10): `oracle_edges` failed with the oracle rebuilt for
+the new `printers` command. On a cyclic counter chain (UB-19), the native
+oracle sometimes dies with SIGSEGV instead of raising `Stack_overflow`, and
+the whole sequence is lost. The edges fuzz now keeps the `species`/`snapshot`
+ops on which Rust raises `Stack overflow` out of the oracle sequences
+(`common::UB19_SKIPPED`: 8 ops out of 301k). Rust's answer on them had
+already been checked against the 79bb5f82d oracle.
+
+New upstream bugs: UB-20 (tokens printed `||t||` in boolean expressions),
+UB-21 (negative-activity error names the wrong rule), UB-22 (buffered
+warnings show the counter at flush time).
+Not done (Phase 6): interactive mode (`-mode interactive`, exits 2 with a
+message), `Outputs.input_modifications`.

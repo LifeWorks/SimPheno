@@ -30,6 +30,10 @@ pub struct Options {
     pub var_overwrite: Vec<(String, Nbr)>,
     pub max_time: Option<f64>,
     pub max_events: Option<i64>,
+    /// `~compile_mode_on` of `Eval.compile` (prints to `ocaml_compat::stdio`'s stderr)
+    pub compile_mode_on: bool,
+    /// `~debug_mode` of the compiler
+    pub debug_mode: bool,
 }
 
 impl Options {
@@ -40,6 +44,8 @@ impl Options {
             var_overwrite: Vec::new(),
             max_time: None,
             max_events: None,
+            compile_mode_on: false,
+            debug_mode: false,
         }
     }
 }
@@ -55,6 +61,8 @@ pub enum Abort {
 /// reached).
 #[derive(Debug, Default)]
 pub struct Stages {
+    /// `Configuration.parse` of the model's `%def`s
+    pub conf: Option<crate::configuration::Configuration>,
     pub ast_compiled: Option<AstCompiledData>,
     pub model: Option<Model>,
     pub has_tracking: Option<bool>,
@@ -120,7 +128,7 @@ fn run(
             }
         }
     };
-    crate::configuration::parse(&ast.configurations)?;
+    st.conf = Some(crate::configuration::parse(&ast.configurations)?.0);
     let mut warning = |pos: &Loc, pr: &mut dyn FnMut(&mut Formatter)| {
         let mut f = Formatter::new();
         f.set_margin(1_000_000);
@@ -130,14 +138,15 @@ fn run(
         warnings.push((f.take_buffer(), pos.clone()));
     };
     let sv = if opts.syntax == Syntax::V4 { SyntaxVersion::V4 } else { SyntaxVersion::V3 };
-    let d = compil_of_ast(&mut warning, sv, &opts.var_overwrite, &ast)?;
+    let d = compil_of_ast(&mut warning, opts.debug_mode, sv, &opts.var_overwrite, &ast)?;
     let d = st.ast_compiled.insert(d);
     let mut log = |s: &str| logs.push(s.to_string());
     let (env, has_tracking, init) = eval::compile(
         &mut warning,
         &mut log,
         opts.sharing,
-        false,
+        opts.debug_mode,
+        opts.compile_mode_on,
         None,
         None,
         None,

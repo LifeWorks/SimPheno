@@ -268,7 +268,10 @@ dependencies = [
  "kappa-sim",
  "kappa-sitegraph",
  "kappa-terms",
+ "libc",
  "ocaml-compat",
+ "oracle-client",
+ "serde_json",
  "trace-diff",
 ]
 

@@ -13,8 +13,9 @@
 //! * Every evaluation that OCaml performs for an output (plot points,
 //!   printed expressions, snapshots) is performed too, as it can raise.
 
+use crate::trace::EventKind;
 use crate::counter::Counter;
-use crate::data::{Data, Outputs};
+use crate::data::{warning, CounterWarning, Data, DinData, Outputs};
 use crate::expr_interpreter::nbr_error;
 use crate::lockstep;
 use crate::rule_interpreter::{Graph, Instance};
@@ -42,8 +43,8 @@ pub struct State {
     pub time_dependent_perts: Vec<usize>,
     pub force_test_perturbations: Vec<usize>,
     pub perturbations_not_done_yet: Vec<bool>,
-    /// DIN trackings: (file, kind), most recent first
-    pub flux: Vec<(String, DinKind)>,
+    /// DIN trackings: (file, data), most recent first
+    pub flux: Vec<(String, DinData)>,
     pub with_delta_activities: bool,
 }
 
@@ -134,6 +135,14 @@ fn fill(env: &Model, graph: &Graph, counter: &mut Counter, outputs: &mut Outputs
     }
 }
 
+/// The warning of an infinite or NaN flux variation
+fn infinite_variation(ct: f64) -> Data {
+    warning(
+        None,
+        &format!("An infinite (or NaN) activity variation has been ignored at t={}", ocaml_compat::printf::format_f(ct, 6)),
+    )
+}
+
 impl State {
     /// `empty ~with_delta_activities counter env`
     pub fn empty(with_delta_activities: bool, counter: &Counter, env: &Model) -> KResult<State> {
@@ -205,6 +214,20 @@ pub struct Sim<'m> {
     pub counter: Counter,
 }
 
+/// `Format.asprintf "@[<h>%a@]" (Kappa_printer.modification
+/// ~noCounters:debug_mode ~env) m`: the `Trace.PERT` text of a
+/// perturbation
+fn modification_text(env: &Model, dm: bool, m: &Modification) -> KResult<String> {
+    let mut r = Ok(());
+    let b = ocaml_compat::format::asprint(|f| {
+        f.open_box_gen(0, ocaml_compat::format::BoxType::HBox);
+        r = kappa_terms::kappa_printer::modification(f, dm, Some(env), m);
+        f.close_box();
+    });
+    r?;
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
 impl<'m> Sim<'m> {
     /// `do_modification ~debug_mode ~outputs env counter graph state extra
     /// modification`: `(stop, extra)`
@@ -213,9 +236,10 @@ impl<'m> Sim<'m> {
         let dm = self.debug_mode;
         match m {
             Modification::IterRule((v, _), r) => {
+                let ek = EventKind::Pert(modification_text(env, dm, m)?);
                 let mut n = self.graph.value_alg(&self.counter, v)?;
                 while n.is_strictly_positive() {
-                    if !self.graph.force_rule(dm, outputs, env, &mut self.counter, None, r)? {
+                    if !self.graph.force_rule(dm, outputs, env, &mut self.counter, None, &ek, r)? {
                         break;
                     }
                     n = n.pred().map_err(nbr_error)?;
@@ -293,25 +317,19 @@ impl<'m> Sim<'m> {
             }
             Modification::Din(rel, s) => {
                 let file = print_expr_val(&self.graph, &self.counter, s)?;
-                if self.state.flux.iter().any(|(name, k)| *name == file && k == rel) {
-                    outputs(Data::Warning(
-                        None,
-                        format!(
-                            "At t={}, e={}: tracking DIN into \"{}\" was already on",
-                            ocaml_compat::printf::format_f(self.counter.current_time(), 6),
-                            self.counter.current_event(),
-                            file
-                        ),
-                    ));
+                if self.state.flux.iter().any(|(name, k)| *name == file && k.kind == *rel) {
+                    outputs(Data::CounterWarning(CounterWarning::DinAlreadyOn(file.clone())));
                 }
-                self.state.flux.insert(0, (file, *rel));
+                let d = DinData::create(env.ast_rules.len(), self.counter.current_time(), *rel);
+                self.state.flux.insert(0, (file, d));
                 Ok((false, extra))
             }
             Modification::DinOff(s) => {
                 let file = print_expr_val(&self.graph, &self.counter, s)?;
                 let (these, others): (Vec<_>, Vec<_>) = self.state.flux.drain(..).partition(|(name, _)| *name == file);
-                for (name, _) in these {
-                    outputs(Data::Din(name));
+                for (name, mut x) in these {
+                    x.stop();
+                    outputs(Data::Din(name, x, self.counter.current_time()));
                 }
                 self.state.flux = others;
                 Ok((false, extra))
@@ -385,8 +403,7 @@ impl<'m> Sim<'m> {
         let dm = self.debug_mode;
         for (alg, compiled_rule) in init_l {
             let value = self.graph.value_alg(&self.counter, alg)?;
-            // creations_sort only feeds the trace (Trace.INIT)
-            let _creations: Vec<usize> = compiled_rule
+            let creations: Vec<usize> = compiled_rule
                 .instantiations
                 .actions
                 .iter()
@@ -396,9 +413,10 @@ impl<'m> Sim<'m> {
                     _ => None,
                 })
                 .collect();
+            let ek = EventKind::Init(creations);
             let mut n = value;
             while n.is_strictly_positive() {
-                match self.graph.apply_given_rule(dm, outputs, None, env, &mut self.counter, compiled_rule)? {
+                match self.graph.apply_given_rule(dm, outputs, None, env, &mut self.counter, &ek, compiled_rule)? {
                     crate::rule_interpreter::Outcome::Success => {}
                     _ => return Err(KappaError::internal("Bugged initial rule", &Loc::dummy())),
                 }
@@ -423,20 +441,90 @@ impl<'m> Sim<'m> {
     /// graph state instance`: whether to stop
     fn one_rule(&mut self, outputs: &mut Outputs, instance: &Instance) -> KResult<bool> {
         let env = self.env;
-        let _prev_activity = self.graph.activity();
+        let prev_activity = self.graph.activity();
         let (applied, final_step) =
             self.graph.apply_instance(self.debug_mode, outputs, self.max_consecutive_clash, env, &mut self.counter, instance)?;
         match applied {
             None => Ok(final_step),
-            Some(_syntax_rid) => {
+            Some(syntax_rid) => {
                 let force_tested = std::mem::take(&mut self.state.force_test_perturbations);
-                let extra_pert = self.graph.update_outdated_activities(&mut |_, _, _| (), env, &self.counter, force_tested)?;
-                // finalize_registration (flux maps: Phase 5)
-                if !self.state.flux.is_empty() || self.state.with_delta_activities {
-                    let _n_activity = self.graph.activity();
+                let registering = !self.state.flux.is_empty() || self.state.with_delta_activities;
+                let mut act_stack: Vec<(usize, (f64, f64))> = Vec::new();
+                let mut warnings: Vec<Data> = Vec::new();
+                let mut err = None;
+                let extra_pert = {
+                    let flux = &mut self.state.flux;
+                    let ct = self.counter.current_time();
+                    let mut register = |syntax_rd_id: usize, old_act: f64, new_act: f64| {
+                        if !registering {
+                            return;
+                        }
+                        act_stack.insert(0, (syntax_rd_id, (old_act, new_act)));
+                        for (_, fl) in flux.iter_mut() {
+                            let cand = match fl.kind {
+                                DinKind::Absolute => new_act - old_act,
+                                DinKind::Probability => -(old_act / prev_activity),
+                                DinKind::Relative => {
+                                    if old_act != 0. && old_act.is_finite() {
+                                        (new_act - old_act) / old_act
+                                    } else {
+                                        new_act - old_act
+                                    }
+                                }
+                            };
+                            let v = if cand.is_finite() {
+                                cand
+                            } else {
+                                warnings.push(infinite_variation(ct));
+                                0.
+                            };
+                            if let Err(e) = fl.incr_flux(syntax_rid, syntax_rd_id, v) {
+                                err.get_or_insert(e);
+                            }
+                        }
+                    };
+                    self.graph.update_outdated_activities(&mut register, env, &self.counter, force_tested)?
+                };
+                for w in warnings.drain(..) {
+                    outputs(w);
+                }
+                if let Some(e) = err {
+                    return Err(e);
+                }
+                // finalize_registration
+                if registering {
+                    if self.state.with_delta_activities {
+                        outputs(Data::DeltaActivities(syntax_rid, act_stack.clone()));
+                    }
+                    let n_activity = self.graph.activity();
+                    let ct = self.counter.current_time();
+                    for (_, fl) in self.state.flux.iter_mut() {
+                        fl.incr_hit(syntax_rid)?;
+                        if fl.kind == DinKind::Probability {
+                            for (syntax_rd_id, (_, new_act)) in &act_stack {
+                                let cand = new_act / n_activity;
+                                let v = if cand.is_finite() {
+                                    cand
+                                } else {
+                                    outputs(infinite_variation(ct));
+                                    0.
+                                };
+                                fl.incr_flux(syntax_rid, *syntax_rd_id, v)?;
+                            }
+                        }
+                    }
                 }
                 let (stop, _) = self.perturbate(outputs, false, false, extra_pert)?;
                 self.state.reset_not_done();
+                if self.debug_mode {
+                    let mut r = Ok(());
+                    let graph = &mut self.graph;
+                    let mut pr = |f: &mut Formatter| r = crate::model_print::print_graph(f, env, graph);
+                    ocaml_compat::stdio::with_out(|f| {
+                        let _ = f.printf("@[<v>Obtained@ %a@]@.", &mut [ocaml_compat::format::Arg::A(&mut pr)]);
+                    });
+                    r?;
+                }
                 Ok(final_step || stop)
             }
         }
@@ -549,15 +637,7 @@ impl<'m> Sim<'m> {
                     let s = self.graph.snapshot(self.debug_mode, false, env, &self.counter)?;
                     outputs(Data::Snapshot("deadlock.ka".into(), s));
                 }
-                outputs(Data::Warning(
-                    None,
-                    format!(
-                        "A deadlock was reached after {} events and {}s (Activity = {})",
-                        self.counter.current_event(),
-                        ocaml_compat::printf::format_e(self.counter.current_time(), 6, true),
-                        ocaml_compat::printf::format_f(activity, 5)
-                    ),
-                ));
+                outputs(Data::CounterWarning(CounterWarning::Deadlock(activity)));
                 true
             }
         } else {
@@ -597,12 +677,10 @@ impl<'m> Sim<'m> {
     /// `end_of_simulation ~outputs env counter graph state`
     pub fn end_of_simulation(&mut self, outputs: &mut Outputs) -> KResult<()> {
         fill(self.env, &self.graph, &mut self.counter, outputs, 0.)?;
-        for (name, _) in &self.state.flux {
-            outputs(Data::Warning(
-                None,
-                format!("Tracking DIN into \"{name}\" was not stopped before end of simulation"),
-            ));
-            outputs(Data::Din(name.clone()));
+        for (name, e) in &mut self.state.flux {
+            outputs(warning(None, &format!("Tracking DIN into \"{name}\" was not stopped before end of simulation")));
+            e.stop();
+            outputs(Data::Din(name.clone(), e.clone(), self.counter.current_time()));
         }
         Ok(())
     }
@@ -624,7 +702,8 @@ pub fn build_initial_state<'m>(
     max_consecutive_clash: i64,
     dump_if_deadlocked: bool,
 ) -> KResult<(Sim<'m>, bool)> {
-    let graph = Graph::empty(outputs, with_trace, random_state, env, &counter)?;
+    let mut graph = Graph::empty(outputs, with_trace, random_state, env, &counter)?;
+    graph.debug_mode = debug_mode;
     let state = State::empty(with_delta_activities, &counter, env)?;
     let mut sim = Sim { env, debug_mode, max_consecutive_clash, dump_if_deadlocked, graph, state, counter };
     let stop = sim.initialize(outputs, init_l)?;

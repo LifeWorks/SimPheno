@@ -421,6 +421,118 @@ pub fn print_bool<M, I>(
 }
 
 
+
+/// A fallible `Format` printer of `'a` (OCaml printers that may raise).
+pub type TPr<'a, T> = &'a dyn Fn(&mut ocaml_compat::format::Formatter, &T) -> kappa_ds::error::KResult<()>;
+
+/// [`print`] with fallible leaf printers (the first exception stops, with
+/// what was printed so far left in the formatter, as in OCaml).
+pub fn try_print<M, I>(
+    pr_mix: TPr<M>,
+    pr_tok: TPr<I>,
+    pr_var: TPr<I>,
+    f: &mut ocaml_compat::format::Formatter,
+    e: &AlgExpr<M, I>,
+) -> kappa_ds::error::KResult<()> {
+    let p = |f: &mut ocaml_compat::format::Formatter, x: &AlgExpr<M, I>| try_print(pr_mix, pr_tok, pr_var, f, x);
+    match e {
+        AlgExpr::Const(n) => f.print_string(n.to_ocaml_string()),
+        AlgExpr::AlgVar(l) => pr_var(f, l)?,
+        AlgExpr::KappaInstance(m) => pr_mix(f, m)?,
+        AlgExpr::TokenId(t) => {
+            f.print_string("|");
+            pr_tok(f, t)?;
+            f.print_string("|");
+        }
+        AlgExpr::StateAlgOp(op) => f.print_string(op.to_ocaml_string()),
+        AlgExpr::BinAlgOp(op, a, b) => {
+            if matches!(op, kappa_ds::operator::BinAlgOp::Max | kappa_ds::operator::BinAlgOp::Min) {
+                f.print_string(op.to_ocaml_string());
+                f.print_string(" (");
+                p(f, &a.0)?;
+                f.print_string(") (");
+                p(f, &b.0)?;
+                f.print_string(")");
+            } else {
+                f.print_string("(");
+                p(f, &a.0)?;
+                f.print_string(" ");
+                f.print_string(op.to_ocaml_string());
+                f.print_string(" ");
+                p(f, &b.0)?;
+                f.print_string(")");
+            }
+        }
+        AlgExpr::UnAlgOp(op, a) => {
+            f.print_string(op.to_ocaml_string());
+            f.print_string("(");
+            p(f, &a.0)?;
+            f.print_string(")");
+        }
+        AlgExpr::If(c, y, n) => {
+            try_print_bool(pr_mix, pr_tok, pr_var, f, &c.0)?;
+            f.print_string(" [?] ");
+            p(f, &y.0)?;
+            f.print_string(" [:] ");
+            p(f, &n.0)?;
+        }
+        AlgExpr::DiffToken(e, t) => {
+            f.print_string("diff(");
+            p(f, &e.0)?;
+            f.print_string(",");
+            pr_tok(f, t)?;
+            f.print_string(")");
+        }
+        AlgExpr::DiffKappaInstance(e, m) => {
+            f.print_string("diff(");
+            p(f, &e.0)?;
+            f.print_string(",");
+            pr_mix(f, m)?;
+            f.print_string(")");
+        }
+    }
+    Ok(())
+}
+
+/// [`print_bool`] with fallible leaf printers.
+pub fn try_print_bool<M, I>(
+    pr_mix: TPr<M>,
+    pr_tok: TPr<I>,
+    pr_var: TPr<I>,
+    f: &mut ocaml_compat::format::Formatter,
+    b: &BoolExpr<M, I>,
+) -> kappa_ds::error::KResult<()> {
+    match b {
+        BoolExpr::True => f.print_string("[true]"),
+        BoolExpr::False => f.print_string("[false]"),
+        BoolExpr::UnBoolOp(op, a) => {
+            f.print_string(op.to_ocaml_string());
+            f.print_string(" (");
+            try_print_bool(pr_mix, pr_tok, pr_var, f, &a.0)?;
+            f.print_string(")");
+        }
+        BoolExpr::BinBoolOp(op, a, b) => {
+            f.print_string("(");
+            try_print_bool(pr_mix, pr_tok, pr_var, f, &a.0)?;
+            f.print_string(" ");
+            f.print_string(op.to_ocaml_string());
+            f.print_string(" ");
+            try_print_bool(pr_mix, pr_tok, pr_var, f, &b.0)?;
+            f.print_string(")");
+        }
+        BoolExpr::CompareOp(op, a, b) => {
+            f.print_string("(");
+            try_print(pr_mix, pr_tok, pr_var, f, &a.0)?;
+            f.print_string(" ");
+            f.print_string(op.to_ocaml_string());
+            f.print_string(" ");
+            try_print(pr_mix, pr_tok, pr_var, f, &b.0)?;
+            f.print_string(")");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

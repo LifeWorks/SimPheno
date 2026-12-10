@@ -1,5 +1,5 @@
-//! Port of `Raw_mixture` (core/term/raw_mixture.ml) without the printers:
-//! types, JSON, `copy_agent` and the counter union-find used by the printers.
+//! Port of `Raw_mixture` (core/term/raw_mixture.ml): types, JSON,
+//! `copy_agent`, the counter union-find and the printers.
 
 use kappa_ds::json::Json;
 use kappa_ds::json_read::{type_error, JResult};
@@ -220,6 +220,153 @@ pub fn union_find_counters(sigs: Option<&Signatures>, mix: &[Agent]) -> kappa_ds
         }
     }
     Ok(t)
+}
+
+
+// ---------------------------------------------------------------------------
+// Printers
+// ---------------------------------------------------------------------------
+
+use kappa_ds::error::KResult;
+use kappa_sitegraph::counters_info::{get_counter_sig, CountersInfo};
+use ocaml_compat::format::{BoxType, Formatter};
+
+/// `Pp.comma`
+fn comma(f: &mut Formatter) {
+    f.print_string(",");
+    f.print_space();
+}
+
+fn print_link(f: &mut Formatter, no_counters: bool, min_value: Option<i64>, counter_agents: &mut IncrT, l: &Link) {
+    match l {
+        Link::Free => f.print_string("[.]"),
+        Link::Val(i) => {
+            let root = find(counter_agents, *i);
+            let (counter, (_, is_counter)) = counter_agents.rank.get(root);
+            if is_counter && !no_counters {
+                f.print_string(format!("{{={}}}", min_value.map_or(counter, |m| m + counter)));
+            } else {
+                f.print_string(format!("[{i}]"));
+            }
+        }
+    }
+}
+
+fn aux_pp_si(f: &mut Formatter, sigs: Option<&Signatures>, a: usize, s: usize, i: Internal) -> KResult<()> {
+    match sigs {
+        Some(sigs) => sigs.print_site_internal_state(f, a, s, i),
+        None => {
+            match i {
+                Some(i) => f.print_string(format!("{s}{{{i}}}")),
+                None => f.print_int(s as i64),
+            }
+            Ok(())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn print_intf(
+    f: &mut Formatter,
+    no_counters: bool,
+    with_link: bool,
+    sigs: Option<&Signatures>,
+    counters_info: Option<&CountersInfo>,
+    counter_agents: &mut IncrT,
+    ag_ty: usize,
+    ports: &[Link],
+    ints: &[Internal],
+) -> KResult<()> {
+    for (i, &port) in ports.iter().enumerate() {
+        let min_value = if no_counters {
+            None
+        } else {
+            match (sigs, counters_info) {
+                (Some(sigs), Some(ci)) => {
+                    if sigs.site_is_counter(ag_ty, i)? {
+                        let cs = get_counter_sig(None, sigs, ci, ag_ty, i)?;
+                        match &cs.counter_sig_min {
+                            None | Some((None, _)) => None,
+                            Some((Some(i), _)) => Some(*i),
+                        }
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        };
+        let int = *kappa_ds::error::get(ints, i)?;
+        if i > 0 {
+            f.print_space();
+        }
+        aux_pp_si(f, sigs, ag_ty, i, int)?;
+        if with_link {
+            print_link(f, no_counters, min_value, counter_agents, &port);
+        }
+    }
+    Ok(())
+}
+
+fn aux_pp_ag(f: &mut Formatter, sigs: Option<&Signatures>, a: usize) -> KResult<()> {
+    match sigs {
+        Some(sigs) => sigs.print_agent(f, a),
+        None => {
+            f.print_int(a as i64);
+            Ok(())
+        }
+    }
+}
+
+/// `Raw_mixture.print_agent ~noCounters created link ?sigs ?counters_info
+/// counter_agents f ag`
+#[allow(clippy::too_many_arguments)]
+pub fn print_agent(
+    f: &mut Formatter,
+    no_counters: bool,
+    created: bool,
+    link: bool,
+    sigs: Option<&Signatures>,
+    counters_info: Option<&CountersInfo>,
+    counter_agents: &mut IncrT,
+    ag: &Agent,
+) -> KResult<()> {
+    aux_pp_ag(f, sigs, ag.a_type)?;
+    f.print_string("(");
+    f.open_box_gen(0, BoxType::HBox);
+    print_intf(f, no_counters, link, sigs, counters_info, counter_agents, ag.a_type, &ag.a_ports, &ag.a_ints)?;
+    f.close_box();
+    f.print_string(")");
+    if created {
+        f.print_string("+");
+    }
+    Ok(())
+}
+
+/// `Raw_mixture.print ~noCounters ~created ~initial_comma ?sigs
+/// ?counters_info f mix`
+pub fn print(
+    f: &mut Formatter,
+    no_counters: bool,
+    created: bool,
+    initial_comma: bool,
+    sigs: Option<&Signatures>,
+    counters_info: Option<&CountersInfo>,
+    mix: &[Agent],
+) -> KResult<()> {
+    let mut counter_agents = union_find_counters(sigs, mix)?;
+    let mut some = initial_comma;
+    for h in mix {
+        if sigs.is_some_and(|s| s.is_counter_agent(h.a_type)) && !no_counters {
+            continue;
+        }
+        if some {
+            comma(f);
+        }
+        print_agent(f, no_counters, created, true, sigs, counters_info, &mut counter_agents, h)?;
+        some = true;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

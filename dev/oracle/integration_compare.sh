@@ -1,0 +1,137 @@
+#!/bin/bash
+# Run integration tests twice, once with the OCaml tools and once with the
+# Rust KaSim (OCaml for every other tool), and compare every output file
+# (docs/rust-rewrite/INTEGRATION.md).
+#
+#   dev/oracle/integration_compare.sh OCAMLBIN RUSTBIN OUTDIR [KIND|KIND/TEST ...]
+#
+# OCAMLBIN: directory of the OCaml binaries (_build/install/default/bin).
+# RUSTBIN:  directory containing the Rust KaSim (rust/target/release).
+# KINDS default to the Tier-A ones: simulation compiler boolean_parameters.
+# Env: JOBS (parallel tests, default 8), TIMEOUT (seconds per README run,
+# default 1800).
+#
+# Each README runs as tests/integration/Makefile runs it (cwd = a scratch copy
+# of the test directory, stdout > output/LOG, stderr > output/error.log),
+# under OUTDIR/{ocaml,rust}/KIND/TEST. Then, for every file of either
+# output/ directory (except *.ref):
+#   - the two files, after the Makefile's sed filter
+#     ('/uuid/d;/generation time/d;/Kappa Static Analyzer/d;/Analysis launched at/d'),
+#     must be byte-identical (DIFF otherwise);
+#   - the same comparison without the filter, uuid values and KaSa's
+#     launch date masked (`uuid_mask` below) is reported as RAWDIFF;
+# and, for every *.ref, if the OCaml output matches it as `make` checks it,
+# the Rust one must match too (REFFAIL otherwise).
+# Summary in OUTDIR/summary.txt; exit status 0 iff no DIFF/RAWDIFF/REFFAIL.
+set -u
+[ $# -ge 3 ] || { echo "usage: $0 OCAMLBIN RUSTBIN OUTDIR [KIND|KIND/TEST ...]" >&2; exit 2; }
+OCAMLBIN=$(cd "$1" && pwd)
+RUSTBIN=$(cd "$2" && pwd)
+mkdir -p "$3"
+OUTDIR=$(cd "$3" && pwd)
+shift 3
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+JOBS=${JOBS:-8}
+TIMEOUT=${TIMEOUT:-1800}
+[ $# -gt 0 ] || set -- simulation compiler boolean_parameters
+export OUTDIR ROOT TIMEOUT
+
+# Binary directories. The Rust KaSim is *copied* next to symlinks to the
+# OCaml tools: KaSim starts KaStor from the directory of its own executable.
+# Both sides run with the same KAPPABIN string ($OUTDIR/.bin/, a symlink
+# switched between the two runs): Arg prints argv[0] in its messages.
+rm -rf "$OUTDIR/.bin-rust" "$OUTDIR/.bin-ocaml" "$OUTDIR/.bin" "$OUTDIR/ocaml" "$OUTDIR/rust" "$OUTDIR/results"
+mkdir -p "$OUTDIR/.bin-rust" "$OUTDIR/.bin-ocaml" "$OUTDIR/results"
+for f in "$OCAMLBIN"/*; do ln -s "$f" "$OUTDIR/.bin-rust/"; ln -s "$f" "$OUTDIR/.bin-ocaml/"; done
+rm -f "$OUTDIR/.bin-rust/KaSim"
+cp "$RUSTBIN/KaSim" "$OUTDIR/.bin-rust/KaSim"
+export BIN="$OUTDIR/.bin/"
+
+tests=""
+for k in "$@"; do
+  case $k in
+    */*) tests="$tests $k" ;;
+    *) for t in "$ROOT/tests/integration/$k"/*/; do
+         [ -f "$t/README" ] && tests="$tests $k/$(basename "$t")"
+       done ;;
+  esac
+done
+
+run_side() {
+  kt=$1; side=$2
+  kind=${kt%%/*}
+  d="$OUTDIR/$side/$kt"
+  mkdir -p "$OUTDIR/$side/$kind"
+  # files next to the test directories (READMEs may refer to ../x.ka)
+  for f in "$ROOT/tests/integration/$kind"/*; do
+    [ -f "$f" ] && [ ! -e "$OUTDIR/$side/$kind/$(basename "$f")" ] && cp "$f" "$OUTDIR/$side/$kind/" 2>/dev/null
+  done
+  rm -rf "$d"
+  cp -R "$ROOT/tests/integration/$kt" "$d"
+  mkdir -p "$d/output"
+  find "$d/output" -mindepth 1 -not -name '*.ref' -delete
+  rm -f "$d/error"
+  ( cd "$d" && KAPPABIN="$BIN" timeout "$TIMEOUT" sh README > output/LOG 2> output/error.log < /dev/null
+    echo $? > "$OUTDIR/$side/$kt.status" )
+}
+
+compare_one() {
+  kt=$1
+  filt() { sed '/uuid/d;/generation time/d;/Kappa Static Analyzer/d;/Analysis launched at/d' "$1"; }
+  uuid_mask() { sed -e 's/\(uuid[^0-9-]*\)-\{0,1\}[0-9][0-9]*/\1UUID/g' -e 's/Analysis launched at .*/Analysis launched at DATE/' -e 's/generation time: *[0-9.e+-]*/generation time: T/' "$1"; }
+  res="$OUTDIR/results/$(echo "$kt" | tr / _)"
+  : > "$res"
+  st_o=$(cat "$OUTDIR/ocaml/$kt.status"); st_r=$(cat "$OUTDIR/rust/$kt.status")
+  [ "$st_o" = "$st_r" ] || echo "STATUS $kt ocaml=$st_o rust=$st_r" >> "$res"
+  [ "$st_o" = 124 ] && echo "TIMEOUT $kt (ocaml)" >> "$res"
+  files=$( (cd "$OUTDIR/ocaml/$kt/output" && find . -type f -not -name '*.ref';
+            cd "$OUTDIR/rust/$kt/output" && find . -type f -not -name '*.ref') | sort -u)
+  for f in $files; do
+    # not compared by tests/integration/Makefile either (timings)
+    case $(basename "$f") in profiling.txt|profiling.html|compression_status.txt) continue ;; esac
+    o="$OUTDIR/ocaml/$kt/output/$f"; r="$OUTDIR/rust/$kt/output/$f"
+    if [ ! -f "$o" ] || [ ! -f "$r" ]; then
+      echo "MISSING $kt/output/$f ocaml=$([ -f "$o" ] && echo y || echo n) rust=$([ -f "$r" ] && echo y || echo n)" >> "$res"
+      continue
+    fi
+    if ! cmp -s "$o" "$r"; then
+      a=$(mktemp); b=$(mktemp)
+      filt "$o" > "$a"; filt "$r" > "$b"
+      if cmp -s "$a" "$b"; then
+        uuid_mask "$o" > "$a"; uuid_mask "$r" > "$b"
+        cmp -s "$a" "$b" || echo "RAWDIFF $kt/output/$f" >> "$res"
+      else
+        echo "DIFF $kt/output/$f" >> "$res"
+      fi
+      rm -f "$a" "$b"
+    fi
+  done
+  for ref in $(cd "$ROOT/tests/integration/$kt/output" 2>/dev/null && ls *.ref 2>/dev/null); do
+    base=${ref%.ref}
+    refp="$ROOT/tests/integration/$kt/output/$ref"
+    ok() { [ -f "$1" ] && filt "$1" | cmp -s "$refp" - || { [ ! -f "$1" ] && [ ! -s "$refp" ]; }; }
+    if ok "$OUTDIR/ocaml/$kt/output/$base"; then
+      ok "$OUTDIR/rust/$kt/output/$base" || echo "REFFAIL $kt/output/$base" >> "$res"
+    else
+      echo "REF-OCAML-FAILS $kt/output/$base" >> "$res"
+    fi
+  done
+  if grep -q -v '^REF-OCAML-FAILS\|^TIMEOUT' "$res"; then
+    echo "FAIL     $kt"
+  else
+    echo "OK       $kt"
+  fi
+}
+export -f run_side compare_one
+
+for side in ocaml rust; do
+  ln -sfn ".bin-$side" "$OUTDIR/.bin"
+  echo $tests | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c "run_side {} $side"
+done
+rm -f "$OUTDIR/.bin"
+echo $tests | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c 'compare_one {}' | sort > "$OUTDIR/summary.txt"
+cat "$OUTDIR"/results/* >> "$OUTDIR/summary.txt" 2>/dev/null
+cat "$OUTDIR/summary.txt"
+n=$(grep -c '^OK' "$OUTDIR/summary.txt"); f=$(grep -c '^FAIL' "$OUTDIR/summary.txt")
+echo "tests OK: $n, FAIL: $f"
+[ "$f" = 0 ]

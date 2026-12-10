@@ -2296,6 +2296,7 @@ pub fn init_of_ast(
 
 pub fn compil_of_ast(
     warning: &mut Warning,
+    debug_mode: bool,
     syntax_version: SyntaxVersion,
     var_overwrite: &[(String, Nbr)],
     ast_compil: &ParsingCompil,
@@ -2312,7 +2313,7 @@ pub fn compil_of_ast(
         ast_compil
     };
     let ast_compil = if has_counters {
-        cc::split_counter_variables_into_separate_rules(warning, &ast_compil)?
+        cc::split_counter_variables_into_separate_rules(warning, debug_mode, &ast_compil)?
     } else {
         ast_compil
     };

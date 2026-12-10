@@ -190,3 +190,249 @@ impl Model {
 fn dummy_named(nd: &NamedDecls<Annoted<PAlgExpr>>) -> Vec<(Annoted<String>, Annoted<PAlgExpr>)> {
     nd.decls().iter().map(|(n, v)| ((n.clone(), Loc::dummy()), v.clone())).collect()
 }
+
+// ---------------------------------------------------------------------------
+// Printers (`Model.print_*`)
+// ---------------------------------------------------------------------------
+
+use ocaml_compat::format::{BoxType, Formatter};
+
+/// `Tools.not_an_id s`: names that must be quoted.
+pub fn not_an_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.is_empty() {
+        return true;
+    }
+    let i = b[0];
+    if !(65..=122).contains(&i) || (i > 90 && (i != 95 || b.len() == 1) && i < 97) {
+        return true;
+    }
+    b.iter().any(|&i| !(48..=122).contains(&i) || (i > 57 && (i < 65 || (i > 90 && i != 95 && i < 97))))
+}
+
+/// `Model.print_agent ?env f i`
+pub fn print_agent(f: &mut Formatter, env: Option<&Model>, i: usize) -> KResult<()> {
+    match env {
+        None => {
+            f.print_string(format!("__agent_{i}"));
+            Ok(())
+        }
+        Some(env) => env.signatures().print_agent(f, i),
+    }
+}
+
+/// `Model.print_alg ?env f id`
+pub fn print_alg(f: &mut Formatter, env: Option<&Model>, id: usize) -> KResult<()> {
+    match env {
+        None => f.print_string(format!("__alg_{id}")),
+        Some(env) => {
+            let name = env.algs.elt_name(id)?;
+            let special = not_an_id(name);
+            if special {
+                f.print_string("'");
+            }
+            f.print_string(name);
+            if special {
+                f.print_string("'");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `Model.print_token ?env f id`
+pub fn print_token(f: &mut Formatter, env: Option<&Model>, id: usize) -> KResult<()> {
+    match env {
+        None => f.print_string(format!("__token_{id}")),
+        Some(env) => {
+            let n = env.tokens.elt_name(id)?;
+            f.print_string(n);
+        }
+    }
+    Ok(())
+}
+
+/// `Model.print_ast_rule ~noCounters ?env f i`
+pub fn print_ast_rule(f: &mut Formatter, no_counters: bool, env: Option<&Model>, i: usize) -> KResult<()> {
+    let Some(env) = env else {
+        f.print_string(format!("__ast_rule_{i}"));
+        return Ok(());
+    };
+    if i == 0 {
+        f.print_string("Interventions");
+        return Ok(());
+    }
+    match kappa_ds::error::get(&env.ast_rules, i - 1)? {
+        (Some((na, _)), _, _) => {
+            f.print_string(na);
+            Ok(())
+        }
+        (None, guard, (r, _)) => {
+            let pt = |f: &mut Formatter, t: &usize| print_token(f, Some(env), *t);
+            let pv = |f: &mut Formatter, t: &usize| print_alg(f, Some(env), *t);
+            lkappa::print_rule(f, no_counters, false, env.signatures(), env.counters_info(), &pt, &pv, guard, r)
+        }
+    }
+}
+
+/// `Model.print_rule ~noCounters ?env f id`
+pub fn print_rule(f: &mut Formatter, no_counters: bool, env: Option<&Model>, id: usize) -> KResult<()> {
+    match env {
+        None => {
+            f.print_string(format!("__rule_{id}"));
+            Ok(())
+        }
+        Some(e) => {
+            let sr = kappa_ds::error::get(&e.rules, id)?.syntactic_rule;
+            print_ast_rule(f, no_counters, env, sr)
+        }
+    }
+}
+
+/// `Pp.array ?trailing pr_sep pr_el f a`: the trailing printer is only
+/// called after the last of at least two elements.
+pub fn pp_array<T>(
+    f: &mut Formatter,
+    a: &[T],
+    sep: &dyn Fn(&mut Formatter),
+    trailing: Option<&dyn Fn(&mut Formatter)>,
+    pr: &mut dyn FnMut(&mut Formatter, usize, &T) -> KResult<()>,
+) -> KResult<()> {
+    for (i, x) in a.iter().enumerate() {
+        pr(f, i, x)?;
+        if i + 1 < a.len() {
+            sep(f);
+        } else if i > 0 {
+            if let Some(t) = trailing {
+                t(f);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn space(f: &mut Formatter) {
+    f.print_space();
+}
+
+/// A printer of model items that needs the model (`pr_alg env`, ...).
+pub type EnvPr<'a, T> = &'a dyn Fn(&mut Formatter, &Model, &T) -> KResult<()>;
+
+/// `Model.print_kappa ~noCounters pr_alg ?pr_rule pr_pert f env`
+pub fn print_kappa(
+    f: &mut Formatter,
+    no_counters: bool,
+    pr_alg: EnvPr<PAlgExpr>,
+    pr_rule: Option<EnvPr<ElementaryRule>>,
+    pr_pert: EnvPr<Perturbation>,
+    env: &Model,
+) -> KResult<()> {
+    let sigs = env.signatures();
+    let counters_info = env.counters_info();
+    f.open_box_gen(0, BoxType::VBox);
+    contact_map::print_kappa(f, no_counters, sigs, &env.contact_map)?;
+    f.print_cut();
+    pp_array(f, env.tokens.decls(), &space, None, &mut |f, _, (n, ())| {
+        f.print_string(format!("%token: {n}"));
+        Ok(())
+    })?;
+    if !env.tokens.decls().is_empty() {
+        f.print_space();
+    }
+    f.print_cut();
+    pp_array(f, env.algs.decls(), &space, None, &mut |f, i, (n, (e, _))| {
+        f.open_box_gen(0, BoxType::HBox);
+        f.print_string(format!("%var:/*{i}*/ '{n}' "));
+        pr_alg(f, env, e)?;
+        f.close_box();
+        Ok(())
+    })?;
+    if !env.algs.decls().is_empty() {
+        f.print_space();
+    }
+    pp_array(f, &env.observables, &space, Some(&space), &mut |f, _, (e, _)| {
+        f.open_box_gen(0, BoxType::HBox);
+        f.print_string("%plot: ");
+        pr_alg(f, env, e)?;
+        f.close_box();
+        Ok(())
+    })?;
+    f.print_cut();
+    match pr_rule {
+        None => {
+            let pt = |f: &mut Formatter, t: &usize| print_token(f, Some(env), *t);
+            let pv = |f: &mut Formatter, t: &usize| print_alg(f, Some(env), *t);
+            pp_array(f, &env.ast_rules, &space, Some(&space), &mut |f, _, (na, guard, (e, _))| {
+                if let Some((na, _)) = na {
+                    f.print_string(format!("'{na}' "));
+                }
+                lkappa::print_rule(f, no_counters, true, sigs, counters_info, &pt, &pv, guard, e)
+            })?;
+        }
+        Some(pr_rule) => {
+            pp_array(f, &env.rules, &space, Some(&space), &mut |f, _, r| {
+                f.open_box(2);
+                pr_rule(f, env, r)?;
+                f.close_box();
+                Ok(())
+            })?;
+        }
+    }
+    if !env.interventions.is_empty() {
+        f.print_space();
+    }
+    pp_array(f, &env.interventions, &space, None, &mut |f, i, p| {
+        f.open_box_gen(0, BoxType::HBox);
+        f.print_string(format!("/*{i}*/"));
+        pr_pert(f, env, p)?;
+        f.close_box();
+        Ok(())
+    })?;
+    f.close_box();
+    Ok(())
+}
+
+/// `Model.print ~noCounters pr_alg pr_rule pr_pert f env`
+pub fn print(
+    f: &mut Formatter,
+    no_counters: bool,
+    pr_alg: EnvPr<PAlgExpr>,
+    pr_rule: EnvPr<ElementaryRule>,
+    pr_pert: EnvPr<Perturbation>,
+    env: &Model,
+) -> KResult<()> {
+    print_kappa(f, no_counters, pr_alg, None, pr_pert, env)?;
+    f.print_cut();
+    f.open_box_gen(0, BoxType::VBox);
+    f.open_box_gen(2, BoxType::VBox);
+    f.print_string("Rules:");
+    f.print_cut();
+    pp_array(f, &env.rules, &space, None, &mut |f, i, r| {
+        f.open_box(2);
+        f.print_string(format!("{i}:"));
+        f.print_space();
+        pr_rule(f, env, r)?;
+        f.close_box();
+        Ok(())
+    })?;
+    f.close_box();
+    f.close_box();
+    Ok(())
+}
+
+/// `Model.nb_syntactic_rules`
+impl Model {
+    pub fn nb_syntactic_rules(&self) -> usize {
+        self.ast_rules.len()
+    }
+}
+
+/// The `TPr` printers of tokens and variables of a model.
+pub fn token_printer(env: Option<&Model>) -> impl Fn(&mut Formatter, &usize) -> KResult<()> + '_ {
+    move |f: &mut Formatter, t: &usize| print_token(f, env, *t)
+}
+
+/// See [`token_printer`].
+pub fn alg_printer(env: Option<&Model>) -> impl Fn(&mut Formatter, &usize) -> KResult<()> + '_ {
+    move |f: &mut Formatter, t: &usize| print_alg(f, env, *t)
+}

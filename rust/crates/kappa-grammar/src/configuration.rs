@@ -143,3 +143,51 @@ pub fn parse(result: &[Def]) -> KResult<Parsed> {
     }
     Ok((conf, story, format_cflow, cflow_file))
 }
+
+/// `Configuration.print f conf`
+pub fn print(f: &mut ocaml_compat::format::Formatter, conf: &Configuration) {
+    use ocaml_compat::printf::format_g;
+    f.open_box_gen(0, ocaml_compat::format::BoxType::VBox);
+    if let Some(s) = conf.seed {
+        f.print_string(format!("%def: \"seed\" \"{s}\""));
+        f.print_cut();
+    }
+    f.print_string(format!("%def: \"dumpIfDeadlocked\" \"{}\"", conf.dump_if_deadlocked));
+    f.print_cut();
+    f.print_string(format!("%def: \"maxConsecutiveClash\" \"{}\"", conf.max_consecutive_clash));
+    f.print_cut();
+    f.print_string(format!("%def: \"progressBarSize\" \"{}\"", conf.progress_size));
+    f.print_cut();
+    f.print_string("%def: \"progressBarSymbol\" \"");
+    f.print_char(conf.progress_char);
+    f.print_string("\"");
+    f.print_cut();
+    if let Some(t) = conf.initial {
+        f.print_string(format!("%def: \"T0\" \"{}\"", format_g(t, 6, false)));
+        f.print_cut();
+    }
+    match conf.plot_period {
+        None => {}
+        Some(Period::DE(i)) => {
+            f.print_string(format!("%def: \"plotPeriod\" \"{i}\" \"events\""));
+            f.print_cut();
+        }
+        Some(Period::DT(t)) => {
+            f.print_string(format!("%def: \"plotPeriod\" \"{}\" \"t.u.\"", format_g(t, 6, false)));
+            f.print_cut();
+        }
+    }
+    for (k, v) in [
+        ("outputFileName", &conf.output_file_name),
+        ("traceFileName", &conf.trace_file_name),
+        ("deltaActivitiesFileName", &conf.delta_activities_file_name),
+    ] {
+        if let Some(v) = v {
+            f.print_string(format!("%def: \"{k}\" \""));
+            f.print_string(v);
+            f.print_string("\"");
+            f.print_cut();
+        }
+    }
+    f.close_box();
+}

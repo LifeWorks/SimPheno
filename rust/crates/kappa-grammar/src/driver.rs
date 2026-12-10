@@ -65,6 +65,45 @@ pub fn parse_sources_compil(syntax: Syntax, sources: &[(String, Vec<u8>)]) -> Re
     .0
 }
 
+/// `List.fold_left (Klexer4.compile Format.std_formatter) Ast.empty_compil
+/// files` (or `KappaLexer.compile`) with its logging: `log` receives the
+/// `Parsing f...` / `done` lines (in order, without newline), `read` opens
+/// a file (`Err` is the text of the escaping exception, e.g. `Sys_error`).
+pub fn parse_files_logged(
+    syntax: Syntax,
+    files: &[String],
+    mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    log: &mut dyn FnMut(&str),
+) -> Result<ParsingCompil, ParseOutcome> {
+    let mut env4: Env<V> = Env::new();
+    let mut env3 = Env::new();
+    let mut compil = empty_compil();
+    for f in files {
+        let src = read(f).map_err(ParseOutcome::Escaped)?;
+        let mut lb = LexBuf::new(f, src);
+        compil.filenames.insert(0, f.clone());
+        log(&format!("Parsing {f}..."));
+        let r = match syntax {
+            Syntax::V4 => model4(&mut lb, &mut env4, compil),
+            Syntax::V3 => crate::parser3::start_rule(&mut lb, &mut env3, compil),
+        };
+        match r {
+            Ok(c) => {
+                log("done");
+                compil = c
+            }
+            Err(o) => {
+                // syntax 4 collects its errors and says "done" first
+                if syntax == Syntax::V4 && matches!(o, ParseOutcome::Errors(_)) {
+                    log("done");
+                }
+                return Err(o);
+            }
+        }
+    }
+    Ok(compil)
+}
+
 fn parse_with(
     syntax: Syntax,
     files: &[String],

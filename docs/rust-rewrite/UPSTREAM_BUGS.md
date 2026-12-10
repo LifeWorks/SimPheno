@@ -53,6 +53,9 @@ input, a latent bug, or a performance issue.
 | UB-17 | Low | `Pattern.Env.of_yojson` | A read-back environment has different `recogn_nav` for some CCs than the one that was dumped |
 | UB-18 | Medium (latent) | `SetMap.Set.disjoint_union` | Returns `Some` for intersecting sets when the shared element is a split point, so `Matching.reconstruct`/`add_cc` can accept non-injective matchings |
 | UB-19 | Low | `Snapshot.counter_value` | A cycle of counter agents makes `species`/snapshot export recurse forever (`Stack overflow`) |
+| UB-20 | Low | `Kappa_printer.bool_expr` | Tokens in boolean expressions print as `||t||`, so `inputs.ka` (and `--compile`/`-make-sim` dumps) of a model with a token in a `%mod` condition does not parse back |
+| UB-21 | Low | `Generic_rule_interpreter.store_activity` | The "activity of rule ... has become negative" error names the rule whose id is the *activity* id (2·rule or 2·rule+1), i.e. the wrong rule, or fails with `index out of bounds` |
+| UB-22 | Low | simulator warnings | Buffered warnings read the mutable counter when printed, not when emitted: "At t=..., X does not apply (anymore)", "tracking DIN ... was already on" and the deadlock warning show the time/event of the end of the simulation |
 
 ---
 
@@ -387,6 +390,53 @@ input, a latent bug, or a performance issue.
   non-cyclic chain longer than 100 000 would differ). This is checked by the
   Edges fuzz (`species`/`snapshot` ops).
 - **Fix:** keep a visited set.
+
+## UB-20: tokens in boolean expressions are printed with double bars (Low)
+
+- **OCaml:** `core/term/kappa_printer.ml`, `bool_expr` passes
+  `fun f i -> Format.fprintf f "|%a|" (Model.print_token ?env) i` as the token
+  printer of `Alg_expr.print_bool`, but `Alg_expr.print` already wraps
+  `TOKEN_ID` in `|...|`. So `%mod: |t| > 3 do ...` is written as
+  `%mod: (||t|| > 3) do ...` by `Kappa_printer.env`/`env_kappa`/
+  `decompiled_env`, i.e. in `inputs.ka`. Re-reading that file fails with
+  "Incorrect beginning of sentence !!!" (`||` lexes as the boolean or).
+- **Rust:** `kappa_terms::kappa_printer::bool_expr` does the same; checked
+  by `kappa-sim/tests/oracle_printers.rs`.
+- **Fix:** pass `Model.print_token ?env` unwrapped.
+
+## UB-21: negative-activity error names the wrong rule (Low)
+
+- **OCaml:** `core/simulation/generic_rule_interpreter.ml`, `store_activity`
+  raises `Malformed_Decl ("At t=%.2f %sctivity of rule %a has become
+  negative (%f)", ...)` printing the rule with `Model.print_rule ~env f id`,
+  where `id` is the activity slot (`2 * rule_id`, `+ 1` for the unary rate),
+  not the rule id (the debug print just above correctly uses `id / 2`). The
+  message names another rule, or `Model.print_rule` fails with
+  `Invalid_argument "index out of bounds"` for the upper half of the rules.
+- **Rust:** `kappa_sim::rule_interpreter::Graph::store_activity` does the
+  same (the position, `Model.get_ast_rule_rate_pos`, is evaluated first, as
+  OCaml evaluates the tuple right to left).
+- **Fix:** print rule `id / 2`.
+
+## UB-22: buffered warnings print the counter of the moment they are flushed (Low)
+
+- **OCaml:** `Data.Warning (pos, printer)` stores a closure; `Outputs`
+  buffers it and runs it in `flush_warning` (after the environment dump and
+  at `Outputs.close`). The closures of `force_rule` ("At t=%f, %a does not
+  apply (anymore)", `generic_rule_interpreter.ml`), of `$DIN` on an already
+  tracked file ("At t=%f, e=%i: tracking DIN into ... was already on") and
+  of the deadlock warning (`state_interpreter.ml`) read
+  `Counter.current_time`/`current_event` of the *mutable* counter, so a
+  warning emitted during the run reports the end-of-run time/event (e.g.
+  `tests/integration/cflows/abc`: the `$DEL` at event 1999 is reported at
+  the time of event 2000). Warnings that copy the value first (`let ct =
+  ...` for the infinite activity variation) are not affected.
+- **Rust:** these three warnings are `Data::CounterWarning`
+  (`kappa_sim::data::CounterWarning`), rendered at flush time from
+  `Outputs::counter_now`, which `kasim` updates after each loop iteration
+  (also when it fails), after the initial state and at the end of the
+  simulation. Checked by `dev/oracle/integration_compare.sh` (`cflows/abc`).
+- **Fix:** format the values when the warning is emitted.
 
 ### Not bugs (recorded so they are not "fixed" by mistake)
 

@@ -75,5 +75,6 @@ fn edges_fuzz_matches_ocaml() {
             *stats.entry(kind).or_default() += 1;
         }
     }
-    eprintln!("edges fuzz: {n} sequences, {nops} ops over {} signatures; {stats:?}", sigs.len());
+    let ub19 = common::UB19_SKIPPED.load(std::sync::atomic::Ordering::Relaxed);
+    eprintln!("edges fuzz: {n} sequences, {nops} ops over {} signatures; {stats:?}; {ub19} UB-19 ops kept out", sigs.len());
 }

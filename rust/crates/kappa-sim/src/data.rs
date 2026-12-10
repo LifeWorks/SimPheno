@@ -8,7 +8,9 @@
 //! written so far (a later run can read them with `-mixture`); plots,
 //! flux maps, species, prints and traces are Phase 5.
 
+use kappa_ds::error::{KResult, KappaError};
 use kappa_ds::loc::Loc;
+use kappa_terms::primitives::DinKind;
 use kappa_ds::nbr::Nbr;
 use kappa_sitegraph::user_graph::{CcNode, ConnectedComponent, Links, Site};
 use ocaml_compat::format::Formatter;
@@ -24,12 +26,71 @@ pub struct Snapshot {
     pub tokens: Vec<(String, Nbr)>,
 }
 
-/// `Data.t` (the parts the simulator produces; flux maps and trace steps
-/// are not materialised yet: Phase 5).
+/// `Data.din_data` (a flux map being recorded, `Fluxmap`)
+#[derive(Debug, Clone)]
+pub struct DinData {
+    pub kind: DinKind,
+    pub start: f64,
+    pub hits: Vec<i64>,
+    pub fluxs: Vec<Vec<f64>>,
+}
+
+impl DinData {
+    /// `Fluxmap.create_flux env counter din_kind`
+    pub fn create(nb_syntactic_rules: usize, start: f64, kind: DinKind) -> DinData {
+        let size = nb_syntactic_rules + 1;
+        DinData { kind, start, hits: vec![0; size], fluxs: vec![vec![0.; size]; size] }
+    }
+
+    /// `Fluxmap.incr_flux_flux of_rule on_rule v flux`
+    pub fn incr_flux(&mut self, of_rule: usize, on_rule: usize, v: f64) -> KResult<()> {
+        let c = self
+            .fluxs
+            .get_mut(of_rule)
+            .and_then(|r| r.get_mut(on_rule))
+            .ok_or_else(KappaError::index_out_of_bounds)?;
+        *c += v;
+        Ok(())
+    }
+
+    /// `Fluxmap.incr_flux_hit of_rule flux`
+    pub fn incr_hit(&mut self, of_rule: usize) -> KResult<()> {
+        let c = self.hits.get_mut(of_rule).ok_or_else(KappaError::index_out_of_bounds)?;
+        *c += 1;
+        Ok(())
+    }
+
+    /// `Fluxmap.stop_flux env counter din_data` without `din_rules`
+    /// (computed by the output from the model): divides by the hits in
+    /// place for relative/probability maps, as OCaml does.
+    pub fn stop(&mut self) {
+        match self.kind {
+            DinKind::Absolute => {}
+            DinKind::Relative | DinKind::Probability => {
+                for (i, row) in self.fluxs.iter_mut().enumerate() {
+                    let h = self.hits[i];
+                    for x in row.iter_mut() {
+                        if h != 0 {
+                            *x /= h as f64;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `Data.t` (`TraceStep`s are written by the caller of the rule
+/// interpreter, see `trace`).
 #[derive(Debug, Clone)]
 pub enum Data {
-    /// `Warning (pos, msg)` (message rendered on one line)
-    Warning(Option<Loc>, String),
+    /// `Warning (pos, msg)`, already rendered as `Data.print_warning`
+    /// prints it on a fresh `err_formatter` line (see [`render_warning`])
+    Warning(Vec<u8>),
+    /// A `Warning` whose OCaml printer reads the (mutable) counter: it is
+    /// rendered when the warning buffer is flushed, with the counter's
+    /// values at that moment (see [`CounterWarning::render`])
+    CounterWarning(CounterWarning),
     /// `Snapshot (file, s)`
     Snapshot(String, Snapshot),
     /// `Print {file_line_name; file_line_text}`
@@ -38,10 +99,82 @@ pub enum Data {
     Plot(Vec<Nbr>),
     /// `Species (file, time, mixture)`
     Species(String, f64, ConnectedComponent),
-    /// `DIN (name, _)` (flux content not computed yet)
-    Din(String),
+    /// `DIN (name, din)`: the stopped data and `din_end` (the rule names
+    /// only depend on the model and are added by the output)
+    Din(String, DinData, f64),
+    /// `DeltaActivities (rule, [(rule', (old, new))])`
+    DeltaActivities(usize, Vec<(usize, (f64, f64))>),
+    /// `TraceStep step` (JSON text of `Trace.write_step`)
+    TraceStep(Vec<u8>),
     /// `Log s`
     Log(String),
+}
+
+/// `Data.print_warning ?pos Format.err_formatter msg` on a fresh line.
+pub fn render_warning(pos: Option<&Loc>, msg: &mut dyn FnMut(&mut Formatter)) -> Vec<u8> {
+    let mut f = Formatter::new();
+    let mut pr = |f: &mut Formatter| {
+        f.print_string("Warning: ");
+        f.open_box(0);
+        msg(f);
+        f.close_box();
+    };
+    match pos {
+        Some(pos) => {
+            f.open_vbox(0);
+            f.print_string(pos.to_ocaml_string());
+            f.print_space();
+            pr(&mut f);
+            f.close_box();
+        }
+        None => {
+            f.open_box(0);
+            pr(&mut f);
+            f.close_box();
+        }
+    }
+    f.print_newline();
+    f.take_buffer()
+}
+
+/// A warning whose message is a plain string.
+pub fn warning(pos: Option<&Loc>, msg: &str) -> Data {
+    Data::Warning(render_warning(pos, &mut |f| f.print_string(msg)))
+}
+
+/// The warnings of the simulator whose OCaml closures read
+/// `Counter.current_time counter`/`Counter.current_event counter` when the
+/// buffered warning is printed (`Outputs.flush_warning`), not when it is
+/// emitted
+#[derive(Debug, Clone)]
+pub enum CounterWarning {
+    /// `force_rule`: "At t=%f, %a does not apply (anymore)" (the event kind text)
+    NotApply(String),
+    /// `$DIN` on an already tracked file: "At t=%f, e=%i: tracking DIN into
+    /// \"%s\" was already on"
+    DinAlreadyOn(String),
+    /// "A deadlock was reached after %d events and %Es (Activity = %.5f)"
+    Deadlock(f64),
+}
+
+impl CounterWarning {
+    /// `Data.print_warning` of the message with the counter at `time`, `event`
+    pub fn render(&self, time: f64, event: i64) -> Vec<u8> {
+        use ocaml_compat::printf::{format_e, format_f};
+        let msg = match self {
+            CounterWarning::NotApply(what) => format!("At t={}, {} does not apply (anymore)", format_f(time, 6), what),
+            CounterWarning::DinAlreadyOn(file) => {
+                format!("At t={}, e={}: tracking DIN into \"{}\" was already on", format_f(time, 6), event, file)
+            }
+            CounterWarning::Deadlock(activity) => format!(
+                "A deadlock was reached after {} events and {}s (Activity = {})",
+                event,
+                format_e(time, 6, true),
+                format_f(*activity, 5)
+            ),
+        };
+        render_warning(None, &mut |f| f.print_string(&msg))
+    }
 }
 
 /// The output callback (`Outputs.go`).
@@ -155,11 +288,15 @@ pub fn print_cc(f: &mut Formatter, mix: &ConnectedComponent) {
     }
 }
 
-/// `Data.print_snapshot` (without uuid)
-pub fn print_snapshot(f: &mut Formatter, s: &Snapshot) {
+/// `Data.print_snapshot ?uuid`
+pub fn print_snapshot(f: &mut Formatter, uuid: Option<i64>, s: &Snapshot) {
     f.open_vbox(0);
     f.print_string(format!("// Snapshot [Event: {}]", s.event));
     f.print_cut();
+    if let Some(u) = uuid {
+        f.print_string(format!("// \"uuid\" : \"{u}\""));
+        f.print_cut();
+    }
     f.print_string("%def: \"T0\" \"");
     f.print_string(ocaml_compat::printf::yojson_float(s.time));
     f.print_string("\"");

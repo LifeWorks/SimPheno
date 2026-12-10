@@ -584,11 +584,47 @@ pub fn compile_inits(
 pub type Compiled = (Model, bool, Vec<Init>);
 
 /// `Eval.compile ~outputs ~pause ~return ~sharing ~debug_mode
-/// ~compile_mode_on:false ?overwrite_init ?overwrite_t0 ?rescale_init sigs
+/// ~compile_mode_on ?overwrite_init ?overwrite_t0 ?rescale_init sigs
 /// counters_info tk_nd contact_map result` (`pause`/`return` are the
-/// identity). Warnings go to `warning`, `Data.Log` messages to `log`.
+/// identity). Warnings go to `warning`, `Data.Log` messages to `log`. With
+/// `compile_mode_on`, every ambiguous rule/mixture is printed to
+/// `Format.err_formatter` (`ocaml_compat::stdio`) as it is compiled.
 #[allow(clippy::too_many_arguments)]
 pub fn compile(
+    warning: &mut Warning,
+    log: &mut Log,
+    sharing: SharingLevel,
+    debug_mode: bool,
+    compile_mode_on: bool,
+    overwrite_init: Option<&[crate::ast::InitStatement<RuleMixture, kappa_terms::raw_mixture::RawMixture, usize>]>,
+    overwrite_t0: Option<f64>,
+    rescale_init: Option<f64>,
+    sigs: Rc<Signatures>,
+    counters_info: Rc<CountersInfo>,
+    tk_nd: &NamedDecls<()>,
+    contact_map: &ContactMap,
+    result: &CompiledCompil,
+) -> KResult<Compiled> {
+    kappa_terms::pattern_compiler::with_compile_mode(compile_mode_on, || {
+        compile_inner(
+            warning,
+            log,
+            sharing,
+            debug_mode,
+            overwrite_init,
+            overwrite_t0,
+            rescale_init,
+            sigs,
+            counters_info,
+            tk_nd,
+            contact_map,
+            result,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_inner(
     warning: &mut Warning,
     log: &mut Log,
     sharing: SharingLevel,

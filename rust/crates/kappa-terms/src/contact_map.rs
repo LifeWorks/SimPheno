@@ -142,6 +142,96 @@ pub fn get_cycles(contact_map: &ContactMap) -> Vec<Vec<CycleEdge>> {
     st.out
 }
 
+use kappa_ds::error::KResult;
+use kappa_sitegraph::signature::Signatures;
+use ocaml_compat::format::{BoxType, Formatter};
+
+/// `Contact_map.print_kappa ~noCounters sigs f c`. As `Pp.array` prints
+/// its separator between all elements, a skipped counter agent still gets
+/// its space.
+pub fn print_kappa(f: &mut Formatter, no_counters: bool, sigs: &Signatures, c: &ContactMap) -> KResult<()> {
+    f.open_box_gen(0, BoxType::VBox);
+    for (ag, intf) in c.iter().enumerate() {
+        if !sigs.is_counter_agent(ag) || no_counters {
+            f.open_box_gen(2, BoxType::HvBox);
+            f.print_string("%agent:");
+            f.print_space();
+            sigs.print_agent(f, ag)?;
+            f.print_string("(");
+            f.open_box(0);
+            for (s, (is, ls)) in intf.iter().enumerate() {
+                if sigs.site_is_counter(ag, s)? && !no_counters {
+                    f.open_box(0);
+                    sigs.print_site(f, ag, s)?;
+                    sigs.print_counter(f, ag, s)?;
+                    f.close_box();
+                } else {
+                    f.open_box(0);
+                    sigs.print_site(f, ag, s)?;
+                    if !is.is_empty() {
+                        f.print_string("{");
+                        f.open_box(0);
+                        for (k, i) in is.iter().enumerate() {
+                            if k > 0 {
+                                f.print_space();
+                            }
+                            sigs.print_internal_state(f, ag, s, *i)?;
+                        }
+                        f.close_box();
+                        f.print_string("}");
+                    }
+                    if !ls.is_empty() {
+                        f.print_cut();
+                        f.print_string("[");
+                        f.open_box(0);
+                        for (k, (ad, sd)) in ls.iter().enumerate() {
+                            if k > 0 {
+                                f.print_space();
+                            }
+                            sigs.print_site(f, *ad, *sd)?;
+                            f.print_string(".");
+                            sigs.print_agent(f, *ad)?;
+                        }
+                        f.close_box();
+                        f.print_string("]");
+                    }
+                    f.close_box();
+                }
+                if s + 1 < intf.len() {
+                    f.print_space();
+                }
+            }
+            f.close_box();
+            f.print_string(")");
+            f.close_box();
+        }
+        if ag + 1 < c.len() {
+            f.print_space();
+        }
+    }
+    f.close_box();
+    Ok(())
+}
+
+/// `Contact_map.print_cycles sigs form contact_map`
+pub fn print_cycles(f: &mut Formatter, sigs: &Signatures, c: &ContactMap) -> KResult<()> {
+    let o = get_cycles(c);
+    for (k, l) in o.iter().enumerate() {
+        if k > 0 {
+            f.print_space();
+        }
+        for ((ag, s), (ag2, s2)) in l {
+            sigs.print_agent(f, *ag)?;
+            f.print_string(".");
+            sigs.print_site(f, *ag, *s)?;
+            f.print_string("-");
+            sigs.print_site(f, *ag2, *s2)?;
+            f.print_string(".");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,8 +3,8 @@
 use std::os::unix::ffi::OsStrExt;
 
 fn main() {
-    let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let bytes: Vec<Vec<u8>> = raw.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let bytes: Vec<Vec<u8>> = raw.iter().skip(1).map(|a| a.as_bytes().to_vec()).collect();
     // OCaml opens the lockstep trace when its module is initialised
     if let Err(e) = kappa_sim::lockstep::init(&bytes) {
         eprintln!("Fatal error: exception {e}");

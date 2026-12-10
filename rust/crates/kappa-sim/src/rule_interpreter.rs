@@ -38,12 +38,14 @@ use kappa_ds::val_map::{ValMap, ValMapError};
 use kappa_sitegraph::agent::Agent as SAgent;
 use kappa_sitegraph::edges::{Edges, Path};
 use kappa_terms::alg_expr::AlgExpr;
-use kappa_terms::instantiation::Test;
+use kappa_terms::instantiation::{self, Test};
+use crate::trace::{self, EventKind, Step};
 use kappa_terms::matching::{self, Matching, ObsAcc, Place};
 use kappa_terms::model::Model;
 use kappa_terms::pattern::{compare_canonicals, is_equal_canonicals, DepSet, Env, Id};
 use kappa_terms::primitives::transformation::Transformation;
 use kappa_terms::primitives::{ElementaryRule, PAlgExpr, PBoolExpr};
+use ocaml_compat::format::{Arg, Formatter};
 use ocaml_compat::int63;
 use ocaml_compat::lockstep::{rng_fingerprint, Hasher};
 use ocaml_compat::random::{RandomError, State};
@@ -53,6 +55,54 @@ const ML: &str = "generic_rule_interpreter.ml";
 
 /// `(name, patterns, tests)` registered on a pattern (`$TRACK`, `$SPECIES`)
 pub type TrackedEntry = (String, Vec<Id>, Vec<Vec<Test<Place>>>);
+
+/// `Format.printf fmt args` (debug mode prints)
+pub(crate) fn debug_out(fmt: &str, args: &mut [Arg<'_>]) {
+    ocaml_compat::stdio::with_out(|f| {
+        let _ = f.printf(fmt, args);
+    });
+}
+
+/// `path_tests path tests`
+fn path_tests(path: &Path, tests: &[Vec<Test<SAgent>>]) -> Vec<Test<SAgent>> {
+    let mut known: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    for l in tests {
+        for t in l {
+            if let Test::IsHere((id, _)) = t {
+                known.insert(*id);
+            }
+        }
+    }
+    // OCaml list, head first: the `Is_Here`s are consed in front of the
+    // pretests, so they come out in reverse order of discovery
+    let pretests: Vec<Test<SAgent>> = path
+        .iter()
+        .filter(|(x, y)| {
+            tests.iter().all(|l| {
+                l.iter().all(|t| match t {
+                    Test::IsBoundTo(a, b) => x != a && x != b && y != a && y != b,
+                    _ => true,
+                })
+            })
+        })
+        .map(|(x, y)| Test::IsBoundTo(*x, *y))
+        .collect();
+    let mut heres: Vec<Test<SAgent>> = Vec::new();
+    for ((a, _), (a2, _)) in path {
+        if known.insert(a.0) {
+            heres.push(Test::IsHere(*a));
+        }
+        if known.insert(a2.0) {
+            heres.push(Test::IsHere(*a2));
+        }
+    }
+    heres.reverse();
+    heres.extend(pretests);
+    heres
+}
+
+/// a new instance of a tracked observable: name, concrete tests
+type TrackedObs = (String, Vec<Vec<Test<SAgent>>>);
 
 /// `precomputed`
 #[derive(Debug, Clone)]
@@ -113,6 +163,9 @@ pub struct Graph {
     pub edges: Edges,
     pub imp: Imp,
     pub outdated_elements: DepSet,
+    /// the `~debug_mode` of `update_outdated_activities`, `adjust_*` (for
+    /// `store_activity`), constant in a run
+    pub debug_mode: bool,
 }
 
 /// The `store` callback of `update_outdated_activities`:
@@ -339,10 +392,15 @@ impl Graph {
         for (i, rule) in env.rules.iter().enumerate() {
             if rule.connected_components.is_empty() {
                 match self.value_alg(counter, &rule.rate.0)?.to_float() {
-                    None => outputs(Data::Warning(
-                        Some(rule.rate.1.clone()),
-                        "Problematic rule rate replaced by 0".to_string(),
-                    )),
+                    None => {
+                        let mut r = Ok(());
+                        let w = crate::data::render_warning(Some(&rule.rate.1), &mut |f| {
+                            f.print_string("Problematic rule rate replaced by 0");
+                            r = kappa_terms::kappa_printer::elementary_rule(f, false, Some(env), rule);
+                        });
+                        r?;
+                        outputs(Data::Warning(w))
+                    }
                     Some(rate) => self.set_activity(2 * i, rate)?,
                 }
             }
@@ -378,6 +436,7 @@ impl Graph {
                 changed_connectivity: ModCcsCache::create(32),
             },
             outdated: false,
+            debug_mode: false,
             matchings_of_rule: BTreeMap::new(),
             unary_candidates: BTreeMap::new(),
             nb_rectangular_instances_by_cc: BTreeMap::new(),
@@ -449,6 +508,9 @@ impl Graph {
         let cc_id = vm.random(&mut self.imp.random_state).map_err(valmap_err)?;
         let (root1, root2) =
             self.imp.instances.pick_unary_instance_in_cc(&mut self.imp.random_state, (pat1, pat2), root_of(cc_id)?);
+        if dm {
+            debug_out("@[On roots:@ %i@ %i@]@.", &mut [Arg::I(root1), Arg::I(root2)]);
+        }
         match matching::reconstruct(dm, domain, &self.edges, &Matching::empty(), 0, pat1, root_of(root1)?)? {
             None => Ok(None),
             Some(inj) => {
@@ -617,15 +679,16 @@ impl Graph {
         Ok(())
     }
 
-    /// `store_obs`: the number of new instances of tracked observables (the
-    /// trace itself is not produced yet, Phase 5)
-    fn store_obs(&mut self, dm: bool, domain: &Env, new_obs: &ObsAcc) -> KResult<usize> {
-        let Some(tracked) = &self.imp.story_machinery else { return Ok(0) };
+    /// `store_obs`: the new instances of tracked observables, in OCaml list
+    /// order
+    fn store_obs(&mut self, dm: bool, domain: &Env, new_obs: &ObsAcc) -> KResult<Vec<TrackedObs>> {
+        let Some(tracked) = &self.imp.story_machinery else { return Ok(Vec::new()) };
         let tracked = tracked.clone();
-        let mut n = 0;
+        let mut acc = Vec::new();
+        let empty = Map::empty();
         for (pattern, (root, _)) in new_obs.obs_in_list_order() {
-            for (_ev, patterns, _tests) in obs_get(&tracked, *pattern) {
-                n += all_injections(
+            for (ev, patterns, tests) in obs_get(&tracked, *pattern) {
+                let injs = all_injections(
                     dm,
                     Some((*pattern, *root)),
                     None,
@@ -633,11 +696,65 @@ impl Graph {
                     domain,
                     &mut self.edges,
                     &patterns,
-                )?
-                .len();
+                )?;
+                for (inj, _) in injs {
+                    let f = |p: &Place| p.concretize(dm, &inj, &empty);
+                    let tests2 = tests
+                        .iter()
+                        .map(|l| l.iter().map(|t| instantiation::concretize_test(&f, t)).collect::<KResult<Vec<_>>>())
+                        .collect::<KResult<Vec<_>>>()?;
+                    acc.push((ev.clone(), tests2));
+                }
             }
         }
-        Ok(n)
+        acc.reverse();
+        Ok(acc)
+    }
+
+    /// `store_event ~debug_mode counter inj2graph new_tracked_obs_instances
+    /// event_kind ?path extra_side_effects rule outputs` (story machinery
+    /// on); `extra` is `remaining_side_effects` in OCaml list order
+    #[allow(clippy::too_many_arguments)]
+    fn store_event(
+        &self,
+        dm: bool,
+        counter: &mut Counter,
+        inj_nodes: &Matching,
+        inj_fresh: &Map<usize, usize>,
+        new_tracked: Vec<TrackedObs>,
+        ek: &EventKind,
+        path: Option<Option<&Path>>,
+        extra: &[(SAgent, usize)],
+        rule: &ElementaryRule,
+        outputs: &mut Outputs,
+    ) -> KResult<()> {
+        let f = |p: &Place| p.concretize(dm, inj_nodes, inj_fresh);
+        let cevent = instantiation::concretize_event(&f, &rule.instantiations)?;
+        let connectivity_tests = match path {
+            None => Vec::new(),
+            Some(None) => return Err(assert_failure(ML, 644)),
+            Some(Some(path)) => path_tests(path, &cevent.tests),
+        };
+        let mut side_effects_dst: Vec<(SAgent, usize)> = extra.iter().rev().copied().collect();
+        side_effects_dst.extend(cevent.side_effects_dst);
+        let full = instantiation::Event {
+            tests: cevent.tests,
+            actions: cevent.actions,
+            side_effects_src: cevent.side_effects_src,
+            side_effects_dst,
+            connectivity_tests,
+        };
+        let step = match ek {
+            EventKind::Init(_) => Step::Init(full.actions),
+            EventKind::Rule(r) => Step::Rule(*r, full, counter.next_step_simulation_info()),
+            EventKind::Pert(p) => Step::Pert(p.clone(), full, counter.current_simulation_info()),
+        };
+        outputs(Data::TraceStep(trace::write_step(&step)));
+        for (i, x) in new_tracked {
+            let info = counter.next_story();
+            outputs(Data::TraceStep(trace::write_step(&Step::Obs(i, x, info))));
+        }
+        Ok(())
     }
 
     /// `get_species_obs` + the `Species` outputs of `update_edges`
@@ -660,6 +777,7 @@ impl Graph {
 
     /// `update_edges ~debug_mode outputs counter domain inj_nodes state
     /// event_kind ?path rule sigs`
+    #[allow(clippy::too_many_arguments)]
     fn update_edges(
         &mut self,
         dm: bool,
@@ -667,6 +785,8 @@ impl Graph {
         counter: &mut Counter,
         env: &Model,
         inj_nodes: &Matching,
+        ek: &EventKind,
+        path: Option<Option<&Path>>,
         rule: &ElementaryRule,
     ) -> KResult<()> {
         if self.outdated {
@@ -709,12 +829,10 @@ impl Graph {
             obs_from_transformation(dm, domain, &self.edges, &mut new, t)?;
         }
         self.update_roots_of(true, &new)?;
-        // store event (the trace itself: Phase 5)
-        let n_tracked = self.store_obs(dm, domain, &new)?;
+        // store event
+        let new_tracked = self.store_obs(dm, domain, &new)?;
         if self.imp.story_machinery.is_some() {
-            for _ in 0..n_tracked {
-                counter.next_story();
-            }
+            self.store_event(dm, counter, inj_nodes, &inj_fresh, new_tracked, ek, path, &side_effects, rule, outputs)?;
         }
         self.output_species(dm, env, counter, &new, outputs)?;
         let deps = Set::union(&del.deps, &new.deps);
@@ -740,6 +858,15 @@ impl Graph {
         rate: &PAlgExpr,
         cc_va: i64,
     ) -> KResult<()> {
+        if self.debug_mode {
+            let mut r = Ok(());
+            let mut rule = |f: &mut Formatter| r = kappa_terms::model::print_rule(f, true, Some(env), id / 2);
+            debug_out(
+                "@[%sule %a has now %i instances.@]@.",
+                &mut [Arg::s(if id % 2 == 1 { "Unary r" } else { "R" }), Arg::A(&mut rule), Arg::I(cc_va)],
+            );
+            r?;
+        }
         let act = match self.value_alg(counter, rate)?.to_float() {
             None => {
                 if cc_va == 0 {
@@ -752,24 +879,31 @@ impl Graph {
         };
         if act < 0. {
             let unary = id % 2 == 1;
+            // `Model.get_ast_rule_rate_pos ~unary env syntax_id`, evaluated
+            // first (OCaml tuples: right to left)
+            let ast = get(&env.ast_rules, syntax_id.wrapping_sub(1))?;
             let pos = if unary {
-                get(&env.ast_rules, syntax_id.wrapping_sub(1))
-                    .ok()
-                    .and_then(|r| r.2 .0.r_un_rate.as_ref().map(|(k, _)| k.1.clone()))
-                    .unwrap_or_else(Loc::dummy)
+                match &ast.2 .0.r_un_rate {
+                    None => return Err(KappaError::Failure("No unary rate to get position of".into())),
+                    Some((k, _)) => k.1.clone(),
+                }
             } else {
-                get(&env.ast_rules, syntax_id.wrapping_sub(1)).map(|r| r.2 .0.r_rate.1.clone()).unwrap_or_else(|_| Loc::dummy())
+                ast.2 .0.r_rate.1.clone()
             };
-            return Err(KappaError::malformed(
-                format!(
-                    "At t={} {}ctivity of rule {} has become negative ({})",
+            // UB-21: the rule is printed with the activity id `id`
+            // (2 * rule (+ 1)) as rule id
+            let mut r = Ok(());
+            let msg = ocaml_compat::format::asprint(|f| {
+                f.print_string(format!(
+                    "At t={} {}ctivity of rule ",
                     ocaml_compat::printf::format_f(counter.current_time(), 2),
-                    if unary { "Unary " } else { "" },
-                    id,
-                    ocaml_compat::printf::format_f(act, 6)
-                ),
-                &pos,
-            ));
+                    if unary { "Unary " } else { "" }
+                ));
+                r = kappa_terms::model::print_rule(f, self.debug_mode, Some(env), id);
+                f.print_string(format!(" has become negative ({})", ocaml_compat::printf::format_f(act, 6)));
+            });
+            r?;
+            return Err(KappaError::malformed(String::from_utf8_lossy(&msg).into_owned(), &pos));
         }
         let old_act = self.get_activity(id)?;
         self.set_activity(id, act)?;
@@ -885,17 +1019,20 @@ impl Graph {
     }
 
     /// `transform_by_a_rule` (never `Blocked` in KaSim)
+    #[allow(clippy::too_many_arguments)]
     fn transform_by_a_rule(
         &mut self,
         dm: bool,
         outputs: &mut Outputs,
         env: &Model,
         counter: &mut Counter,
+        ek: &EventKind,
+        path: Option<Option<&Path>>,
         rule: &ElementaryRule,
         inj: &Matching,
     ) -> KResult<Outcome> {
         self.update_tokens(env, counter, &rule.delta_tokens)?;
-        self.update_edges(dm, outputs, counter, env, inj, rule)?;
+        self.update_edges(dm, outputs, counter, env, inj, ek, path, rule)?;
         Ok(Outcome::Success)
     }
 
@@ -909,6 +1046,7 @@ impl Graph {
         rule_id: usize,
         env: &Model,
         counter: &mut Counter,
+        ek: &EventKind,
         rule: &ElementaryRule,
         instance: &Option<Picked>,
     ) -> KResult<Outcome> {
@@ -919,7 +1057,7 @@ impl Graph {
         let add_rule = |g: &mut Graph| g.outdated_elements = g.outdated_elements.add(RevDep::Rule(rule_id as i64));
         if p.path.is_some() {
             add_rule(self);
-            return self.transform_by_a_rule(dm, outputs, env, counter, rule, &p.inj);
+            return self.transform_by_a_rule(dm, outputs, env, counter, ek, Some(p.path.as_ref()), rule, &p.inj);
         }
         let max_distance = match &rule.unary_rate {
             None => None,
@@ -935,16 +1073,16 @@ impl Graph {
             let (a, b) = (hd(0)?, hd(1)?);
             if self.edges.in_same_connected_component(a.0, b.0)? {
                 add_rule(self);
-                self.transform_by_a_rule(dm, outputs, env, counter, rule, &p.inj)
+                self.transform_by_a_rule(dm, outputs, env, counter, ek, Some(None), rule, &p.inj)
             } else {
                 Ok(Outcome::Corrected)
             }
         } else {
             match self.edges.are_connected(max_distance, get(&nodes, 0)?, get(&nodes, 1)?)? {
                 None => Ok(Outcome::Corrected),
-                Some(_path) => {
+                Some(path) => {
                     add_rule(self);
-                    self.transform_by_a_rule(dm, outputs, env, counter, rule, &p.inj)
+                    self.transform_by_a_rule(dm, outputs, env, counter, ek, Some(Some(&path)), rule, &p.inj)
                 }
             }
         }
@@ -952,12 +1090,14 @@ impl Graph {
 
     /// `apply_given_instance ~debug_mode ~outputs ?rule_id env counter state
     /// event_kind rule instance`
+    #[allow(clippy::too_many_arguments)]
     fn apply_given_instance(
         &mut self,
         dm: bool,
         outputs: &mut Outputs,
         env: &Model,
         counter: &mut Counter,
+        ek: &EventKind,
         rule: &ElementaryRule,
         instance: &Option<Picked>,
     ) -> KResult<Outcome> {
@@ -965,14 +1105,25 @@ impl Graph {
         if self.outdated {
             return Err(assert_failure(ML, 1107));
         }
+        if dm {
+            let mut roots = |f: &mut Formatter| {
+                for (i, r) in p.rev_roots.iter().rev().enumerate() {
+                    if i > 0 {
+                        f.print_space();
+                    }
+                    f.print_int(*r as i64);
+                }
+            };
+            debug_out("@[On roots:@ @[%a@]@]@.", &mut [Arg::A(&mut roots)]);
+        }
         match &rule.unary_rate {
-            None => self.transform_by_a_rule(dm, outputs, env, counter, rule, &p.inj),
+            None => self.transform_by_a_rule(dm, outputs, env, counter, ek, None, rule, &p.inj),
             Some((_, None)) => match p.rev_roots.as_slice() {
                 [root1, root0] => {
                     if self.edges.in_same_connected_component(*root0, *root1)? {
                         Ok(Outcome::Corrected)
                     } else {
-                        self.transform_by_a_rule(dm, outputs, env, counter, rule, &p.inj)
+                        self.transform_by_a_rule(dm, outputs, env, counter, ek, None, rule, &p.inj)
                     }
                 }
                 _ => Err(KappaError::Failure("apply_given_rule unary rule without 2 patterns".into())),
@@ -981,7 +1132,7 @@ impl Graph {
                 let dist2 = Some(self.max_dist_to_int(counter, dist)?);
                 let nodes = matching::elements_with_types(env.domain(), &rule.connected_components, &p.inj)?;
                 match self.edges.are_connected(dist2, get(&nodes, 0)?, get(&nodes, 1)?)? {
-                    None => self.transform_by_a_rule(dm, outputs, env, counter, rule, &p.inj),
+                    None => self.transform_by_a_rule(dm, outputs, env, counter, ek, None, rule, &p.inj),
                     Some(_) => Ok(Outcome::Corrected),
                 }
             }
@@ -990,6 +1141,7 @@ impl Graph {
 
     /// `apply_given_rule ~debug_mode ~outputs ?rule_id env counter state
     /// event_kind rule`
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_given_rule(
         &mut self,
         dm: bool,
@@ -997,10 +1149,11 @@ impl Graph {
         rule_id: Option<usize>,
         env: &Model,
         counter: &mut Counter,
+        ek: &EventKind,
         rule: &ElementaryRule,
     ) -> KResult<Outcome> {
         let inst = self.pick_a_rule_instance(dm, env.domain(), rule_id, rule)?;
-        self.apply_given_instance(dm, outputs, env, counter, rule, &inst)
+        self.apply_given_instance(dm, outputs, env, counter, ek, rule, &inst)
     }
 
     fn unary_filter(&self, counter: &Counter, rule: &ElementaryRule) -> KResult<UnaryFilter> {
@@ -1013,6 +1166,7 @@ impl Graph {
 
     /// `force_rule ~debug_mode ~outputs env counter state event_kind
     /// ?rule_id rule`: `true` if the rule was applied
+    #[allow(clippy::too_many_arguments)]
     pub fn force_rule(
         &mut self,
         dm: bool,
@@ -1020,9 +1174,10 @@ impl Graph {
         env: &Model,
         counter: &mut Counter,
         rule_id: Option<usize>,
+        ek: &EventKind,
         rule: &ElementaryRule,
     ) -> KResult<bool> {
-        match self.apply_given_rule(dm, outputs, rule_id, env, counter, rule)? {
+        match self.apply_given_rule(dm, outputs, rule_id, env, counter, ek, rule)? {
             Outcome::Success => Ok(true),
             Outcome::Corrected | Outcome::Blocked | Outcome::Clash => {
                 if self.outdated {
@@ -1039,18 +1194,12 @@ impl Graph {
                     &rule.connected_components,
                 )?;
                 if l.is_empty() {
-                    outputs(Data::Warning(
-                        None,
-                        format!(
-                            "At t={}, a perturbation does not apply (anymore)",
-                            ocaml_compat::printf::format_f(counter.current_time(), 6)
-                        ),
-                    ));
+                    outputs(Data::CounterWarning(crate::data::CounterWarning::NotApply(trace::print_event_kind(ek))));
                     Ok(false)
                 } else {
                     let (h, _) = kappa_ds::list_util::random(&mut self.imp.random_state, &l).map_err(rand_err)?;
                     let h = h.clone();
-                    match self.transform_by_a_rule(dm, outputs, env, counter, rule, &h)? {
+                    match self.transform_by_a_rule(dm, outputs, env, counter, ek, None, rule, &h)? {
                         Outcome::Success => Ok(true),
                         Outcome::Blocked => Ok(false),
                         Outcome::Clash | Outcome::Corrected => Err(assert_failure(ML, 1199)),
@@ -1149,11 +1298,27 @@ impl Graph {
     ) -> KResult<(Option<usize>, bool)> {
         let (is_unary, rule_id, inst) = instance;
         let (is_unary, rule_id) = (*is_unary, *rule_id);
+        let ek = EventKind::Rule(rule_id);
         let rule = rule_of(env, rule_id)?;
+        if dm {
+            let mut r = Ok(());
+            let mut unary = |f: &mut Formatter| {
+                if is_unary {
+                    f.print_string("unary");
+                    f.print_space();
+                }
+            };
+            let mut pr = |f: &mut Formatter| r = kappa_terms::kappa_printer::decompiled_rule(f, true, true, env, rule);
+            debug_out(
+                "@[<v>@[Applied@ %t%i:@]@ @[%a@]@]@.",
+                &mut [Arg::A(&mut unary), Arg::I(rule_id as i64), Arg::A(&mut pr)],
+            );
+            r?;
+        }
         let res = if is_unary {
-            self.apply_given_unary_instance(dm, outputs, rule_id, env, counter, rule, inst)?
+            self.apply_given_unary_instance(dm, outputs, rule_id, env, counter, &ek, rule, inst)?
         } else {
-            self.apply_given_instance(dm, outputs, env, counter, rule, inst)?
+            self.apply_given_instance(dm, outputs, env, counter, &ek, rule, inst)?
         };
         lockstep::set_outcome(match res {
             Outcome::Success => "success",
@@ -1194,9 +1359,9 @@ impl Graph {
     /// `add_tracked ~outputs patterns name tests state`
     pub fn add_tracked(&mut self, outputs: &mut Outputs, patterns: &[Id], name: &str, tests: &[Vec<Test<Place>>]) {
         match &mut self.imp.story_machinery {
-            None => outputs(Data::Warning(
+            None => outputs(crate::data::warning(
                 None,
-                format!("Observable {name} should be tracked but the trace is not stored"),
+                &format!("Observable {name} should be tracked but the trace is not stored"),
             )),
             Some(tp) => {
                 for &pattern in patterns {

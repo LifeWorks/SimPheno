@@ -11,6 +11,8 @@ pub mod expr_interpreter;
 pub mod instances;
 pub mod invariants;
 pub mod lockstep;
+pub mod model_print;
 pub mod roots;
 pub mod rule_interpreter;
 pub mod state_interpreter;
+pub mod trace;

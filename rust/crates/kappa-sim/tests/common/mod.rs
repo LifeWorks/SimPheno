@@ -40,7 +40,7 @@ pub fn corpus() -> Vec<String> {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if p.is_dir() {
-                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git") {
+                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git" | ".claude") {
                     walk(&p, out);
                 }
             } else if name.ends_with(".ka") {
@@ -621,6 +621,9 @@ fn j_matching(dom: &kappa_terms::pattern::Env, ccs: &[usize], m: &Matching) -> K
 
 /// Records ops and applies them to the Rust side at once (generation reads
 /// the Rust state, which must equal the OCaml one).
+/// `species`/`snapshot` ops kept out of oracle sequences (UB-19, see `Rec::emit`).
+pub static UB19_SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub struct Rec<'a, 'm> {
     pub ctx: &'a mut Ctx<'m>,
     pub ops: Vec<Value>,
@@ -632,6 +635,17 @@ pub struct Rec<'a, 'm> {
 impl Rec<'_, '_> {
     pub fn emit(&mut self, op: Value) -> Value {
         let r = self.ctx.run(&op);
+        // UB-19: on a cyclic counter chain OCaml's `species`/`snapshot`
+        // recurse until the stack overflows, and the native oracle does not
+        // reliably turn that into `Stack_overflow` (it can die with SIGSEGV,
+        // losing the whole sequence). Keep such ops out of the oracle
+        // sequence. (Rust's `Stack overflow` answer on these cases was
+        // checked against the oracle built from 79bb5f82d, where OCaml did
+        // raise `Stack_overflow`.)
+        if matches!(op[0].as_str(), Some("species" | "snapshot")) && r[0][0] == "exn" && r[0][1] == "Stack overflow" {
+            UB19_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return r;
+        }
         self.ops.push(op);
         self.res.push(r.clone());
         r

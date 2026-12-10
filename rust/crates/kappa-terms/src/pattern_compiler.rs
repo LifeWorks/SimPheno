@@ -11,8 +11,12 @@
 //! added). Port arrays are `Rc<RefCell<..>>` during that phase and read back
 //! once it is over, like OCaml's later stages do.
 //!
-//! Not ported: `lkappa_of_elementary_rule` (needs `Primitives.elementary_rule`)
-//! and the `compile_mode_on` debug print to stderr.
+//! `lkappa_of_elementary_rule` (decompiling an elementary rule for the
+//! printers) is at the end. The `compile_mode_on` debug print to stderr of
+//! `connected_components_sum_of_ambiguous_rule` is on when
+//! [`with_compile_mode`] is active (OCaml threads a `~compile_mode_on`
+//! argument through every `Eval` function; it is the same for the whole
+//! `Eval.compile` call, so a scoped flag is equivalent).
 
 use crate::contact_map::ContactMap;
 use crate::instantiation::{self, Action, BindingState, Event, Site, Test};
@@ -765,6 +769,54 @@ pub fn rule_mixtures_of_ambiguous_rule(
     add_implicit_infos(sigs, find_implicit_infos(contact_map, &copy)?)
 }
 
+thread_local! {
+    static COMPILE_MODE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn compile_mode_on() -> bool {
+    COMPILE_MODE_ON.with(|c| c.get())
+}
+
+/// Run `f` with OCaml's `~compile_mode_on` set to `on` (restored after).
+pub fn with_compile_mode<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let old = COMPILE_MODE_ON.with(|c| c.replace(on));
+    let r = f();
+    COMPILE_MODE_ON.with(|c| c.set(old));
+    r
+}
+
+/// The `compile_mode_on` print of `connected_components_sum_of_ambiguous_rule`
+/// (`Format.eprintf "@[<v>_____(%i)@,%a@]@."`), on `Format.err_formatter`.
+/// An exception raised by the printers leaves the partial output in the
+/// formatter (OCaml prints it with the next flush of stderr).
+fn print_ambiguous_rule(
+    debug_mode: bool,
+    env: &PreEnv,
+    all_mixs: &[(RuleMixture, bool)],
+    created: &[raw_mixture::Agent],
+) -> KResult<()> {
+    let sigs = env.sigs().clone();
+    let ci = env.counters_info().clone();
+    let rev_created: Vec<raw_mixture::Agent> = created.iter().rev().cloned().collect();
+    ocaml_compat::stdio::with_err(|f| -> KResult<()> {
+        f.open_box_gen(0, ocaml_compat::format::BoxType::VBox);
+        f.print_string(format!("_____({})", all_mixs.len()));
+        f.print_cut();
+        for (k, (x, _)) in all_mixs.iter().enumerate() {
+            if k > 0 {
+                f.print_cut();
+            }
+            f.open_box(0);
+            lkappa::print_rule_mixture(f, debug_mode, &sigs, &ci, true, created, x)?;
+            raw_mixture::print(f, debug_mode, true, !x.is_empty(), Some(&sigs), Some(&ci), &rev_created)?;
+            f.close_box();
+        }
+        f.close_box();
+        f.print_newline();
+        Ok(())
+    })
+}
+
 /// `connected_components_sum_of_ambiguous_rule ~debug_mode ~compile_mode_on
 /// contact_map env ?origin precomp_mixs created`. The mixtures are compiled
 /// from the **last** one (`List_util.fold_right_map`), results in order.
@@ -777,6 +829,9 @@ pub fn connected_components_sum_of_ambiguous_rule(
     created: &[raw_mixture::Agent],
 ) -> KResult<(Vec<CompiledMixture>, PreEnv, Option<RevDep>)> {
     let all_mixs = rule_mixtures_of_ambiguous_rule(contact_map, env.sigs(), precomp_mixs)?;
+    if compile_mode_on() {
+        print_ambiguous_rule(debug_mode, &env, &all_mixs, created)?;
+    }
     let (mut env, mut origin) = (env, origin);
     let mut out = Vec::with_capacity(all_mixs.len());
     for m in all_mixs.into_iter().rev() {
@@ -809,4 +864,209 @@ pub fn connected_components_sum_of_ambiguous_mixture(
         out.push((r.ccs, r.event.tests));
     }
     Ok((env, out))
+}
+
+// ---------------------------------------------------------------------------
+// `lkappa_of_elementary_rule` (decompilation, used by the printers)
+// ---------------------------------------------------------------------------
+
+type AgentMap = std::collections::BTreeMap<usize, RuleAgent>;
+
+/// `aux_lkappa_of_pattern free_id p`: the agents of `p` by node id, and the
+/// next free link id. The ports of an agent are shared with the map (OCaml
+/// mutates the record's arrays), so every write goes through the map.
+fn aux_lkappa_of_pattern(free_id: i64, p: &Cc) -> KResult<(AgentMap, i64)> {
+    let mut acc = AgentMap::new();
+    let mut free_id = free_id;
+    let mut known_src: std::collections::BTreeMap<(usize, usize), (i64, (usize, usize))> =
+        std::collections::BTreeMap::new();
+    #[allow(clippy::type_complexity)]
+    let mut nodes: Vec<(usize, usize, Vec<(pattern::Link, i64)>)> = Vec::new();
+    pattern::fold_by_type(p, (), |pos, agent_type, intf, ()| nodes.push((pos, agent_type, intf.to_vec())));
+    for (pos, agent_type, intf) in nodes {
+        let out = RuleAgent {
+            ra_type: agent_type,
+            ra_erased: false,
+            ra_syntax: None,
+            ra_ports: vec![((L::LnkAny, Loc::dummy()), Switching::Maintained); intf.len()],
+            ra_ints: vec![RuleInternal::IAny; intf.len()],
+        };
+        acc.insert(pos, out);
+        for (site, (link, int)) in intf.iter().enumerate() {
+            if *int != -1 {
+                let a = acc.get_mut(&pos).ok_or_else(|| assert_failure("term/pattern_compiler.ml", 765))?;
+                a.ra_ints[site] = RuleInternal::IValChanged(*int as usize, *int as usize);
+            }
+            match link {
+                pattern::Link::UnSpec => {}
+                pattern::Link::Free => {
+                    let a = acc.get_mut(&pos).ok_or_else(|| assert_failure("term/pattern_compiler.ml", 770))?;
+                    a.ra_ports[site] = ((L::LnkFree, Loc::dummy()), Switching::Maintained);
+                }
+                pattern::Link::Link(dst_a, dst_s) => {
+                    let src_info = (site, agent_type);
+                    match known_src.get(&(*dst_a, *dst_s)).copied() {
+                        Some((id, dst_info)) => {
+                            let a = acc.get_mut(&pos).ok_or_else(|| assert_failure("term/pattern_compiler.ml", 780))?;
+                            a.ra_ports[site] = ((L::LnkValue(id, dst_info), Loc::dummy()), Switching::Maintained);
+                            // `IntMap.find_default out dst_a acc'`: `out` is
+                            // the agent at `pos`
+                            let key = if acc.contains_key(dst_a) { *dst_a } else { pos };
+                            let d = acc.get_mut(&key).ok_or_else(|| assert_failure("term/pattern_compiler.ml", 785))?;
+                            let slot = d.ra_ports.get_mut(*dst_s).ok_or_else(KappaError::index_out_of_bounds)?;
+                            *slot = ((L::LnkValue(id, src_info), Loc::dummy()), Switching::Maintained);
+                        }
+                        None => {
+                            known_src.insert((pos, site), (free_id, src_info));
+                            free_id += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok((acc, free_id))
+}
+
+fn mix_agent(mixs: &mut [AgentMap], id: usize, cc_id: usize) -> KResult<&mut RuleAgent> {
+    mixs.get_mut(cc_id)
+        .ok_or_else(KappaError::index_out_of_bounds)?
+        .get_mut(&id)
+        .ok_or_else(|| assert_failure("term/pattern_compiler.ml", 800))
+}
+
+fn set_linked(a: &mut RuleAgent, s: usize, fid: i64) -> KResult<()> {
+    let p = a.ra_ports.get_mut(s).ok_or_else(KappaError::index_out_of_bounds)?;
+    if p.1 != Switching::Maintained {
+        return Err(assert_failure("term/pattern_compiler.ml", 851));
+    }
+    p.1 = Switching::Linked(fid);
+    Ok(())
+}
+
+type FreshMap = std::collections::BTreeMap<usize, raw_mixture::Agent>;
+
+fn set_fresh_port(fr: &mut FreshMap, id: usize, s: usize, fid: i64) -> KResult<()> {
+    let a = fr.get_mut(&id).ok_or_else(|| assert_failure("term/pattern_compiler.ml", 875))?;
+    let p = a.a_ports.get_mut(s).ok_or_else(KappaError::index_out_of_bounds)?;
+    *p = raw_mixture::Link::Val(fid);
+    Ok(())
+}
+
+/// `register_positive_transformations sigs mixs free_id transfs`
+fn register_positive_transformations(
+    sigs: &Signatures,
+    mixs: &mut [AgentMap],
+    free_id: i64,
+    transfs: &[Tr],
+) -> KResult<FreshMap> {
+    let mut fid = free_id;
+    let mut fr = FreshMap::new();
+    for t in transfs {
+        match t {
+            Tr::NegativeWhatEver(_) | Tr::NegativeInternalized(_) | Tr::Agent(Place::Existing(..)) => {
+                return Err(assert_failure("term/pattern_compiler.ml", 805))
+            }
+            Tr::Agent(Place::Fresh(a_type, id)) => {
+                let si = sigs.arity(*a_type)?;
+                fr.insert(
+                    *id,
+                    raw_mixture::Agent { a_type: *a_type, a_ports: vec![raw_mixture::Link::Free; si], a_ints: vec![None; si] },
+                );
+            }
+            Tr::PositiveInternalized(Place::Existing((id, _), cc_id), s, i) => {
+                let a = mix_agent(mixs, *id, *cc_id)?;
+                let x = a.ra_ints.get_mut(*s).ok_or_else(KappaError::index_out_of_bounds)?;
+                match *x {
+                    RuleInternal::IAnyChanged(_) | RuleInternal::IAnyErased | RuleInternal::IValErased(_) => {
+                        return Err(assert_failure("term/pattern_compiler.ml", 825))
+                    }
+                    RuleInternal::IValChanged(j, k) => {
+                        if j != k {
+                            return Err(assert_failure("term/pattern_compiler.ml", 828));
+                        }
+                        *x = RuleInternal::IValChanged(j, *i);
+                    }
+                    RuleInternal::IAny => *x = RuleInternal::IAnyChanged(*i),
+                }
+            }
+            Tr::PositiveInternalized(Place::Fresh(_, id), s, i) => {
+                if let Some(a) = fr.get_mut(id) {
+                    let x = a.a_ints.get_mut(*s).ok_or_else(KappaError::index_out_of_bounds)?;
+                    *x = Some(*i);
+                }
+            }
+            Tr::Freed((Place::Fresh(..), _)) => {}
+            Tr::Freed((Place::Existing((id, _), cc_id), s)) => {
+                let a = mix_agent(mixs, *id, *cc_id)?;
+                let p = a.ra_ports.get_mut(*s).ok_or_else(KappaError::index_out_of_bounds)?;
+                if p.1 != Switching::Maintained {
+                    return Err(assert_failure("term/pattern_compiler.ml", 845));
+                }
+                p.1 = Switching::Freed;
+            }
+            Tr::Linked((Place::Existing((id1, _), cc1), s1), (Place::Existing((id2, _), cc2), s2)) => {
+                set_linked(mix_agent(mixs, *id1, *cc1)?, *s1, fid)?;
+                set_linked(mix_agent(mixs, *id2, *cc2)?, *s2, fid)?;
+                fid += 1;
+            }
+            Tr::Linked((Place::Fresh(_, id), s1), (Place::Existing((eid, _), cc_id), s2))
+            | Tr::Linked((Place::Existing((eid, _), cc_id), s2), (Place::Fresh(_, id), s1)) => {
+                set_fresh_port(&mut fr, *id, *s1, fid)?;
+                set_linked(mix_agent(mixs, *eid, *cc_id)?, *s2, fid)?;
+                fid += 1;
+            }
+            Tr::Linked((Place::Fresh(_, id1), s1), (Place::Fresh(_, id2), s2)) => {
+                set_fresh_port(&mut fr, *id1, *s1, fid)?;
+                set_fresh_port(&mut fr, *id2, *s2, fid)?;
+                fid += 1;
+            }
+        }
+    }
+    Ok(fr)
+}
+
+/// `add_negative_transformations sigs mixs transfs`
+fn add_negative_transformations(sigs: &Signatures, mixs: &mut [AgentMap], transfs: &[Tr]) -> KResult<()> {
+    for t in transfs {
+        match t {
+            Tr::Agent(Place::Fresh(..))
+            | Tr::NegativeInternalized((Place::Fresh(..), _))
+            | Tr::PositiveInternalized(..)
+            | Tr::Linked((Place::Fresh(..), _), _)
+            | Tr::Linked(_, (Place::Fresh(..), _))
+            | Tr::Freed((Place::Fresh(..), _)) => return Err(assert_failure("term/pattern_compiler.ml", 921)),
+            Tr::NegativeWhatEver(_)
+            | Tr::NegativeInternalized((Place::Existing(..), _))
+            | Tr::Linked((Place::Existing(..), _), (Place::Existing(..), _))
+            | Tr::Freed((Place::Existing(..), _)) => {}
+            Tr::Agent(Place::Existing((id, _), cc_id)) => {
+                let ag = mix_agent(mixs, *id, *cc_id)?;
+                let e = lkappa::agent_to_erased(sigs, ag)?;
+                *ag = e;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `lkappa_of_elementary_rule sigs domain r`: `(r_mix, r_created)`.
+pub fn lkappa_of_elementary_rule(
+    sigs: &Signatures,
+    domain: &pattern::Env,
+    r: &crate::primitives::ElementaryRule,
+) -> KResult<(RuleMixture, raw_mixture::RawMixture)> {
+    let mut mixs: Vec<AgentMap> = vec![AgentMap::new(); r.connected_components.len()];
+    let mut free_id = 1;
+    for (cc_id, cc) in r.connected_components.iter().enumerate() {
+        let p = domain.get(*cc)?;
+        let (out, f2) = aux_lkappa_of_pattern(free_id, &p.content)?;
+        mixs[cc_id] = out;
+        free_id = f2;
+    }
+    let news = register_positive_transformations(sigs, &mut mixs, free_id, &r.inserted)?;
+    add_negative_transformations(sigs, &mut mixs, &r.removed)?;
+    let r_mix: RuleMixture = mixs.into_iter().flat_map(|m| m.into_values()).collect();
+    let r_created: raw_mixture::RawMixture = news.into_values().collect();
+    Ok((r_mix, r_created))
 }

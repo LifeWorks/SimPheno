@@ -790,6 +790,141 @@ let handle req =
     | ExceptionDefn.Syntax_Error e -> `Assoc [ "errors", err_json [ e ] ]
     | ExceptionDefn.Internal_Error (msg, loc) ->
       `Assoc [ "internal_error", err_json [ (msg, loc) ] ])
+  | `String "printers" ->
+    (* Phase 5a: the model printers KaSim uses for its outputs, on the
+       compile path of "compile". Each key holds the rendered text, or
+       ["exn", ...] if the printer raised (the partial text is lost). *)
+    let v4 = to_int (field "syntax" req) = 4 in
+    let files = List.map Yojson.Basic.Util.to_string (Yojson.Basic.Util.to_list (field "files" req)) in
+    let debug_mode = match field "debug" req with `Bool b -> b | _ -> false in
+    let with_graph = match field "graph" req with `Bool b -> b | _ -> true in
+    let pexn e =
+      match e with
+      | ExceptionDefn.Malformed_Decl (m, l) -> `List [ `String "Malformed_Decl"; `String (esc_bytes m); loc_json l ]
+      | ExceptionDefn.Internal_Error (m, l) -> `List [ `String "Internal_Error"; `String (esc_bytes m); loc_json l ]
+      | ExceptionDefn.Syntax_Error (m, l) -> `List [ `String "Syntax_Error"; `String (esc_bytes m); loc_json l ]
+      | e -> `List [ `String "exn"; `String (esc_bytes (Printexc.to_string e)) ]
+    in
+    let txt f = try `String (esc_bytes (f ())) with e -> pexn e in
+    let out = ref [] in
+    let put k v = out := (k, v) :: !out in
+    (try
+       let ast =
+         List.fold_left
+           (fun compil file ->
+             let ic = open_in_bin file in
+             let lexbuf = Lexing.from_channel ic in
+             lexbuf.Lexing.lex_curr_p <- { lexbuf.Lexing.lex_curr_p with Lexing.pos_fname = file };
+             let compil = { compil with Ast.filenames = file :: compil.Ast.filenames } in
+             let out =
+               if v4 then (
+                 let out, err = Klexer4.model lexbuf in
+                 (match err with e :: _ -> raise (ExceptionDefn.Syntax_Error e) | [] -> ());
+                 Cst.append_to_ast_compil out compil
+               ) else
+                 KappaParser.start_rule KappaLexer.token lexbuf compil
+             in
+             close_in ic;
+             out)
+           Ast.empty_compil files
+       in
+       let syntax_version = if v4 then Ast.V4 else Ast.V3 in
+       let conf, _, _, _ = Configuration.parse ast.Ast.configurations in
+       let warning ~pos:_ _ = () in
+       let d = LKappa_compiler.compil_of_ast ~warning ~debug_mode:false ~syntax_version ~var_overwrite:[] ast in
+       (* the compile_mode_on prints to Format.err_formatter, captured *)
+       let b = Buffer.create 256 in
+       let old = Format.pp_get_formatter_out_functions Format.err_formatter () in
+       Format.pp_set_formatter_out_functions Format.err_formatter
+         { old with Format.out_string = Buffer.add_substring b; out_flush = (fun () -> ()) };
+       let res =
+         try
+           Ok
+             (Eval.compile ~outputs:(fun _ -> ()) ~pause:(fun f -> f ()) ~return:(fun x -> x) ~debug_mode
+                ~sharing:Pattern.Compatible_patterns ~compile_mode_on:true d.LKappa_compiler.agents_sig
+                d.LKappa_compiler.counters_info d.LKappa_compiler.token_names d.LKappa_compiler.contact_map
+                d.LKappa_compiler.result)
+         with e -> Error e
+       in
+       Format.pp_print_flush Format.err_formatter ();
+       Format.pp_set_formatter_out_functions Format.err_formatter old;
+       put "compile_stderr" (`String (esc_bytes (Buffer.contents b)));
+       let env, _, init_l = match res with Ok x -> x | Error e -> raise e in
+       let pr p = txt (fun () -> Format.asprintf "%a" p env) in
+       put "env0" (pr (Kappa_printer.env ~noCounters:false));
+       put "env1" (pr (Kappa_printer.env ~noCounters:true));
+       put "env_kappa" (pr (Kappa_printer.env_kappa ~noCounters:false));
+       put "decompiled_env" (pr (Kappa_printer.decompiled_env ~noCounters:false));
+       let legend nc =
+         txt (fun () ->
+             String.concat "\n"
+               (Array.to_list
+                  (Model.map_observables
+                     (fun o -> Format.asprintf "@[<h>%a@]" (Kappa_printer.alg_expr ~noCounters:nc ~env) o)
+                     env)))
+       in
+       put "legend0" (legend false);
+       put "legend1" (legend true);
+       let ast_rules nc =
+         `List
+           (List.init (Model.nb_syntactic_rules env + 1) (fun i ->
+                txt (fun () -> Format.asprintf "%a" (Model.print_ast_rule ~noCounters:nc ~env) i)))
+       in
+       put "ast_rules0" (ast_rules false);
+       put "ast_rules1" (ast_rules true);
+       put "rules"
+         (`List
+            (List.init (Model.nb_rules env) (fun i ->
+                 txt (fun () -> Format.asprintf "%a" (Model.print_rule ~noCounters:false ~env) i))));
+       put "decompiled_rules"
+         (`List
+            (Array.to_list
+               (Array.map
+                  (fun r ->
+                    txt (fun () ->
+                        Format.asprintf "%a" (Kappa_printer.decompiled_rule ~noCounters:false ~full:true env) r))
+                  (Array.init (Model.nb_rules env) (fun i -> Model.get_rule env i)))));
+       put "mods"
+         (`List
+            (Array.to_list
+               (Array.map
+                  (fun p ->
+                    `List
+                      (List.map
+                         (fun m -> txt (fun () -> Format.asprintf "%a" (Kappa_printer.modification ~noCounters:false ~env) m))
+                         p.Primitives.effect))
+                  (Array.init (Model.nb_perturbations env) (Model.get_perturbation env)))));
+       put "cycles"
+         (txt (fun () -> Format.asprintf "%a" (Contact_map.print_cycles (Model.signatures env)) d.LKappa_compiler.contact_map));
+       put "domain" (txt (fun () -> Format.asprintf "%a" (Pattern.Env.print ~noCounters:debug_mode) (Model.domain env)));
+       let conf =
+         {
+           conf with
+           Configuration.seed = Some 42;
+           Configuration.plotPeriod =
+             Some (match conf.Configuration.plotPeriod with None -> Configuration.DT 1. | Some p -> p);
+           Configuration.outputFileName =
+             Some (match conf.Configuration.outputFileName with None -> "data.csv" | Some s -> s);
+         }
+       in
+       put "inputs"
+         (txt (fun () ->
+              let b = Buffer.create 256 in
+              let f = Format.formatter_of_buffer b in
+              Data.print_initial_inputs conf env f init_l;
+              Format.pp_print_flush f ();
+              Buffer.contents b));
+       if with_graph then put "graph"
+         (txt (fun () ->
+              let counter = Counter.create ~plot_period:(Configuration.DT 1.) ~nb_rules:(Model.nb_rules env) () in
+              let _, graph, _ =
+                Eval.build_initial_state ~bind:(fun x f -> f x) ~return:(fun x -> x) ~debug_mode:false
+                  ~outputs:(fun _ -> ()) counter env ~with_trace:false ~with_delta_activities:false
+                  (Random.State.make [| 42 |]) init_l
+              in
+              Format.asprintf "%a" (Rule_interpreter.print env) graph))
+     with e -> put "error" (pexn e));
+    `Assoc (List.rev !out)
   | `String "compile" ->
     (* Cli_init: parse, LKappa_compiler.compil_of_ast, Eval.compile, then
        Model.overwrite_vars [] (interactive) and Model.propagate_constant
