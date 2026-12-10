@@ -260,6 +260,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kasim"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-sim",
+ "kappa-sitegraph",
+ "kappa-terms",
+ "ocaml-compat",
+ "trace-diff",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

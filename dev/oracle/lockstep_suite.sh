@@ -6,7 +6,9 @@
 #
 # KAPPABIN: directory containing KaSim (with trailing slash), e.g.
 #           "$PWD/_build/install/default/bin/" for the OCaml oracle, or the
-#           Rust build directory. Tests run in a scratch copy, so the source
+#           Rust build directory. If KAPPABIN_FALLBACK is set, the tools
+#           missing from KAPPABIN (KaSa, ... for the Rust KaSim) are taken
+#           from that directory. Tests run in a scratch copy, so the source
 #           tree is untouched. Compare two OUTDIRs with dev/oracle/lockstep_compare.sh.
 set -eu
 KAPPABIN=$1
@@ -18,6 +20,12 @@ mkdir -p "$OUTDIR"
 OUTDIR=$(cd "$OUTDIR" && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/lockstep-suite-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+if [ -n "${KAPPABIN_FALLBACK:-}" ]; then
+  mkdir "$WORK/.bin"
+  for f in "$KAPPABIN_FALLBACK"/*; do ln -s "$f" "$WORK/.bin/"; done
+  for f in "$KAPPABIN"/*; do [ -f "$f" ] && [ -x "$f" ] && ln -sf "$f" "$WORK/.bin/"; done
+  KAPPABIN="$WORK/.bin/"
+fi
 for kind in $TIER_A; do
   for t in "$ROOT/tests/integration/$kind"/*/; do
     name=$(basename "$t")

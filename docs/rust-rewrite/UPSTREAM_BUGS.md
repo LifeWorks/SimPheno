@@ -70,6 +70,11 @@ input, a latent bug, or a performance issue.
   Key 22 ends with weight 0 and key 40 with 110. Key 22 can then never be
   drawn, and key 40 is drawn too often. The total stays right until a key
   with a drifted weight is removed.
+- **Observed in simulation (Phase 4b):** `simulation/mixture_and_intervention`.
+  After event 288 the unary activity of rule 0 is 723 × rate, but the exact
+  count of rectangular instances is 724. The drifted total is what
+  `unary_rule_update` stores. The Rust port reproduces it (identical
+  trace); `--check-invariants` accepts this value explicitly.
 - **Cause:** in a double rotation the demoted node gets
   `acc_l - acc_lrr` (resp. `acc_r - acc_rll`). That value still contains
   the weight of the promoted node `lrv` (resp. `rlv`), which is counted

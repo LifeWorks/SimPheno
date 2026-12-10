@@ -2243,6 +2243,57 @@ fn translate_clte_into_cgte(c: &ParsingCompil) -> KResult<ParsingCompil> {
 
 /// `LKappa_compiler.compil_of_ast ~warning ~debug_mode:false ~syntax_version
 /// ~var_overwrite ast_compil`.
+type CompiledInit = crate::ast::InitStatement<RuleMixture, RawMixture, usize>;
+
+fn inits_of_ast(
+    warning: &mut Warning,
+    env: &Env,
+    contact_map: &mut ContactMap,
+    inits: &[crate::ast::ParsingInitStatement],
+    guard_param_values: &BTreeMap<String, bool>,
+) -> KResult<Vec<CompiledInit>> {
+    let mut init = Vec::new();
+    for (guard, expr, ini) in inits {
+        if evaluate_guard_opt(guard, guard_param_values)? {
+            let i2 = match ini {
+                InitT::InitMix((who, pos)) => InitT::InitMix((raw_mixture_of_ast(warning, env, contact_map, who)?, pos.clone())),
+                InitT::InitTok(labs) => InitT::InitTok(
+                    labs.iter()
+                        .map(|(lab, pos)| {
+                            env.tok
+                                .get(lab)
+                                .map(|x| (*x, pos.clone()))
+                                .ok_or_else(|| KappaError::malformed(format!("{lab} is not a declared token"), pos))
+                        })
+                        .collect::<KResult<Vec<_>>>()?,
+                ),
+            };
+            let e = alg_expr_of_ast(warning, env, None, expr)?;
+            init.push((guard.clone(), e, i2));
+        }
+    }
+    Ok(init)
+}
+
+/// `LKappa_compiler.init_of_ast ~warning ~syntax_version sigs counters_info
+/// contact_map tok algs inits guard_param_values` (the initial states of a
+/// `-mixture` file; `contact_map` is updated in place, as OCaml's arrays)
+#[allow(clippy::too_many_arguments)]
+pub fn init_of_ast(
+    warning: &mut Warning,
+    syntax_version: SyntaxVersion,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    contact_map: &mut ContactMap,
+    tok: &BTreeMap<String, usize>,
+    algs: &BTreeMap<String, usize>,
+    inits: &[crate::ast::ParsingInitStatement],
+    guard_param_values: &BTreeMap<String, bool>,
+) -> KResult<Vec<CompiledInit>> {
+    let env = Env { sv: syntax_version, sigs, ci: counters_info, tok, algs };
+    inits_of_ast(warning, &env, contact_map, inits, guard_param_values)
+}
+
 pub fn compil_of_ast(
     warning: &mut Warning,
     syntax_version: SyntaxVersion,
@@ -2383,26 +2434,7 @@ pub fn compil_of_ast(
     };
     let conflicts = conflicts_to_id(&ast_compil.conflicts)?;
     let sequential_bonds = conflicts_to_id(&ast_compil.sequential_bonds)?;
-    let mut init = Vec::new();
-    for (guard, expr, ini) in &ast_compil.init {
-        if evaluate_guard_opt(guard, &ast_compil.guard_param_values)? {
-            let i2 = match ini {
-                InitT::InitMix((who, pos)) => InitT::InitMix((raw_mixture_of_ast(warning, &env, &mut contact_map, who)?, pos.clone())),
-                InitT::InitTok(labs) => InitT::InitTok(
-                    labs.iter()
-                        .map(|(lab, pos)| {
-                            tokens_finder
-                                .get(lab)
-                                .map(|x| (*x, pos.clone()))
-                                .ok_or_else(|| KappaError::malformed(format!("{lab} is not a declared token"), pos))
-                        })
-                        .collect::<KResult<Vec<_>>>()?,
-                ),
-            };
-            let e = alg_expr_of_ast(warning, &env, None, expr)?;
-            init.push((guard.clone(), e, i2));
-        }
-    }
+    let init = inits_of_ast(warning, &env, &mut contact_map, &ast_compil.init, &ast_compil.guard_param_values)?;
     let result: CompiledCompil = CompiledCompil {
         filenames: ast_compil.filenames.clone(),
         variables,

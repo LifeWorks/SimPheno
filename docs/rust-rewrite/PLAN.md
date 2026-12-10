@@ -647,3 +647,20 @@ Split:
     - Free-id list duplicates.
     - The dirty BFS cache after an exception.
     - `Renaming.apply` returns `x` on the identity when `x` is undefined.
+- **4b done (2026-12-09).**
+  - Ported, in `kappa-sim`:
+    - `rule_interpreter`: `Generic_rule_interpreter` on one mutable `Graph`. KaSim never reuses an old state.
+    - `state_interpreter`: `State_interpreter`, with every perturbation and the initial state.
+    - `data`: the `Data` outputs, `print_snapshot` and `User_graph.print_cc`.
+    - `lockstep`: the trace writer.
+    - `invariants`: Rust only.
+  - Ported in `kappa-grammar`: `init_of_ast`, the public `compile_inits` and `parse_sources_compil`, used by `-mixture` and `-load-sim`.
+  - New crate `kasim` (binary `KaSim`): the Arg-style command line, `Cli_init`, seeding, the main loop, Kappa-format snapshots and `-dump-cc`, and the DV-1 source-package blob.
+  - Gates:
+    - All 57 Tier-A traces are identical to the OCaml reference (`lockstep_suite.sh`, every 100). The largest is `parallel_bond`, at 765k iterations.
+    - Examples (`lockstep_examples.sh`, 10⁵ events × seeds 1–5): 457 pairs on 92 models, 38.8M trace lines, all identical, none diverging.
+    - The 10 models where OCaml exceeds 900 s were skipped.
+    - The 41 files OCaml rejects in both syntaxes were skipped. They are fragments of multi-file models.
+    - `--check-invariants` is clean on all 57 Tier-A models. Two were too long to check every event over the full README run: `rafinements` (30k agents) and `initial_state`. Both were checked on their first 2·10⁴ events.
+    - `cargo test -p kasim --test lockstep_tier_a` covers 22 tests at `EVERY=1`, with invariants.
+  - Phase 5 stubs: plots, `$PRINT` to files, flux maps (`$DIN`), species files, `.dot`/`.json` snapshots, `inputs.ka`, traces/stories, the progress bar and `--print-efficiency`. Interactive mode is Phase 6.

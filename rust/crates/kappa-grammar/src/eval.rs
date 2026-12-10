@@ -508,7 +508,7 @@ fn pert_of_result(
 
 /// `Eval.compile_inits ?rescale contact_map env inits` (last init first,
 /// in a fresh `PreEnv`).
-fn compile_inits(
+pub fn compile_inits(
     dm: bool,
     warning: &mut Warning,
     rescale: Option<f64>,

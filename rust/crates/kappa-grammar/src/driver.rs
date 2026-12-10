@@ -53,13 +53,30 @@ pub fn parse_files_compil(syntax: Syntax, files: &[String]) -> Result<ParsingCom
 }
 
 fn parse_files_compil_with_stale(syntax: Syntax, files: &[String]) -> (Result<ParsingCompil, ParseOutcome>, bool) {
+    parse_with(syntax, files, |f| std::fs::read(f).map_err(|e| format!("Sys_error {f}: {e}")))
+}
+
+/// [`parse_files_compil`] on in-memory sources `(file name, contents)`.
+pub fn parse_sources_compil(syntax: Syntax, sources: &[(String, Vec<u8>)]) -> Result<ParsingCompil, ParseOutcome> {
+    let names: Vec<String> = sources.iter().map(|(n, _)| n.clone()).collect();
+    parse_with(syntax, &names, |f| {
+        sources.iter().find(|(n, _)| n == f).map(|(_, s)| s.clone()).ok_or_else(|| format!("Sys_error {f}"))
+    })
+    .0
+}
+
+fn parse_with(
+    syntax: Syntax,
+    files: &[String],
+    read: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> (Result<ParsingCompil, ParseOutcome>, bool) {
     let mut env4: Env<V> = Env::new();
     let mut env3 = Env::new();
     let mut compil = empty_compil();
     for f in files {
-        let src = match std::fs::read(f) {
+        let src = match read(f) {
             Ok(s) => s,
-            Err(e) => return (Err(ParseOutcome::Escaped(format!("Sys_error {f}: {e}"))), false),
+            Err(e) => return (Err(ParseOutcome::Escaped(e)), false),
         };
         let mut lb = LexBuf::new(f, src);
         compil.filenames.insert(0, f.clone());

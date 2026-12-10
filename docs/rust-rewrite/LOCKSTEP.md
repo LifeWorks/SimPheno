@@ -79,6 +79,44 @@ uniform draw selects.
 > allocate slots on first access and change the simulation. (The first version
 > of this hook did exactly that; the trajectory changed.)
 
+## Gates and scripts
+
+- **Tier-A suite**: `dev/oracle/lockstep_suite.sh KAPPABIN OUTDIR [EVERY]`
+  runs every test of `tests/integration/{simulation,compiler,boolean_parameters}`
+  with tracing. For the Rust KaSim, set `KAPPABIN_FALLBACK` to the OCaml
+  bin directory so that the other tools the READMEs call (KaSa, ...) are found:
+
+  ```sh
+  KAPPABIN_FALLBACK=$PWD/_build/install/default/bin \
+    dev/oracle/lockstep_suite.sh "$PWD/rust/target/release/" /tmp/ls-rust 100
+  dev/oracle/lockstep_compare.sh /tmp/ls-ocaml /tmp/ls-rust
+  ```
+
+  A fast subset (22 tests, `EVERY=1`, invariants checked) runs as
+  `cargo test --release -p kasim --test lockstep_tier_a`. It needs the OCaml
+  build and is skipped without it.
+- **Example models**: `dev/oracle/lockstep_examples.sh OCAMLBIN RUSTBIN OUTDIR
+  [EVENTS] [SEEDS] [JOBS]` runs every `examples/**/*.ka` with
+  `-seed S -u event -l EVENTS` (default 10⁵ events, seeds 1–5) under both
+  binaries, in parallel. Pairs where OCaml fails (exit ≠ 0) or exceeds
+  `TIMEOUT` seconds (default 900) are skipped. Results go to
+  `OUTDIR/summary.txt`, and the first divergence of each failing pair goes to
+  `OUTDIR/diffs/`. The exit status is non-zero if any pair diverges.
+
+  ```sh
+  dev/oracle/lockstep_examples.sh _build/install/default/bin rust/target/release /tmp/lx
+  ```
+- **Invariants** (Rust only): `KaSim --check-invariants ...` or
+  `KAPPA_CHECK_INVARIANTS=1` recomputes from scratch, after every loop
+  iteration, the following:
+  - the roots of every registered CC;
+  - the unary roots by connected component;
+  - the connected-component ids;
+  - the rule activities.
+
+  It aborts (exit 4) on the first mismatch. See
+  `rust/crates/kappa-sim/src/invariants.rs` for what is compared.
+
 ## Reading a divergence
 
 | first differing field | likely culprit |
