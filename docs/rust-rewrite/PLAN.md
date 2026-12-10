@@ -604,7 +604,7 @@ Findings:
 - Phase 3 gate met: all stages byte-identical on the corpus, invocations,
   options sample and fuzz.
 
-### Phase 4: simulation engine — in progress (started 2026-12-09)
+### Phase 4: simulation engine — done (2026-12-09)
 Split:
 - **4a, runtime site graph**: `Edges` (+ `lockstep_hash`), the Edges-dependent
   `Navigation` functions, `Matching`, graph-dependent `Pattern` functions,
@@ -664,3 +664,29 @@ Split:
     - `--check-invariants` is clean on all 57 Tier-A models. Two were too long to check every event over the full README run: `rafinements` (30k agents) and `initial_state`. Both were checked on their first 2·10⁴ events.
     - `cargo test -p kasim --test lockstep_tier_a` covers 22 tests at `EVERY=1`, with invariants.
   - Phase 5 stubs: plots, `$PRINT` to files, flux maps (`$DIN`), species files, `.dot`/`.json` snapshots, `inputs.ka`, traces/stories, the progress bar and `--print-efficiency`. Interactive mode is Phase 6.
+- Phase 4 gate met (commit 7a6621028). Verified independently: 57/57 Tier-A
+  traces identical (Rust suite run: 36 s), clippy clean, tests green.
+
+### Phase 5: outputs + CLI — in progress (started 2026-12-09)
+Split:
+- **5a, outputs, CLI and messages** (`kasim`, `kappa-sim`, new `kappa-cli`
+  if useful): plot/data files (`-o` csv/tsv/svg, `-p`, `$PLOT`), `$PRINT`
+  to files, snapshots (`.ka`/`.dot`/`.json`), flux maps (`$DIN`, `$FLUX`),
+  species files (`$SPECIES_OF`, incl. UB-16), `inputs.ka`, `-trace` JSON
+  (must stay readable by OCaml KaStor), progress bar, `--print-efficiency`,
+  `--help`, every remaining KaSim flag, exact stdout/stderr texts of
+  warnings, errors and exit codes. Gate:
+  1. every Tier-A integration test (`simulation`, `compiler`,
+     `boolean_parameters`) run with the Rust KaSim (OCaml for the other
+     tools) produces an `output/` (incl. `LOG`, `error.log`) byte-identical
+     to the one OCaml produces now, after the Makefile's `sed` filter, and
+     `make <test>/error` is empty wherever it is with OCaml;
+  2. `cflows` and `trace_analysis`: Rust KaSim `-trace` + OCaml KaStor give
+     identical outputs to the all-OCaml run;
+  3. example models × seeds with plots, snapshots, flux maps and traces on:
+     every produced file byte-identical;
+  4. message fuzz: the Phase 3 compile-fuzz mutants run through both KaSim
+     binaries give identical stdout, stderr and exit status.
+- **5b, non-UTF-8 identifiers**: AST names keep their raw bytes as OCaml does,
+  so the compile fuzz can stop skipping non-UTF-8 mutants. Gate: the fuzz
+  rerun with those mutants included, all byte-identical.
