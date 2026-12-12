@@ -44,6 +44,7 @@ SCRIPT=$(mktemp "$LOGDIR/.job-XXXXXX.sh")
   echo 'eval "$(opam env --switch=kappa-oracle)"'
   echo "export JOBS=$NCPUS CARGO_BUILD_JOBS=$NCPUS"
   echo 'export TMPDIR=$(mktemp -d "/tmp/kappa-$PBS_JOBID-XXXXXX"); trap '"'"'rm -rf "$TMPDIR"'"'"' EXIT'
+  echo 'ulimit -s 8192   # compute nodes default to an unlimited stack; OCaml then recurses for GBs instead of raising Stack_overflow'
   printf 'cd %q\n' "$PWD"
   printf 'exec > %q.${PBS_JOBID%%%%.*}.log 2>&1\n' "$LOGDIR/$NAME"
   echo 'echo "== $(hostname) $(date) job $PBS_JOBID"'
