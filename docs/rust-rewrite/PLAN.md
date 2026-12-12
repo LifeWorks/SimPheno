@@ -805,7 +805,7 @@ Gates:
    or that were killed were rerun alone and are identical).
 New upstream bugs: none.
 
-### Phase 6: remaining Tier-A features + hardening — in progress (started 2026-12-10)
+### Phase 6: remaining Tier-A features + hardening — in progress (started 2026-12-10; 6a, 6b done)
 `kappy` talks to OCaml `KappaSwitchman`, which spawns the `KaSimAgent`
 binary (`core/agents/KaSimAgent.ml`, `core/api/kasim_mpi.ml`,
 `kappa_facade.ml`): a Rust `KaSimAgent` is what puts kappy on the Rust
@@ -825,3 +825,127 @@ simulator. Split:
 - **6c, performance** (after 6a/6b): profile and speed up the Rust engine
   with every gate still green. Gate: ≥ OCaml speed on `examples/large`
   and the slowest examples.
+
+#### 6a: interactive mode + `KaSimAgent` — done (2026-12-10, finished 2026-12-11)
+`KaSim -mode interactive`, the default mode (toplevel after Ctrl-C), the
+`$RUN`/intervention/`$QUIT` toplevel, `Outputs.input_modifications` and
+`Evaluator` (`get_pause_criteria`, `do_interactive_directives`) are ported
+(`kasim::{lwt, evaluator}`, `lib.rs`); the Rust `KaSimAgent` is a second
+binary of the `kasim` crate (`kasim::agent`: protocol, runtime, facade,
+fakezip). Design, scheduling and what is timing-dependent in OCaml itself:
+[AGENT.md](AGENT.md). User decisions of 2026-12-11, done:
+- *state after an exception*: OCaml goes on with the graph record of
+  before the failing step/intervention/pause criteria; Rust emulates it
+  (`rule_interpreter::Journal`, `checkpoint`/`commit`/`rollback`, used by
+  the agent and KaSim's toplevel only; AGENT.md "Errors inside a step").
+  Cost: none in batch mode (big, sos, minikai, toy_Wnt within ±1% of
+  45418a1cb), ~1.7% on a 300 000-event agent run (toy_Wnt, journal on vs
+  off);
+- *request decoding*: the Yojson/atdgen errors and the AST readers'
+  exceptions (evaluation order, `Not_found` handlers, `Printexc` text) are
+  OCaml's (AGENT.md "Request decoding");
+- `--version` prints the Rust build's version (DV-2).
+
+Gates (2026-12-11, PBS jobs):
+1. `dev/oracle/interactive_compare.sh`: **124/124** scripted sessions
+   byte-identical (stdout, stderr, status, files), incl. the `neg_*`
+   models (a step, an intervention or the initial state fails, then
+   interventions, runs, snapshots, EOF) and tokens4 dying on UB-21.
+   OCaml's own stdout order between `Lwt_io` prompts and `Format` output
+   is racy, so OCaml is rerun (≤ 25 times) until one run matches.
+2. `dev/oracle/agent_compare.sh` (153 corpus models): direct **453/453**
+   sequences identical (incl. tokens4: `$ADD` after the UB-21 failure);
+   through `KappaSwitchman` **39/39**; `tests/kappy` with the Rust agent
+   **OK**; malformed requests **540/540** (140 fixed + 400 byte-level
+   mutants); AST mutants **4000/4000** (`astfuzz.py`; separate runs:
+   3000 random, 4000 + 10 000 two-sibling mutants, and a 10 000 run cut
+   by its 1 h walltime: no difference; one mutant, a counter with
+   max (-2) < default (1), runs neither agent to an answer in 10 min).
+3. No regression: clippy clean; `integration_compare.sh` **159/159**;
+   lockstep **57/57**; `cargo test --release` green (48 test binaries,
+   incl. `compile_matches_ocaml_with_options`). PBS note: compute nodes
+   run with an unlimited stack, where the OCaml oracle recurses without
+   end (15+ GB) on ignored dune outputs such as
+   `tests/integration/compiler/*/output/counter_perturbation.ka` instead
+   of raising `Stack overflow` (UB-19 territory): run the tests (and the
+   compares) under `ulimit -s 8192`, as on the login node.
+
+New upstream bugs: UB-24 (an intervention using a bond is refused as a
+"new link type"), UB-25 (a plot offset past the end kills `KaSimAgent`),
+UB-26 (a bad `%def` value kills `KaSimAgent`).
+
+#### 6b: random-model differential fuzzing — done (2026-12-11)
+`dev/fuzz/kafuzz.py` (generator, driver, delta-debugging minimiser,
+`recheck`, `merge`) and `dev/fuzz/nightly.sh`; design, coverage, how to
+run it on the PBS cluster and the regression cases: [FUZZ.md](FUZZ.md).
+Every run compares exit status, stdout, stderr, every output file and the
+lockstep trace of every loop iteration. Each KaSim runs in its own
+session under `timeout -s KILL`, an address-space cap (16 GB) and an
+8 MB stack; the driver kills the process groups on exit or on a signal,
+so no KaSim outlives it. An OCaml run that stops making progress is
+diagnosed (no descriptor left / allocating / UB-27); Rust must then hang
+too.
+
+Long run (2026-12-11, 4 PBS jobs × 46 workers, 3 h budget each, 10 954 s
+wall): **109 985 models** (88 174 generated, 21 811 corpus mutants),
+**232 327 runs identical**, 245.7 M events (257.3 M loop iterations);
+3 097 runs skipped: 1 313 OCaml timeouts (30 s: models growing without
+bound), 1 110 + 624 runs where OCaml *and* Rust hang (big initial states
+/ single iterations > 10 s, and UB-27), 50 OCaml out of memory; corpus
+mutants OCaml rejects are not run. Coverage (models): every `%mod`
+effect (`$ADD` 21 851 … `$TRACK` 4 480, raw `$SNAPSHOT` 2 448), alarms
+29 726, `repeat` 26 192, counters 31 298, tokens 24 502, unary rates
+34 752, bidirectional rules 14 406, syntax 3 17 612, `-trace` 47 297 runs;
+full table in FUZZ.md / `summary.txt`. 10 runs diverged; all are fixed
+or explained, and the recheck on the final tree gives **10/10 identical** (the Rust out-of-memory runs with the 2x cap retry):
+- case614726: a flux warning of a rule updated before another one's
+  activity turns negative was lost when the error escaped
+  (`state_interpreter::one_rule`; regression 09);
+- case617325, case325184: a `$SPECIES_OF`/`$TRACK` added at every event
+  copied the whole tracked list (and `store_obs` the whole map) at every
+  event: quadratic, Rust timed out (`rule_interpreter`: the lists are
+  deques read in place; regressions 10, 12);
+- case322474: Rust printed a made-up `Assert_failure(edges.ml:375)`; all
+  `assert` sites of edges, navigation, lKappa, renaming, pattern and
+  pattern_compiler now give OCaml's text (regression 11; the failure
+  itself is UB-30);
+- case408453, case415458, case622737 (big_1 mutants): OCaml only slow
+  (> 10 s before the first iteration); the driver now reruns OCaml with
+  4x the time when Rust ends;
+- case409077, case424034, case622300: Rust out of memory under the 16 GB
+  cap where OCaml was not (case409077: OCaml 11.45 GB / 18.9 s, Rust
+  16.43 GB / 41.2 s; case424034: 11.45 vs 16.43 GB, same speed); the
+  outputs are identical with more memory. The driver now reruns Rust
+  once with twice the cap. **Phase 6c item**: Rust needs ~1.45x OCaml's
+  memory on huge instance sets.
+The long-run shards ran without a stack limit (the driver's `--stack=8M`
+came later): every case with an OCaml timeout or hang (2 245 cases, 5 017
+runs) was rerun on the final tree under an 8 MB stack (`run
+--case-list`, job 308518): **0 DIFF**, 1 958 runs identical, the rest
+again OCaml timeouts or hangs on both sides (1 135 now diagnosed as
+allocating, 454 UB-27, 1 UB-29); one run needed the Rust 2x memory retry.
+Earlier runs (f1–f4 and the first long run): all 26 recorded diverging
+runs are identical on the final tree (KaStor temp-name masking, the raw
+snapshot fix of regression 06, UB-29's retry loop, ...).
+
+Other fixes: `KaSim` holds OCaml's `Lwt_unix` eventfd (descriptor limits
+hit at the same event); `open_out_fresh` retries forever as OCaml (it
+gave up after 10^6 names). `oracle_edges` failed deterministically
+(seq 435): a `species` that overflowed (UB-19) is kept out of the oracle
+sequence but left Rust's cc cache marked; such a sequence now ends there.
+The OCaml hangs of the f4 run: case1581 is UB-27 (Rust hangs identically,
+regression 07); case1527 is a model growing without bound (a creation
+rule at 1e6), not a bug; they outlived the killed driver because
+`subprocess.run` children were orphaned (fixed as above). Note for batch
+jobs: compute nodes have no stack limit, so `cargo test` needs
+`ulimit -s 8192` (the OCaml oracles otherwise recurse for hours instead
+of raising `Stack_overflow`).
+
+Regression cases: `rust/tests/fuzz_regressions/01`–`12`, run by
+`kasim/tests/fuzz_regressions.rs`. New upstream bugs: UB-27 (alarm past
+the time limit loops forever), UB-28 (`$ADD` of `inf` never ends),
+UB-29 (fresh file name searched forever), UB-30 (`assert false` in
+`Edges.remove_internal` on a valid rule).
+
+Gates (final tree, PBS jobs 308516/308517): clippy clean; `cargo test --release` **all 48 test binaries green** (oracle_edges also alone);
+`integration_compare.sh` **159/159**; lockstep **57/57**.

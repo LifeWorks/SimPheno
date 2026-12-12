@@ -18,8 +18,9 @@
 
 use kappa_ds::json::{of_bool, of_list, of_option, of_pair, of_triple, Json};
 use kappa_ds::json_read::{
-    annoted_of_yojson, assoc_or, exact_fields, member, of_map, string_annoted_of_json,
-    string_option_annoted_of_json, to_array, to_bool, to_int, to_json_bool, to_list, to_map, to_option, to_pair,
+    assoc_nf, cant_import, catch_nf, failure, to_list_msg, to_triple_msg, yo_to_int, yo_to_string,
+    annoted_of_yojson, exact_fields, member, of_map, string_annoted_of_json,
+    string_option_annoted_of_json, to_array, to_int, to_json_bool, to_list, to_map, to_option, to_pair,
     to_string, to_triple, type_error, JResult,
 };
 use kappa_ds::loc::{string_annoted_to_json, string_option_annoted_to_json, yojson_of_annoted, Annoted, Loc};
@@ -453,7 +454,8 @@ pub fn build_port_of_json<C>(names: &Names, n: &Json, i: &Json, l: &Json) -> JRe
     } else if let Some([m]) = exact_fields(i, ["mod"]) {
         (Vec::new(), mod_i(m)?)
     } else if let Some([s, m]) = exact_fields(i, ["state", "mod"]) {
-        (states_i(s)?, mod_i(m)?)
+        let m = mod_i(m)?;
+        (states_i(s)?, m)
     } else {
         return Err(type_error("Not internal states", i));
     };
@@ -464,7 +466,8 @@ pub fn build_port_of_json<C>(names: &Names, n: &Json, i: &Json, l: &Json) -> JRe
     } else if let Some([m]) = exact_fields(l, ["mod"]) {
         (Vec::new(), mod_l(m)?)
     } else if let Some([s, m]) = exact_fields(l, ["state", "mod"]) {
-        (states_l(s)?, mod_l(m)?)
+        let m = mod_l(m)?;
+        (states_l(s)?, m)
     } else {
         return Err(type_error("Not link states", i));
     };
@@ -490,12 +493,16 @@ pub fn site_sig_of_json(names: &Names, j: &Json) -> JResult<Site<CounterSig>> {
     if let Some([n, min, max, default]) =
         exact_fields(j, ["counter_sig_name", "counter_min", "counter_max", "counter_default"])
     {
-        let bound = |x: &Json| to_option(x, |y| annoted_of_yojson(names, y, |z| to_option(z, to_int)));
+        // Yojson.Basic.Util readers; the record right to left
+        let bound = |x: &Json| to_option(x, |y| annoted_of_yojson(names, y, |z| to_option(z, yo_to_int)));
+        let counter_sig_default = yo_to_int(default)?;
+        let counter_sig_max = bound(max)?;
+        let counter_sig_min = bound(min)?;
         return Ok(Site::Counter(CounterSig {
-            counter_sig_name: annoted_of_yojson(names, n, to_string)?,
-            counter_sig_min: bound(min)?,
-            counter_sig_max: bound(max)?,
-            counter_sig_default: to_int(default)?,
+            counter_sig_name: annoted_of_yojson(names, n, yo_to_string)?,
+            counter_sig_min,
+            counter_sig_max,
+            counter_sig_default,
             counter_sig_visible: Origin::FromOriginalAst,
         }));
     }
@@ -505,10 +512,12 @@ pub fn site_sig_of_json(names: &Names, j: &Json) -> JResult<Site<CounterSig>> {
 /// `Ast.site_of_json`.
 pub fn site_of_json(names: &Names, j: &Json) -> JResult<Site<Counter>> {
     if let Some([n, t, d]) = exact_fields(j, ["counter_name", "counter_test", "counter_delta"]) {
+        let counter_delta = annoted_of_yojson(names, d, yo_to_int)?;
+        let counter_test = to_option(t, |x| annoted_of_yojson(names, x, counter_test_of_json))?;
         return Ok(Site::Counter(Counter {
-            counter_name: annoted_of_yojson(names, n, to_string)?,
-            counter_test: to_option(t, |x| annoted_of_yojson(names, x, counter_test_of_json))?,
-            counter_delta: annoted_of_yojson(names, d, to_int)?,
+            counter_name: annoted_of_yojson(names, n, yo_to_string)?,
+            counter_test,
+            counter_delta,
         }));
     }
     port_of_json(names, j).unwrap_or_else(|| Err(type_error("Not an AST agent", j)))
@@ -589,11 +598,16 @@ pub fn parametric_agent_of_json<C>(
     if let Json::Null = j {
         Ok(ParametricAgent::Absent(Loc::dummy()))
     } else if let Some([n, s, m]) = exact_fields(j, ["name", "sig", "mod"]) {
-        Ok(ParametricAgent::Present(sa_of(names, n)?, sites(s)?, agent_mod_of_yojson(m)?))
+        // right to left
+        let m = agent_mod_of_yojson(m)?;
+        let s = sites(s)?;
+        Ok(ParametricAgent::Present(sa_of(names, n)?, s, m))
     } else if let Some([n, m]) = exact_fields(j, ["name", "mod"]) {
-        Ok(ParametricAgent::Present(sa_of(names, n)?, Vec::new(), agent_mod_of_yojson(m)?))
+        let m = agent_mod_of_yojson(m)?;
+        Ok(ParametricAgent::Present(sa_of(names, n)?, Vec::new(), m))
     } else if let Some([n, s]) = exact_fields(j, ["name", "sig"]) {
-        Ok(ParametricAgent::Present(sa_of(names, n)?, sites(s)?, AgentMod::NoMod))
+        let s = sites(s)?;
+        Ok(ParametricAgent::Present(sa_of(names, n)?, s, AgentMod::NoMod))
     } else if let Some([n]) = exact_fields(j, ["name"]) {
         Ok(ParametricAgent::Present(sa_of(names, n)?, Vec::new(), AgentMod::NoMod))
     } else {
@@ -690,7 +704,9 @@ pub fn init_of_json(names: &Names, j: &Json) -> JResult<InitT<Mixture, String>> 
             Json::String(s) if s == "mixture" => {
                 Ok(InitT::InitMix(annoted_of_yojson(names, &l[1], |m| mixture_of_json(names, m))?))
             }
-            Json::String(s) if s == "token" => Ok(InitT::InitTok(to_list(&l[1], |x| sa_of(names, x))?)),
+            Json::String(s) if s == "token" => {
+                Ok(InitT::InitTok(to_list_msg(&l[1], &cant_import("INIT_TOK"), |x| sa_of(names, x))?))
+            }
             _ => Err(type_error("Invalid Ast init statement", j)),
         },
         x => Err(type_error("Invalid Ast init statement", x)),
@@ -710,12 +726,13 @@ pub fn arrow_notation_to_yojson(files: &Files, r: &ArrowNotation) -> Json {
 /// `Ast.arrow_notation_of_yojson`.
 pub fn arrow_notation_of_yojson(names: &Names, j: &Json) -> JResult<ArrowNotation> {
     match j {
-        Json::Assoc(l) if l.len() <= 4 => Ok(ArrowNotation {
-            lhs: mixture_of_json(names, member("lhs", j)?)?,
-            rm_token: tokens_of_json(names, member("rm_token", j)?)?,
-            rhs: mixture_of_json(names, member("rhs", j)?)?,
-            add_token: tokens_of_json(names, member("add_token", j)?)?,
-        }),
+        Json::Assoc(l) if l.len() <= 4 => {
+            // the record right to left
+            let add_token = tokens_of_json(names, member("add_token", j)?)?;
+            let rhs = mixture_of_json(names, member("rhs", j)?)?;
+            let rm_token = tokens_of_json(names, member("rm_token", j)?)?;
+            Ok(ArrowNotation { lhs: mixture_of_json(names, member("lhs", j)?)?, rm_token, rhs, add_token })
+        }
         x => Err(type_error("Incorrect AST arrow_notation", x)),
     }
 }
@@ -728,10 +745,10 @@ pub fn edit_notation_to_yojson(files: &Files, r: &EditNotation) -> Json {
 /// `Ast.edit_notation_of_yojson`.
 pub fn edit_notation_of_yojson(names: &Names, j: &Json) -> JResult<EditNotation> {
     match j {
-        Json::Assoc(l) if l.len() < 3 => Ok(EditNotation {
-            mix: mixture_of_json(names, member("mix", j)?)?,
-            delta_token: tokens_of_json(names, member("delta_token", j)?)?,
-        }),
+        Json::Assoc(l) if l.len() < 3 => {
+            let delta_token = tokens_of_json(names, member("delta_token", j)?)?;
+            Ok(EditNotation { mix: mixture_of_json(names, member("mix", j)?)?, delta_token })
+        }
         x => Err(type_error("Incorrect AST edit_notation", x)),
     }
 }
@@ -781,14 +798,26 @@ pub fn rule_to_json(files: &Files, r: &Rule) -> Json {
 /// `Ast.rule_of_json`.
 pub fn rule_of_json(names: &Names, j: &Json) -> JResult<Rule> {
     match j {
-        Json::Assoc(l) if l.len() <= 6 => Ok(Rule {
-            rewrite: rule_content_of_yojson(names, member("rewrite", j)?)?,
-            bidirectional: to_json_bool(member("bidirectional", j)?)?,
-            k_def: mix_expr_of_json(names, member("k_def", j)?)?,
-            k_un: rate_un_of_json(names, member("k_un", j)?)?,
-            k_op: to_option(member("k_op", j)?, |e| mix_expr_of_json(names, e))?,
-            k_op_un: rate_un_of_json(names, member("k_op_un", j)?)?,
-        }),
+        // the record right to left, `Not_found` caught
+        Json::Assoc(l) if l.len() <= 6 => catch_nf(
+            (|| {
+                let k_op_un = rate_un_of_json(names, member("k_op_un", j)?)?;
+                let k_op = to_option(member("k_op", j)?, |e| mix_expr_of_json(names, e))?;
+                let k_un = rate_un_of_json(names, member("k_un", j)?)?;
+                let k_def = mix_expr_of_json(names, member("k_def", j)?)?;
+                let bidirectional = to_json_bool(member("bidirectional", j)?)?;
+                Ok(Rule {
+                    rewrite: rule_content_of_yojson(names, member("rewrite", j)?)?,
+                    bidirectional,
+                    k_def,
+                    k_un,
+                    k_op,
+                    k_op_un,
+                })
+            })(),
+            "Incorrect AST rule",
+            j,
+        ),
         x => Err(type_error("Incorrect AST rule", x)),
     }
 }
@@ -836,23 +865,32 @@ pub fn modif_of_json(names: &Names, j: &Json) -> JResult<ParsingModif> {
         Json::List(l) => {
             let Some(Json::String(tag)) = l.first() else { return Err(bad()) };
             match (tag.as_str(), &l[1..]) {
-                ("APPLY", [alg, r]) => Ok(ModifExpr::Apply(
-                    mix_expr_of_json(names, alg)?,
-                    annoted_of_yojson(names, r, |r| rule_of_json(names, r))?,
-                )),
+                // the constructors' arguments right to left
+                ("APPLY", [alg, r]) => {
+                    let r = annoted_of_yojson(names, r, |r| rule_of_json(names, r))?;
+                    Ok(ModifExpr::Apply(mix_expr_of_json(names, alg)?, r))
+                }
                 ("UPDATE", [id, alg]) => {
-                    Ok(ModifExpr::Update(annoted_of_yojson(names, id, to_string)?, mix_expr_of_json(names, alg)?))
+                    let alg = mix_expr_of_json(names, alg)?;
+                    Ok(ModifExpr::Update(annoted_of_yojson(names, id, to_string)?, alg))
                 }
                 ("STOP", rest) => Ok(ModifExpr::Stop(pm(rest)?)),
                 ("SNAPSHOT", rest) => Ok(ModifExpr::Snapshot(false, pm(rest)?)),
                 ("RAW_SNAPSHOT", rest) => Ok(ModifExpr::Snapshot(true, pm(rest)?)),
-                ("PRINT", [file, expr]) => Ok(ModifExpr::Print(pl(file)?, pl(expr)?)),
+                ("PRINT", [file, expr]) => {
+                    let expr = pl(expr)?;
+                    Ok(ModifExpr::Print(pl(file)?, expr))
+                }
                 ("CFLOWLABEL", [Json::Bool(b), id]) => Ok(ModifExpr::CflowLabel(*b, sa_of(names, id)?)),
                 ("CFLOW", [Json::Bool(b), m]) => Ok(ModifExpr::CflowMix(*b, mix(m)?)),
-                ("DIN", [k, file]) => Ok(ModifExpr::Din(DinKind::of_yojson(k)?, pl(file)?)),
+                ("DIN", [k, file]) => {
+                    let file = pl(file)?;
+                    Ok(ModifExpr::Din(DinKind::of_yojson(k)?, file))
+                }
                 ("DINOFF", rest) => Ok(ModifExpr::DinOff(pm(rest)?)),
                 ("SPECIES_OF", [Json::Bool(b), file, m]) => {
-                    Ok(ModifExpr::SpeciesOf(*b, pl(file)?, mix(m)?))
+                    let m = mix(m)?;
+                    Ok(ModifExpr::SpeciesOf(*b, pl(file)?, m))
                 }
                 _ => Err(bad()),
             }
@@ -878,12 +916,13 @@ fn perturbation_to_json(files: &Files, p: &ParsingPerturbation) -> Json {
 
 fn perturbation_of_json(names: &Names, j: &Json) -> JResult<ParsingPerturbation> {
     annoted_of_yojson(names, j, |x| match x {
-        Json::List(l) if l.len() == 4 => Ok((
-            to_option(&l[0], Nbr::of_yojson)?,
-            to_option(&l[1], |b| mix_bool_of_json(names, b))?,
-            to_list(&l[2], |m| modif_of_json(names, m))?,
-            to_option(&l[3], |b| mix_bool_of_json(names, b))?,
-        )),
+        Json::List(l) if l.len() == 4 => {
+            // right to left
+            let post = to_option(&l[3], |b| mix_bool_of_json(names, b))?;
+            let modif = to_list(&l[2], |m| modif_of_json(names, m))?;
+            let pre = to_option(&l[1], |b| mix_bool_of_json(names, b))?;
+            Ok((to_option(&l[0], Nbr::of_yojson)?, pre, modif, post))
+        }
         x => Err(type_error("Not a perturbation", x)),
     })
 }
@@ -894,9 +933,6 @@ fn sa_triple_to_json(files: &Files, (a, b, c): &(Annoted<String>, Annoted<String
 
 type SaTriple = (Annoted<String>, Annoted<String>, Annoted<String>);
 
-fn sa_triple_of_json(names: &Names, j: &Json) -> JResult<SaTriple> {
-    to_triple(j, |a| sa_of(names, a), |b| sa_of(names, b), |c| sa_of(names, c))
-}
 
 /// The writer's file index of a compil: `"" :: c.filenames`.
 pub fn compil_files(c: &ParsingCompil) -> Vec<String> {
@@ -942,48 +978,94 @@ pub fn compil_to_json(c: &ParsingCompil) -> Json {
     ])
 }
 
-/// `Ast.compil_of_json`.
+/// `Ast.compil_of_json`: `filenames` first, then the record's fields in
+/// the order OCaml's native code evaluates them (measured on
+/// `KaSimAgent`: not quite right to left), the `List.tl` of the file names
+/// last, `Not_found` caught.
 pub fn compil_of_json(j: &Json) -> JResult<ParsingCompil> {
     const NF: &str = "Incorrect AST";
     let Json::Assoc(l) = j else { return Err(type_error(NF, j)) };
     if l.len() != 12 {
         return Err(type_error(NF, j));
     }
-    let get = |k: &str| assoc_or(l, k, NF, j);
-    let names: Vec<Rc<str>> = to_array(get("filenames")?, |x| to_string(x).map(|s| Rc::from(s.as_str())))?;
-    let names = names.as_slice();
-    let Some((_, rest)) = names.split_first() else { return Err("Failure(\"tl\")".to_string()) };
-    Ok(Compil {
-        filenames: rest.iter().map(|s| s.to_string()).collect(),
-        signatures: to_list(get("signatures")?, |a| agent_sig_of_json(names, a))?,
-        tokens: to_list(get("tokens")?, |t| sa_of(names, t))?,
-        variables: to_list(get("variables")?, |x| to_pair(x, |n| sa_of(names, n), |e| mix_expr_of_json(names, e)))?,
-        rules: to_list(get("rules")?, |x| {
-            to_triple(
-                x,
-                |lab| to_option(lab, |s| sa_of(names, s)),
-                |g| string_guard_option_of_json(names, g),
-                |r| annoted_of_yojson(names, r, |r| rule_of_json(names, r)),
-            )
-        })?,
-        observables: to_list(get("observables")?, |e| mix_expr_of_json(names, e))?,
-        init: to_list(get("init")?, |x| {
-            to_triple(
-                x,
-                |g| string_guard_option_of_json(names, g),
-                |e| mix_expr_of_json(names, e),
-                |i| init_of_json(names, i),
-            )
-        })?,
-        perturbations: to_list(get("perturbations")?, |p| perturbation_of_json(names, p))?,
-        configurations: to_list(get("configurations")?, |x| {
-            to_pair(x, |n| sa_of(names, n), |v| to_list(v, |s| sa_of(names, s)))
-        })?,
-        volumes: Vec::new(),
-        guard_param_values: to_map(get("guard_param_values")?, to_string, to_bool)?,
-        conflicts: to_list(get("conflicts")?, |t| sa_triple_of_json(names, t))?,
-        sequential_bonds: to_list(get("sequential_bonds")?, |t| sa_triple_of_json(names, t))?,
-    })
+    let get = |k: &str| assoc_nf(l, k);
+    catch_nf(
+        (|| {
+            let names: Vec<Rc<str>> = to_array(get("filenames")?, |x| to_string(x).map(|s| Rc::from(s.as_str())))?;
+            let names = names.as_slice();
+            let triples = |k: &str, what: &str| -> JResult<Vec<SaTriple>> {
+                let msg = cant_import(what);
+                to_list_msg(get(k)?, &msg, |t| {
+                    to_triple_msg(t, &msg, |a| sa_of(names, a), |b| sa_of(names, b), |c| sa_of(names, c))
+                })
+            };
+            let sequential_bonds = triples("sequential_bonds", "AST sequential_bonds sig")?;
+            let conflicts = triples("conflicts", "AST conflicts sig")?;
+            let guard_param_values = {
+                let x = get("guard_param_values")?;
+                to_map(
+                    x,
+                    |k| match k {
+                        Json::String(s) => Ok(s.clone()),
+                        k => Err(type_error(&cant_import("AST guard_param_values sig"), k)),
+                    },
+                    |v| match v {
+                        Json::String(s) if s == "true" => Ok(true),
+                        Json::String(s) if s == "false" => Ok(false),
+                        v => Err(type_error(&cant_import("AST guard_param_values boolean value"), v)),
+                    },
+                )?
+            };
+            let tokens = to_list_msg(get("tokens")?, &cant_import("AST token sig"), |t| sa_of(names, t))?;
+            let configurations = to_list_msg(get("configurations")?, &cant_import("AST configuration"), |x| {
+                to_pair(x, |n| sa_of(names, n), |v| to_list(v, |s| sa_of(names, s)))
+            })?;
+            let perturbations = to_list_msg(get("perturbations")?, &cant_import("AST perturbations"), |p| {
+                perturbation_of_json(names, p)
+            })?;
+            let init = to_list_msg(get("init")?, &cant_import("AST init"), |x| {
+                to_triple(
+                    x,
+                    |g| string_guard_option_of_json(names, g),
+                    |e| mix_expr_of_json(names, e),
+                    |i| init_of_json(names, i),
+                )
+            })?;
+            let observables =
+                to_list_msg(get("observables")?, &cant_import("AST observables"), |e| mix_expr_of_json(names, e))?;
+            let rules = to_list_msg(get("rules")?, &cant_import("AST rules"), |x| {
+                to_triple(
+                    x,
+                    |lab| to_option(lab, |s| sa_of(names, s)),
+                    |g| string_guard_option_of_json(names, g),
+                    |r| annoted_of_yojson(names, r, |r| rule_of_json(names, r)),
+                )
+            })?;
+            let signatures =
+                to_list_msg(get("signatures")?, &cant_import("AST signature"), |a| agent_sig_of_json(names, a))?;
+            let variables = to_list_msg(get("variables")?, &cant_import("AST variables"), |x| {
+                to_pair(x, |n| sa_of(names, n), |e| mix_expr_of_json(names, e))
+            })?;
+            let Some((_, rest)) = names.split_first() else { return Err(failure("tl")) };
+            Ok(Compil {
+                filenames: rest.iter().map(|s| s.to_string()).collect(),
+                signatures,
+                tokens,
+                variables,
+                rules,
+                observables,
+                init,
+                perturbations,
+                configurations,
+                volumes: Vec::new(),
+                guard_param_values,
+                conflicts,
+                sequential_bonds,
+            })
+        })(),
+        NF,
+        j,
+    )
 }
 
 // ---------------------------------------------------------------------------

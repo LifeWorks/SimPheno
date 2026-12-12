@@ -12,7 +12,7 @@
 
 use crate::alg_expr::{annoted_e_of_yojson, annoted_e_to_yojson, AlgExpr, OfJson, ToJson};
 use kappa_ds::json::Json;
-use kappa_ds::json_read::{string_annoted_of_json, type_error, JResult};
+use kappa_ds::json_read::{is_type_error, string_annoted_of_json, type_error, JResult};
 use kappa_ds::loc::{string_annoted_to_json, Annoted};
 use std::rc::Rc;
 
@@ -73,12 +73,13 @@ pub fn print_expr_of_yojson<M, I>(
     j: &Json,
 ) -> JResult<PrintExpr<AlgExpr<M, I>>> {
     match j {
+        // only `Type_error` is caught
         Json::Assoc(l) if l.len() == 1 && l[0].0 == "A" => annoted_e_of_yojson(filenames, f_mix, f_var, &l[0].1)
             .map(PrintExpr::AlgPexpr)
-            .map_err(|_| type_error("Incorrect print expr", &l[0].1)),
+            .map_err(|e| if is_type_error(&e) { type_error("Incorrect print expr", &l[0].1) } else { e }),
         x => string_annoted_of_json(filenames, x)
             .map(PrintExpr::StrPexpr)
-            .map_err(|_| type_error("Incorrect print expr", x)),
+            .map_err(|e| if is_type_error(&e) { type_error("Incorrect print expr", x) } else { e }),
     }
 }
 

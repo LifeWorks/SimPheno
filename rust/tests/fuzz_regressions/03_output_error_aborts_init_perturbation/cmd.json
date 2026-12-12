@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "258329996", "-u", "time", "-l", "0", "-syntax", "4"],
+ "note": "same as 02 in an initial perturbation: the effects after the failing $PLOTENTRY ($PRINTF) must not run."}

@@ -438,7 +438,7 @@ fn rename_id(debug_mode: bool, inj2cc: &Renaming, a: &Abstract) -> KResult<(Rena
                 *id
             };
             match inj2cc.add(debug_mode, *id, id2)? {
-                None => Err(kappa_ds::error::assert_failure("navigation.ml", 263)),
+                None => Err(kappa_ds::error::ocaml_assert_failure("core/siteGraphs/navigation.ml", 289, 14, 20)),
                 Some(inj) => Ok((inj, Abstract::Fresh((id2, *ty)))),
             }
         }

@@ -1,0 +1,1 @@
+{"args": ["-mode", "batch", "-seed", "7", "-u", "event", "-l", "3", "-syntax", "4"], "note": "raw $SNAPSHOT of 26500 species: each new cc used to copy its whole bucket (quadratic, fuzz case101855 timed out where OCaml took 26 s); the raw bucket order (reverse of insertion) must match OCaml's prepending"}

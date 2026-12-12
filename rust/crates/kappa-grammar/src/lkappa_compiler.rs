@@ -101,6 +101,7 @@ fn build_l_type(
 /// `add_link_contact_map ?contact_map sty sp dty dp`.
 pub fn add_link_contact_map(cm: Option<&mut ContactMap>, sty: usize, sp: usize, dty: usize, dp: usize) -> KResult<()> {
     let Some(cm) = cm else { return Ok(()) };
+    LINK_ADDS.with(|c| c.set(c.get() + 1));
     let get = |cm: &ContactMap, a: usize, s: usize| {
         cm.get(a).and_then(|x| x.get(s)).cloned().ok_or_else(KappaError::index_out_of_bounds)
     };
@@ -2273,6 +2274,61 @@ fn inits_of_ast(
         }
     }
     Ok(init)
+}
+
+thread_local! {
+    static LINK_ADDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times `add_link_contact_map` stored into a contact map so far
+/// (on this thread). OCaml stores a fresh pair each time, so a caller that
+/// compares the contact map entries physically (`Evaluator`'s "Creating new
+/// link type is forbidden") sees a change at each call, even when the link
+/// type was already there.
+pub fn contact_map_link_adds() -> u64 {
+    LINK_ADDS.with(|c| c.get())
+}
+
+/// `LKappa_compiler.bool_expr_of_ast ~warning ~syntax_version sigs
+/// counters_info tok algs b` (no `max_allowed_var`)
+#[allow(clippy::too_many_arguments)]
+pub fn bool_expr_of_ast_pub(
+    warning: &mut Warning,
+    syntax_version: SyntaxVersion,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    tok: &BTreeMap<String, usize>,
+    algs: &BTreeMap<String, usize>,
+    b: &Annoted<BoolExpr<Mixture, String>>,
+) -> KResult<Annoted<LBool>> {
+    let env = Env { sv: syntax_version, sigs, ci: counters_info, tok, algs };
+    bool_expr_of_ast(warning, &env, None, b)
+}
+
+/// `List_util.fold_right_map (LKappa_compiler.modif_expr_of_ast ~warning
+/// ~syntax_version sigs counters_info tok algs contact_map) l []`: the
+/// compiled modifications (in order) and the updated variables.
+#[allow(clippy::too_many_arguments)]
+pub fn modif_exprs_of_ast(
+    warning: &mut Warning,
+    syntax_version: SyntaxVersion,
+    sigs: &Signatures,
+    counters_info: &CountersInfo,
+    tok: &BTreeMap<String, usize>,
+    algs: &BTreeMap<String, usize>,
+    contact_map: &mut ContactMap,
+    l: &[ParsingModif],
+) -> KResult<(Vec<CompiledModif>, Vec<usize>)> {
+    let env = Env { sv: syntax_version, sigs, ci: counters_info, tok, algs };
+    let mut up = Vec::new();
+    let mut out = Vec::with_capacity(l.len());
+    for m in l.iter().rev() {
+        let (m2, u) = modif_expr_of_ast(warning, &env, contact_map, m, up)?;
+        up = u;
+        out.push(m2);
+    }
+    out.reverse();
+    Ok((out, up))
 }
 
 /// `LKappa_compiler.init_of_ast ~warning ~syntax_version sigs counters_info

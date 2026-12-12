@@ -216,8 +216,10 @@ pub(crate) fn bx<X>(x: X) -> Box<X> {
     Box::new(x)
 }
 
-pub(crate) fn syntax<T>(msg: impl AsRef<[u8]>, loc: Loc) -> R<T> {
-    Err(Raised::Syntax(msg.as_ref().to_vec(), loc))
+/// `raise (Syntax_Error (msg, loc))`; a `str` message holds names as one
+/// char per byte (`ocaml_compat::ostr`), so it is converted back to bytes
+pub(crate) fn syntax<T>(msg: impl ocaml_compat::ostr::OBytes, loc: Loc) -> R<T> {
+    Err(Raised::Syntax(msg.obytes().into_owned(), loc))
 }
 
 pub(crate) fn null_rule(rewrite: RuleContent) -> Rule {

@@ -236,7 +236,7 @@ fn complete_with_candidate(
                         let a = with_port(ag, p_id, (dummy(L::LnkValue(id, *x)), *s));
                         outs.insert(0, (rebuild(prevs, a, ag_tail), no, false));
                     }
-                    _ => return Err(assert_failure("pattern_compiler.ml", 175)),
+                    _ => return Err(pc_assert(174, 32)),
                 }
             }
         }
@@ -427,7 +427,7 @@ fn make_instantiation(
         Some((ports, ints)) => {
             let mut e = event;
             if e.tests.is_empty() {
-                return Err(assert_failure("pattern_compiler.ml", 323));
+                return Err(pc_assert(322, 12));
             }
             let mut tests = e.tests.remove(0);
             tests.insert(0, Test::IsHere(place));
@@ -859,7 +859,8 @@ pub fn connected_components_sum_of_ambiguous_mixture(
     let mut out = Vec::with_capacity(rules.len());
     for r in rules.into_iter().rev() {
         if !r.removed.is_empty() || !r.added.is_empty() {
-            return Err(assert_failure("pattern_compiler.ml", 723));
+            // e.g. `|C(c{u})-|`: an observable that deletes an agent
+            return Err(kappa_ds::error::ocaml_assert_failure("core/term/pattern_compiler.ml", 741, 15, 21));
         }
         out.push((r.ccs, r.event.tests));
     }
@@ -928,17 +929,26 @@ fn aux_lkappa_of_pattern(free_id: i64, p: &Cc) -> KResult<(AgentMap, i64)> {
     Ok((acc, free_id))
 }
 
-fn mix_agent(mixs: &mut [AgentMap], id: usize, cc_id: usize) -> KResult<&mut RuleAgent> {
+/// An `assert` of `core/term/pattern_compiler.ml` at `line`, `col` (of
+/// the `assert` keyword)
+fn pc_assert(line: u32, col: u32) -> KappaError {
+    kappa_ds::error::ocaml_assert_failure("core/term/pattern_compiler.ml", line, col, col + 6)
+}
+
+/// `match Mods.IntMap.find_option id mixs.(cc_id) with None -> assert
+/// false` (at `line`)
+fn mix_agent(mixs: &mut [AgentMap], id: usize, cc_id: usize, line: u32) -> KResult<&mut RuleAgent> {
     mixs.get_mut(cc_id)
         .ok_or_else(KappaError::index_out_of_bounds)?
         .get_mut(&id)
-        .ok_or_else(|| assert_failure("term/pattern_compiler.ml", 800))
+        .ok_or_else(|| pc_assert(line, 20))
 }
 
-fn set_linked(a: &mut RuleAgent, s: usize, fid: i64) -> KResult<()> {
+/// `assert (edit = LKappa.Maintained)` at `line`, then `Linked fid`
+fn set_linked(a: &mut RuleAgent, s: usize, fid: i64, line: u32) -> KResult<()> {
     let p = a.ra_ports.get_mut(s).ok_or_else(KappaError::index_out_of_bounds)?;
     if p.1 != Switching::Maintained {
-        return Err(assert_failure("term/pattern_compiler.ml", 851));
+        return Err(pc_assert(line, 21));
     }
     p.1 = Switching::Linked(fid);
     Ok(())
@@ -946,8 +956,10 @@ fn set_linked(a: &mut RuleAgent, s: usize, fid: i64) -> KResult<()> {
 
 type FreshMap = std::collections::BTreeMap<usize, raw_mixture::Agent>;
 
-fn set_fresh_port(fr: &mut FreshMap, id: usize, s: usize, fid: i64) -> KResult<()> {
-    let a = fr.get_mut(&id).ok_or_else(|| assert_failure("term/pattern_compiler.ml", 875))?;
+/// `match Mods.IntMap.find_option id fr with None -> assert false` (at
+/// `line`)
+fn set_fresh_port(fr: &mut FreshMap, id: usize, s: usize, fid: i64, line: u32) -> KResult<()> {
+    let a = fr.get_mut(&id).ok_or_else(|| pc_assert(line, 20))?;
     let p = a.a_ports.get_mut(s).ok_or_else(KappaError::index_out_of_bounds)?;
     *p = raw_mixture::Link::Val(fid);
     Ok(())
@@ -965,7 +977,7 @@ fn register_positive_transformations(
     for t in transfs {
         match t {
             Tr::NegativeWhatEver(_) | Tr::NegativeInternalized(_) | Tr::Agent(Place::Existing(..)) => {
-                return Err(assert_failure("term/pattern_compiler.ml", 805))
+                return Err(pc_assert(806, 8))
             }
             Tr::Agent(Place::Fresh(a_type, id)) => {
                 let si = sigs.arity(*a_type)?;
@@ -975,15 +987,15 @@ fn register_positive_transformations(
                 );
             }
             Tr::PositiveInternalized(Place::Existing((id, _), cc_id), s, i) => {
-                let a = mix_agent(mixs, *id, *cc_id)?;
+                let a = mix_agent(mixs, *id, *cc_id, 821)?;
                 let x = a.ra_ints.get_mut(*s).ok_or_else(KappaError::index_out_of_bounds)?;
                 match *x {
                     RuleInternal::IAnyChanged(_) | RuleInternal::IAnyErased | RuleInternal::IValErased(_) => {
-                        return Err(assert_failure("term/pattern_compiler.ml", 825))
+                        return Err(pc_assert(826, 14))
                     }
                     RuleInternal::IValChanged(j, k) => {
                         if j != k {
-                            return Err(assert_failure("term/pattern_compiler.ml", 828));
+                            return Err(pc_assert(828, 23));
                         }
                         *x = RuleInternal::IValChanged(j, *i);
                     }
@@ -998,27 +1010,27 @@ fn register_positive_transformations(
             }
             Tr::Freed((Place::Fresh(..), _)) => {}
             Tr::Freed((Place::Existing((id, _), cc_id), s)) => {
-                let a = mix_agent(mixs, *id, *cc_id)?;
+                let a = mix_agent(mixs, *id, *cc_id, 850)?;
                 let p = a.ra_ports.get_mut(*s).ok_or_else(KappaError::index_out_of_bounds)?;
                 if p.1 != Switching::Maintained {
-                    return Err(assert_failure("term/pattern_compiler.ml", 845));
+                    return Err(pc_assert(848, 21));
                 }
                 p.1 = Switching::Freed;
             }
             Tr::Linked((Place::Existing((id1, _), cc1), s1), (Place::Existing((id2, _), cc2), s2)) => {
-                set_linked(mix_agent(mixs, *id1, *cc1)?, *s1, fid)?;
-                set_linked(mix_agent(mixs, *id2, *cc2)?, *s2, fid)?;
+                set_linked(mix_agent(mixs, *id1, *cc1, 862)?, *s1, fid, 860)?;
+                set_linked(mix_agent(mixs, *id2, *cc2, 870)?, *s2, fid, 868)?;
                 fid += 1;
             }
             Tr::Linked((Place::Fresh(_, id), s1), (Place::Existing((eid, _), cc_id), s2))
             | Tr::Linked((Place::Existing((eid, _), cc_id), s2), (Place::Fresh(_, id), s1)) => {
-                set_fresh_port(&mut fr, *id, *s1, fid)?;
-                set_linked(mix_agent(mixs, *eid, *cc_id)?, *s2, fid)?;
+                set_fresh_port(&mut fr, *id, *s1, fid, 882)?;
+                set_linked(mix_agent(mixs, *eid, *cc_id, 890)?, *s2, fid, 888)?;
                 fid += 1;
             }
             Tr::Linked((Place::Fresh(_, id1), s1), (Place::Fresh(_, id2), s2)) => {
-                set_fresh_port(&mut fr, *id1, *s1, fid)?;
-                set_fresh_port(&mut fr, *id2, *s2, fid)?;
+                set_fresh_port(&mut fr, *id1, *s1, fid, 899)?;
+                set_fresh_port(&mut fr, *id2, *s2, fid, 904)?;
                 fid += 1;
             }
         }
@@ -1035,13 +1047,13 @@ fn add_negative_transformations(sigs: &Signatures, mixs: &mut [AgentMap], transf
             | Tr::PositiveInternalized(..)
             | Tr::Linked((Place::Fresh(..), _), _)
             | Tr::Linked(_, (Place::Fresh(..), _))
-            | Tr::Freed((Place::Fresh(..), _)) => return Err(assert_failure("term/pattern_compiler.ml", 921)),
+            | Tr::Freed((Place::Fresh(..), _)) => return Err(pc_assert(921, 8)),
             Tr::NegativeWhatEver(_)
             | Tr::NegativeInternalized((Place::Existing(..), _))
             | Tr::Linked((Place::Existing(..), _), (Place::Existing(..), _))
             | Tr::Freed((Place::Existing(..), _)) => {}
             Tr::Agent(Place::Existing((id, _), cc_id)) => {
-                let ag = mix_agent(mixs, *id, *cc_id)?;
+                let ag = mix_agent(mixs, *id, *cc_id, 933)?;
                 let e = lkappa::agent_to_erased(sigs, ag)?;
                 *ag = e;
             }

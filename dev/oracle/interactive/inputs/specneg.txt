@@ -1,0 +1,2 @@
+$SPECIES_OF A(x[1]),B(y[1]) [true] > "sp.ka"; $UPDATE 'neg' -1;
+$PRINT "E=".[E];

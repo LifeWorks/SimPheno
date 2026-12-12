@@ -1,0 +1,126 @@
+# name | stdin file (in inputs/, or /dev/null) | setup command run in the work dir (or empty) | KaSim arguments
+tok_run_eof|run_eof.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_run_noargs|run_noargs.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_quit_only|quit_only.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_partial|partial.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_synerr|synerr.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_malformed|malformed.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_newpat|newpat.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_teq|teq.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_mods|mods.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_mods2|mods2.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_link|link.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_species|species.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_tok|tok.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_counters|counters.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_multiline|multiline.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_badexpr|badexpr.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_stopnow|stopnow.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_stopfile|stopfile.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_cflow|cflow.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+tok_long|long.txt||tok.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_run_eof|run_eof.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_run_noargs|run_noargs.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_quit_only|quit_only.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_partial|partial.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_synerr|synerr.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_malformed|malformed.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_newpat|newpat.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_teq|teq.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_mods|mods.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_mods2|mods2.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_link|link.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_species|species.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_tok|tok.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_counters|counters.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_multiline|multiline.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_badexpr|badexpr.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_stopnow|stopnow.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_stopfile|stopfile.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_cflow|cflow.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_long|long.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+v3_v3a|v3a.txt||v3.ka -syntax 3 -mode interactive -seed 9 -d out -l 100 -p 1
+v3_v3b|v3b.txt||v3.ka -syntax 3 -mode interactive -seed 9 -d out -l 100 -p 1
+v3_v3c|v3c.txt||v3.ka -syntax 3 -mode interactive -seed 9 -d out -l 100 -p 1
+v3x_v3a|v3a.txt||v3.ka -mode interactive -seed 9 -d out -l 100 -p 1
+v3x_v3b|v3b.txt||v3.ka -mode interactive -seed 9 -d out -l 100 -p 1
+tok_newpat2|newpat2.txt||tok.ka -mode interactive -seed 5 -d out -l 100 -p 1
+tok_vars|vars.txt||tok.ka -mode interactive -seed 5 -d out -l 100 -p 1
+cflow_story|story.txt||abc-cflow.ka -mode interactive -seed 5 -d out -p 1
+tok_nolimit|nolimit.txt||tok.ka -mode interactive -seed 5 -d out -p 0.5
+tok_debug|mods2.txt||tok.ka -mode interactive -seed 5 -d out -l 30 -p 1 --debug
+tok_default|mods2.txt||tok.ka -seed 5 -d out -l 30 -p 1
+tok_default_noinput|/dev/null||tok.ka -seed 5 -d out -l 30 -p 1
+tok_exists_y|yes.txt|mkdir out; echo x > out/data.csv|tok.ka -seed 5 -d out -l 30 -p 1
+tok_exists_yi|yes.txt|mkdir out; echo x > out/data.csv|tok.ka -mode interactive -seed 5 -d out -l 30 -p 1
+tok_exists_n|no.txt|mkdir out; echo x > out/data.csv|tok.ka -mode interactive -seed 5 -d out -l 30 -p 1
+tok_trace|cflow.txt||tok.ka -mode interactive -seed 5 -d out -l 30 -p 1 -trace tr.json
+tok4_add|addT.txt||tokens4.ka -mode interactive -seed 3 -d out -p 1
+tok4_add0|addT0.txt||tokens4.ka -mode interactive -seed 3 -d out -p 1
+tok4_ub21|ub21.txt||tokens4.ka -mode interactive -seed 42 -d out -p 1
+abc_mods|mods.txt||abc.ka -mode interactive -seed 11 -d out -l 500 -p 2
+abc_batch_stdin|mods.txt||abc.ka -mode batch -seed 11 -d out -l 50 -p 2
+m_newpats|envbug.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+m_bond|envbug2.txt||m.ka -mode interactive -seed 7 -d out -l 1000 -p 5
+# snapshot-on-exception: interventions after a failing step / MODIFY (the graph record from before the step)
+neg_edges_afterr_e|afterr_e.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_snap|afterr_snap.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_add|afterr_add.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_del|afterr_del.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_upd|afterr_upd.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_apply|afterr_apply.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_run|afterr_run.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_track|afterr_track.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_edges_afterr_eof|afterr_eof.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_e|afterr_e.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_snap|afterr_snap.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_add|afterr_add.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_del|afterr_del.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_upd|afterr_upd.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_apply|afterr_apply.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_run|afterr_run.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_track|afterr_track.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_afterr_eof|afterr_eof.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_e|afterr_e.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_snap|afterr_snap.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_add|afterr_add.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_del|afterr_del.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_upd|afterr_upd.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_apply|afterr_apply.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_run|afterr_run.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_track|afterr_track.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_afterr_eof|afterr_eof.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_e|afterr_e.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_snap|afterr_snap.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_add|afterr_add.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_del|afterr_del.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_upd|afterr_upd.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_apply|afterr_apply.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_run|afterr_run.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_track|afterr_track.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_afterr_eof|afterr_eof.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track0_afterr_e|afterr_e.txt||neg_track0.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track0_afterr_snap|afterr_snap.txt||neg_track0.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track0_afterr_track|afterr_track.txt||neg_track0.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track0_afterr_eof|afterr_eof.txt||neg_track0.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_init_afterr|afterr_e.txt||neg_init.ka -mode interactive -seed 42 -d out -p 1
+neg_edges_modneg|modneg.txt||neg_edges.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_tokens_modneg|modneg.txt||neg_tokens.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_track_modneg|modneg.txt||neg_track.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_unary_modneg|modneg.txt||neg_unary.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_trackneg|trackneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_trackneg_tr|trackneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_trackneg2|trackneg2.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_trackneg2_tr|trackneg2.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_specneg|specneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_specneg_tr|specneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_addneg|addneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_addneg_tr|addneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_untrackneg|untrackneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_untrackneg_tr|untrackneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_updtrackneg|updtrackneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_updtrackneg_tr|updtrackneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_unspecneg|unspecneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_unspecneg_tr|unspecneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json
+neg_mod_runneg|runneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1
+neg_mod_runneg_tr|runneg.txt||neg_mod.ka -mode interactive -seed 42 -d out -p 1 -trace tr.json

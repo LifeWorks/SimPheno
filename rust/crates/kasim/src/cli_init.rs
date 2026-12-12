@@ -33,6 +33,8 @@ pub enum Failure {
     Exn(String),
     /// `exit code` after printing this to stderr (and that to stdout)
     Exit(i32, String, String),
+    /// `Sys.Break` (`SIGINT`)
+    Break,
 }
 
 impl From<KappaError> for Failure {
@@ -46,6 +48,7 @@ impl From<crate::kappa_files::FileError> for Failure {
         match e {
             crate::kappa_files::FileError::Sys(m) => Failure::Exn(format!("Sys_error({})", ocaml_string(&m))),
             crate::kappa_files::FileError::Unix(m) => Failure::Exit(2, m, String::new()),
+            crate::kappa_files::FileError::Exn(m) => Failure::Exn(m),
         }
     }
 }

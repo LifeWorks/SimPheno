@@ -1,0 +1,5 @@
+$RUN [E] > 200;
+$PRINT "Ax_bound ".|A(x[_])|;
+$PRINT "By_free ".|B(y[.])|;
+$PRINT "Ax_bound ".|A(x[_])| ;
+$ADD 2 A(x[1]),B(y[1]);

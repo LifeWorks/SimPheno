@@ -1,0 +1,4 @@
+%agent: A()
+%init: 1 A()
+A() -> A() @ 1
+%mod: [true] do $PRINT "x" > "p_".[E].".txt"; $SNAPSHOT "f.ka"; repeat [true]

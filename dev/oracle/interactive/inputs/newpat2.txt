@@ -1,0 +1,6 @@
+$PRINT "a ".|A(x{u},l[_])|;
+$PRINT "b ".|A(x{u},l[_])|;
+$RUN |A(x{p},l[_])| > 15;
+$PRINT "c ".|A(x{p},l[_])|.|A(x{u},l[_])|;
+$RUN [E] > 900;
+$PRINT "d ".|A(x{p},l[_])|;

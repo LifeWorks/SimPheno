@@ -1,0 +1,3 @@
+%agent: C(c{u p})
+%obs: 'Cp' |C(c{u})-|
+%init: 10 C(c{u})

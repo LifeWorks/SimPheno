@@ -99,3 +99,11 @@ identical, uuid values and durations masked.
 
 A subset of the integration comparison (a few seconds) run by
 `cargo test`; skipped without the OCaml build or with `KAPPA_SKIP_ORACLE`.
+
+## Interactive sessions and `KaSimAgent` (Phase 6a)
+
+`dev/oracle/interactive_compare.sh` (scripted `-mode interactive` and
+default-mode sessions) and `dev/oracle/agent_compare.sh` (the Rust
+`KaSimAgent` against OCaml's, directly, through `KappaSwitchman`, and
+`tests/kappy`) are described in [AGENT.md](AGENT.md), with what depends on
+timing in OCaml itself and what is not identical.

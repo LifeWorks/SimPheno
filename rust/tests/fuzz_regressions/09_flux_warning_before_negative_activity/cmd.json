@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "598611875", "-u", "time", "-l", "0", "-syntax", "3"],
+ "note": "flux ($FLUX, probability) on: the event of an inf-rate rule updates its activity (inf/inf: 'An infinite (or NaN) activity variation has been ignored' warning), then a rule with a negative rate raises (UB-21's 'index out of bounds'). OCaml emits the warning from inside update_outdated_activities before the exception escapes; Rust collected the warnings and lost them on the error. Fuzz case614726."}

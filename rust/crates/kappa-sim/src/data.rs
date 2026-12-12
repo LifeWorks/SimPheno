@@ -180,6 +180,38 @@ impl CounterWarning {
 /// The output callback (`Outputs.go`).
 pub type Outputs<'a> = dyn FnMut(Data) + 'a;
 
+thread_local! {
+    /// An exception escaping `Outputs.go` (a file that cannot be opened,
+    /// `assert false` in `Outputs.plot_now`), set by the output callback.
+    static OUTPUT_ERROR: RefCell<Option<KappaError>> = const { RefCell::new(None) };
+}
+
+/// Called by the output callback when OCaml's `Outputs.go` raises `e`.
+pub fn raise_output_error(e: KappaError) {
+    OUTPUT_ERROR.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            *c = Some(e);
+        }
+    });
+}
+
+/// Forgets a pending output error (the caller reported it itself).
+pub fn clear_output_error() {
+    OUTPUT_ERROR.with(|c| *c.borrow_mut() = None);
+}
+
+/// `outputs d` for an output that can fail: the exception escapes at the
+/// call site, as in OCaml (the rest of the effect list, the event and its
+/// lockstep line are not done).
+pub fn emit(outputs: &mut Outputs, d: Data) -> KResult<()> {
+    outputs(d);
+    match OUTPUT_ERROR.with(|c| c.borrow_mut().take()) {
+        None => Ok(()),
+        Some(e) => Err(e),
+    }
+}
+
 type LinkKey = ((i64, i64), i64);
 
 struct LinkPack {

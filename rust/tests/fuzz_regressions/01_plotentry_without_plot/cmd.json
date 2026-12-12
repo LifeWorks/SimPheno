@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "939413774", "-u", "time", "-l", "0", "-initial", "2.5", "-syntax", "3"],
+ "note": "$PLOTENTRY without observables: OCaml dies on `assert false` in Outputs.plot_now (UB-23); Rust printed a Sys_error instead of the Assert_failure text."}

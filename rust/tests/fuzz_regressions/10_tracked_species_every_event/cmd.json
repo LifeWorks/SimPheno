@@ -1,0 +1,1 @@
+{"args": ["-mode", "batch", "-seed", "7", "-u", "event", "-l", "30000", "-syntax", "4"], "note": "a `$SPECIES_OF` added at every event: each addition used to copy the whole tracked list (quadratic; fuzz case617325 ran 120 s where OCaml took 2.6 s); 20000 entries, 287757 species lines in OCaml's list order (newest first)"}

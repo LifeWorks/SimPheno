@@ -1,0 +1,4 @@
+$RUN [E] > 5;
+$UPDATE 'neg' -1;
+$PRINT "E=".[E];
+$SNAPSHOT "s.ka";

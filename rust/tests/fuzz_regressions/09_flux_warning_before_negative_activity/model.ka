@@ -1,0 +1,7 @@
+%agent: C(b~s0~s1, z, r~p~ph~x_1)
+%agent: D(l, a)
+'r5' D(l,a) -> C(b~s1,z,r~p) @ inf
+'r6' C(b,z,r~p),D(l) -> C(b,z,r~ph) @ (-19)
+%obs: 'o1' |C(z),D(l,a)|
+%init: 15 D(l,a)
+%mod: alarm 3 do $PRINT <'o1'>; $FLUX "snap.html" [true] repeat [true]

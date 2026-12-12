@@ -123,7 +123,9 @@ fn fill(env: &Model, graph: &Graph, counter: &mut Counter, outputs: &mut Outputs
         match observables_values(env, graph, c, Some(time)) {
             Ok(cand) => {
                 if cand.len() > 1 {
-                    outputs(Data::Plot(cand))
+                    if let Err(e) = crate::data::emit(outputs, Data::Plot(cand)) {
+                        err = Some(e)
+                    }
                 }
             }
             Err(e) => err = Some(e),
@@ -256,7 +258,7 @@ impl<'m> Sim<'m> {
                 if !pexpr.is_empty() {
                     let file = print_expr_val(&self.graph, &self.counter, pexpr)?;
                     let s = self.graph.snapshot(dm, false, env, &self.counter)?;
-                    outputs(Data::Snapshot(file, s));
+                    crate::data::emit(outputs, Data::Snapshot(file, s))?;
                 }
                 Ok((true, extra))
             }
@@ -267,12 +269,12 @@ impl<'m> Sim<'m> {
                     Some(print_expr_val(&self.graph, &self.counter, pe_file)?)
                 };
                 let line = print_expr_val(&self.graph, &self.counter, pe_expr)?;
-                outputs(Data::Print(file, line));
+                crate::data::emit(outputs, Data::Print(file, line))?;
                 Ok((false, extra))
             }
             Modification::PlotEntry => {
                 let v = observables_values(env, &self.graph, &self.counter, None)?;
-                outputs(Data::Plot(v));
+                crate::data::emit(outputs, Data::Plot(v))?;
                 Ok((false, extra))
             }
             Modification::Snapshot(raw, pexpr) => {
@@ -282,7 +284,7 @@ impl<'m> Sim<'m> {
                     print_expr_val(&self.graph, &self.counter, pexpr)?
                 };
                 let s = self.graph.snapshot(dm, *raw, env, &self.counter)?;
-                outputs(Data::Snapshot(file, s));
+                crate::data::emit(outputs, Data::Snapshot(file, s))?;
                 Ok((false, extra))
             }
             Modification::Cflow(name, cc, tests) => {
@@ -303,11 +305,11 @@ impl<'m> Sim<'m> {
                         ocaml_compat::ostr::of_bytes(&f.take_buffer())
                     }
                 };
-                self.graph.add_tracked(outputs, cc, &name, tests);
+                self.graph.add_tracked(outputs, cc, &name, tests)?;
                 Ok((false, extra))
             }
             Modification::CflowOff(name, cc) => {
-                self.graph.remove_tracked(cc, name.as_deref());
+                self.graph.remove_tracked(cc, name.as_deref())?;
                 Ok((false, extra))
             }
             Modification::SpeciesOff(fname) => {
@@ -329,7 +331,7 @@ impl<'m> Sim<'m> {
                 let (these, others): (Vec<_>, Vec<_>) = self.state.flux.drain(..).partition(|(name, _)| *name == file);
                 for (name, mut x) in these {
                     x.stop();
-                    outputs(Data::Din(name, x, self.counter.current_time()));
+                    crate::data::emit(outputs, Data::Din(name, x, self.counter.current_time()))?;
                 }
                 self.state.flux = others;
                 Ok((false, extra))
@@ -393,6 +395,27 @@ impl<'m> Sim<'m> {
                 is_alarm = false;
                 list = tail;
             }
+        }
+    }
+
+    /// `do_modifications ~debug_mode ~outputs env counter graph state
+    /// list` (interventions typed at KaSim's toplevel or sent to the
+    /// simulation agent): whether the simulation must stop
+    pub fn do_modifications(&mut self, outputs: &mut Outputs, list: &[Modification]) -> KResult<bool> {
+        let mut stop = false;
+        let mut extra = Vec::new();
+        for effect in list {
+            if stop {
+                break;
+            }
+            let (s, e) = self.do_modification(outputs, extra, effect)?;
+            stop = s;
+            extra = e;
+        }
+        if stop {
+            Ok(true)
+        } else {
+            Ok(self.perturbate(outputs, false, false, extra)?.0)
         }
     }
 
@@ -483,11 +506,15 @@ impl<'m> Sim<'m> {
                             }
                         }
                     };
-                    self.graph.update_outdated_activities(&mut register, env, &self.counter, force_tested)?
+                    self.graph.update_outdated_activities(&mut register, env, &self.counter, force_tested)
                 };
+                // OCaml emits each warning from inside the callback: those
+                // of the rules updated before a failing one (e.g. a negative
+                // activity) are out when the exception escapes
                 for w in warnings.drain(..) {
                     outputs(w);
                 }
+                let extra_pert = extra_pert?;
                 if let Some(e) = err {
                     return Err(e);
                 }
@@ -635,7 +662,7 @@ impl<'m> Sim<'m> {
             } else {
                 if self.dump_if_deadlocked {
                     let s = self.graph.snapshot(self.debug_mode, false, env, &self.counter)?;
-                    outputs(Data::Snapshot("deadlock.ka".into(), s));
+                    crate::data::emit(outputs, Data::Snapshot("deadlock.ka".into(), s))?;
                 }
                 outputs(Data::CounterWarning(CounterWarning::Deadlock(activity)));
                 true
@@ -680,7 +707,7 @@ impl<'m> Sim<'m> {
         for (name, e) in &mut self.state.flux {
             outputs(warning(None, &format!("Tracking DIN into \"{name}\" was not stopped before end of simulation")));
             e.stop();
-            outputs(Data::Din(name.clone(), e.clone(), self.counter.current_time()));
+            crate::data::emit(outputs, Data::Din(name.clone(), e.clone(), self.counter.current_time()))?;
         }
         Ok(())
     }
@@ -702,10 +729,54 @@ pub fn build_initial_state<'m>(
     max_consecutive_clash: i64,
     dump_if_deadlocked: bool,
 ) -> KResult<(Sim<'m>, bool)> {
-    let mut graph = Graph::empty(outputs, with_trace, random_state, env, &counter)?;
+    build_initial_state_or_back(
+        outputs,
+        debug_mode,
+        counter,
+        env,
+        with_trace,
+        with_delta_activities,
+        random_state,
+        init_l,
+        max_consecutive_clash,
+        dump_if_deadlocked,
+    )
+    .map_err(|b| b.0)
+}
+
+/// the error of [`build_initial_state_or_back`], with the counter and the
+/// random state as the build left them
+pub type BuildFailure = (KappaError, Counter, RandomState);
+
+/// [`build_initial_state`] that gives back, when it raises, the counter
+/// and the random state as it left them (OCaml's are imperative and
+/// shared with the caller)
+#[allow(clippy::too_many_arguments)]
+pub fn build_initial_state_or_back<'m>(
+    outputs: &mut Outputs,
+    debug_mode: bool,
+    counter: Counter,
+    env: &'m Model,
+    with_trace: bool,
+    with_delta_activities: bool,
+    random_state: RandomState,
+    init_l: &[(PAlgExpr, ElementaryRule)],
+    max_consecutive_clash: i64,
+    dump_if_deadlocked: bool,
+) -> Result<(Sim<'m>, bool), Box<BuildFailure>> {
+    let rs0 = random_state.clone();
+    let mut graph = match Graph::empty(outputs, with_trace, random_state, env, &counter) {
+        Ok(g) => g,
+        Err(e) => return Err(Box::new((e, counter, rs0))),
+    };
     graph.debug_mode = debug_mode;
-    let state = State::empty(with_delta_activities, &counter, env)?;
+    let state = match State::empty(with_delta_activities, &counter, env) {
+        Ok(s) => s,
+        Err(e) => return Err(Box::new((e, counter, graph.imp.random_state))),
+    };
     let mut sim = Sim { env, debug_mode, max_consecutive_clash, dump_if_deadlocked, graph, state, counter };
-    let stop = sim.initialize(outputs, init_l)?;
-    Ok((sim, stop))
+    match sim.initialize(outputs, init_l) {
+        Ok(stop) => Ok((sim, stop)),
+        Err(e) => Err(Box::new((e, sim.counter, sim.graph.imp.random_state))),
+    }
 }

@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "1", "-l", "10", "-syntax", "4"],
+ "note": "syntax errors quoting a name (\"Illegal definition of variable '...'\", \"Malformed agent '...'\") encoded the one-char-per-byte name as UTF-8 again (found by oracle_parse after the corpus grew)."}

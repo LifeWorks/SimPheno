@@ -27,7 +27,7 @@ use crate::expr_interpreter::{self, Getters};
 use crate::instances::Instances;
 use crate::lockstep;
 use crate::roots::ModCcsCache;
-use kappa_ds::error::{assert_failure, get, KResult, KappaError};
+use kappa_ds::error::{get, KResult, KappaError};
 use kappa_ds::loc::Loc;
 use kappa_ds::map::Map;
 use kappa_ds::nbr::Nbr;
@@ -49,12 +49,29 @@ use ocaml_compat::format::{Arg, Formatter};
 use ocaml_compat::int63;
 use ocaml_compat::lockstep::{rng_fingerprint, Hasher};
 use ocaml_compat::random::{RandomError, State};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
-const ML: &str = "generic_rule_interpreter.ml";
+/// The `Assert_failure` of the `assert` at `line` of
+/// `core/simulation/generic_rule_interpreter.ml`, as `Printexc.to_string`
+/// prints it
+fn gri_assert(line: u32) -> KappaError {
+    let col = match line {
+        645 => 27,
+        1056 | 1107 | 1165 => 15,
+        1199 => 31,
+        1240 => 16,
+        1311 => 18,
+        _ => 13,
+    };
+    kappa_ds::error::ocaml_assert_failure("core/simulation/generic_rule_interpreter.ml", line, col, col + 6)
+}
 
 /// `(name, patterns, tests)` registered on a pattern (`$TRACK`, `$SPECIES`)
 pub type TrackedEntry = (String, Vec<Id>, Vec<Vec<Test<Place>>>);
+/// An OCaml list of [`TrackedEntry`] (head first): a deque, so that a
+/// model adding one at every event (`repeat` of `$TRACK`/`$SPECIES_OF`)
+/// stays linear, as in OCaml
+pub type TrackedList = VecDeque<TrackedEntry>;
 
 /// `Format.printf fmt args` (debug mode prints)
 pub(crate) fn debug_out(fmt: &str, args: &mut [Arg<'_>]) {
@@ -123,8 +140,8 @@ pub struct Imp {
     pub activities: RandomTree,
     pub random_state: State,
     /// `Pattern.ObsMap` of currently tracked ccs
-    pub story_machinery: Option<Vec<Vec<TrackedEntry>>>,
-    pub species: Vec<Vec<TrackedEntry>>,
+    pub story_machinery: Option<Vec<TrackedList>>,
+    pub species: Vec<TrackedList>,
     /// set of graph ccs whose connectivity changed
     pub changed_connectivity: ModCcsCache,
 }
@@ -140,6 +157,9 @@ pub struct Picked {
 
 /// `instance = bool * int * (...) option`: is unary, rule id, instance
 pub type Instance = (bool, usize, Option<Picked>);
+
+/// the instances of a rule kept without rectangular approximation
+pub type RuleMatchings = Vec<(Matching, Vec<usize>)>;
 
 /// `result` (without the state, which [`Graph`] holds)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +186,40 @@ pub struct Graph {
     /// the `~debug_mode` of `update_outdated_activities`, `adjust_*` (for
     /// `store_activity`), constant in a run
     pub debug_mode: bool,
+    /// what is needed to go back to the record an operation started from
+    pub journal: Journal,
+}
+
+/// When an exception escapes an operation (a simulation step, an
+/// intervention, a pause criteria), OCaml's callers go on with the graph
+/// *record* the operation started from (`Rule_interpreter.t` is a record
+/// that operations copy with `{ state with ... }`). Of that record:
+/// - the imperative parts (`imp`: instances, activity tree, tokens,
+///   variables, random state, tracked patterns) carry the updates made
+///   before the exception;
+/// - the functional fields (`matchings_of_rule`, `unary_candidates`,
+///   `nb_rectangular_instances_by_cc`, `outdated_elements`) are those of
+///   before;
+/// - `edges` is outdated (`tables = None`: every later use fails on
+///   `assert false`) once an `Edges` mutation was applied to it;
+/// - `outdated` is set if the operation set it on that record itself (the
+///   tracking functions do, before copying it).
+///
+/// The Rust graph is updated in place: [`Graph::checkpoint`] starts
+/// recording the old values of the functional fields (the first one of
+/// each key), [`Graph::commit`] forgets them and [`Graph::rollback`] makes
+/// the graph OCaml's record again.
+#[derive(Debug, Clone, Default)]
+pub struct Journal {
+    active: bool,
+    /// the operation has not copied the record yet
+    fresh: bool,
+    outdated: bool,
+    outdated_elements: DepSet,
+    edges_writes: u64,
+    matchings_of_rule: BTreeMap<usize, Option<RuleMatchings>>,
+    unary_candidates: BTreeMap<usize, Option<Vec<Picked>>>,
+    nb_rectangular_instances_by_cc: BTreeMap<usize, Option<ValMap>>,
 }
 
 /// The `store` callback of `update_outdated_activities`:
@@ -202,17 +256,20 @@ fn rule_of(env: &Model, i: usize) -> KResult<&ElementaryRule> {
     get(&env.rules, i)
 }
 
-fn obs_get(m: &[Vec<TrackedEntry>], id: Id) -> Vec<TrackedEntry> {
-    m.get(id).cloned().unwrap_or_default()
+/// `Pattern.ObsMap.get` (a missing slot is `[]`), in list order
+fn obs_get(m: &[TrackedList], id: Id) -> impl Iterator<Item = &TrackedEntry> {
+    m.get(id).into_iter().flatten()
 }
 
-fn obs_set(m: &mut Vec<Vec<TrackedEntry>>, id: Id, v: Vec<TrackedEntry>) {
+/// `Pattern.ObsMap.get`/`set` of one slot, in place (`get` of a missing
+/// slot is `[]`, `set` grows the map)
+fn obs_slot(m: &mut Vec<TrackedList>, id: Id) -> &mut TrackedList {
     if id >= m.len() {
         let n = m.len();
         let n2 = (n + 1).max(2 * n).max(id + 1);
-        m.resize(n2, Vec::new());
+        m.resize(n2, VecDeque::new());
     }
-    m[id] = v;
+    &mut m[id]
 }
 
 /// `Matching.Agent.concretize` for a place of `rule.inserted`
@@ -328,6 +385,106 @@ impl Graph {
     // Expressions
     // ------------------------------------------------------------------
 
+    /// Start recording what OCaml keeps if the coming operation raises
+    /// (see [`Journal`])
+    pub fn checkpoint(&mut self) {
+        let j = &mut self.journal;
+        j.active = true;
+        j.fresh = true;
+        j.outdated = self.outdated;
+        j.outdated_elements = self.outdated_elements.clone();
+        j.edges_writes = self.edges.writes();
+        j.matchings_of_rule.clear();
+        j.unary_candidates.clear();
+        j.nb_rectangular_instances_by_cc.clear();
+    }
+
+    /// The operation went through: forget the record
+    pub fn commit(&mut self) {
+        let j = &mut self.journal;
+        if j.active {
+            j.active = false;
+            j.outdated_elements = DepSet::default();
+            j.matchings_of_rule.clear();
+            j.unary_candidates.clear();
+            j.nb_rectangular_instances_by_cc.clear();
+        }
+    }
+
+    /// The operation raised: go back to the record it started from
+    pub fn rollback(&mut self) {
+        if !self.journal.active {
+            return;
+        }
+        let mut j = std::mem::take(&mut self.journal);
+        self.outdated = j.outdated;
+        self.outdated_elements = std::mem::take(&mut j.outdated_elements);
+        for (k, v) in std::mem::take(&mut j.matchings_of_rule) {
+            match v {
+                Some(v) => self.matchings_of_rule.insert(k, v),
+                None => self.matchings_of_rule.remove(&k),
+            };
+        }
+        for (k, v) in std::mem::take(&mut j.unary_candidates) {
+            match v {
+                Some(v) => self.unary_candidates.insert(k, v),
+                None => self.unary_candidates.remove(&k),
+            };
+        }
+        for (k, v) in std::mem::take(&mut j.nb_rectangular_instances_by_cc) {
+            match v {
+                Some(v) => self.nb_rectangular_instances_by_cc.insert(k, v),
+                None => self.nb_rectangular_instances_by_cc.remove(&k),
+            };
+        }
+        if self.edges.writes() != j.edges_writes {
+            self.edges.poison();
+        }
+    }
+
+    /// The operation makes a new record (`{ state with ... }`)
+    fn new_record(&mut self) {
+        self.journal.fresh = false;
+    }
+
+    /// `state.outdated <- true` followed by `{ state with outdated = false }`
+    fn outdate_and_copy(&mut self) {
+        if self.journal.active && self.journal.fresh {
+            self.journal.outdated = true;
+        }
+        self.journal.fresh = false;
+    }
+
+    fn set_matchings_of_rule(&mut self, k: usize, v: Option<Vec<(Matching, Vec<usize>)>>) {
+        let old = match v {
+            Some(v) => self.matchings_of_rule.insert(k, v),
+            None => self.matchings_of_rule.remove(&k),
+        };
+        if self.journal.active {
+            self.journal.matchings_of_rule.entry(k).or_insert(old);
+        }
+    }
+
+    fn set_unary_candidates(&mut self, k: usize, v: Option<Vec<Picked>>) {
+        let old = match v {
+            Some(v) => self.unary_candidates.insert(k, v),
+            None => self.unary_candidates.remove(&k),
+        };
+        if self.journal.active {
+            self.journal.unary_candidates.entry(k).or_insert(old);
+        }
+    }
+
+    fn set_nb_rectangular_instances_by_cc(&mut self, k: usize, v: Option<ValMap>) {
+        let old = match v {
+            Some(v) => self.nb_rectangular_instances_by_cc.insert(k, v),
+            None => self.nb_rectangular_instances_by_cc.remove(&k),
+        };
+        if self.journal.active {
+            self.journal.nb_rectangular_instances_by_cc.entry(k).or_insert(old);
+        }
+    }
+
     fn sum_instances_numbers(&self, l: &[Vec<Id>]) -> i64 {
         l.iter().fold(0, |ac, x| int63::add(ac, self.imp.instances.number_of_instances(x)))
     }
@@ -336,7 +493,7 @@ impl Graph {
     /// `Counter.fake_time`)
     pub fn value_alg_at(&self, counter: &Counter, time: Option<f64>, alg: &PAlgExpr) -> KResult<Nbr> {
         if self.outdated {
-            return Err(assert_failure(ML, 94));
+            return Err(gri_assert(94));
         }
         let ga = |i: usize| -> KResult<PAlgExpr> { Ok(AlgExpr::Const(*get(&self.imp.variables_cache, i)?)) };
         let gm = |p: &[Vec<Id>]| -> KResult<Nbr> { Ok(Nbr::I(self.sum_instances_numbers(p))) };
@@ -352,7 +509,7 @@ impl Graph {
     /// `value_bool counter state expr`
     pub fn value_bool(&self, counter: &Counter, expr: &PBoolExpr) -> KResult<bool> {
         if self.outdated {
-            return Err(assert_failure(ML, 85));
+            return Err(gri_assert(85));
         }
         let ga = |i: usize| -> KResult<PAlgExpr> { Ok(AlgExpr::Const(*get(&self.imp.variables_cache, i)?)) };
         let gm = |p: &[Vec<Id>]| -> KResult<Nbr> { Ok(Nbr::I(self.sum_instances_numbers(p))) };
@@ -431,8 +588,8 @@ impl Graph {
                 variables_cache: vec![Nbr::I(0); nb_algs],
                 tokens: vec![Nbr::I(0); env.tokens.size()],
                 random_state,
-                story_machinery: if with_trace { Some(domain.new_obs_map(|_| Vec::new())) } else { None },
-                species: domain.new_obs_map(|_| Vec::new()),
+                story_machinery: if with_trace { Some(domain.new_obs_map(|_| VecDeque::new())) } else { None },
+                species: domain.new_obs_map(|_| VecDeque::new()),
                 changed_connectivity: ModCcsCache::create(32),
             },
             outdated: false,
@@ -442,6 +599,7 @@ impl Graph {
             nb_rectangular_instances_by_cc: BTreeMap::new(),
             edges: Edges::empty(with_connected_components),
             outdated_elements: always_outdated,
+            journal: Journal::default(),
         };
         for i in 0..nb_algs {
             cand.recompute(env, counter, i)?;
@@ -566,7 +724,7 @@ impl Graph {
                 Some(path) => self.edges.is_valid_path(path)?,
                 None => match p.rev_roots.as_slice() {
                     [x, y] => self.edges.in_same_connected_component(*x, *y)?,
-                    _ => return Err(assert_failure(ML, 1311)),
+                    _ => return Err(gri_assert(1311)),
                 },
             }))
     }
@@ -683,11 +841,10 @@ impl Graph {
     /// order
     fn store_obs(&mut self, dm: bool, domain: &Env, new_obs: &ObsAcc) -> KResult<Vec<TrackedObs>> {
         let Some(tracked) = &self.imp.story_machinery else { return Ok(Vec::new()) };
-        let tracked = tracked.clone();
         let mut acc = Vec::new();
         let empty = Map::empty();
         for (pattern, (root, _)) in new_obs.obs_in_list_order() {
-            for (ev, patterns, tests) in obs_get(&tracked, *pattern) {
+            for (ev, patterns, tests) in obs_get(tracked, *pattern) {
                 let injs = all_injections(
                     dm,
                     Some((*pattern, *root)),
@@ -695,7 +852,7 @@ impl Graph {
                     &self.imp.instances,
                     domain,
                     &mut self.edges,
-                    &patterns,
+                    patterns,
                 )?;
                 for (inj, _) in injs {
                     let f = |p: &Place| p.concretize(dm, &inj, &empty);
@@ -732,7 +889,7 @@ impl Graph {
         let cevent = instantiation::concretize_event(&f, &rule.instantiations)?;
         let connectivity_tests = match path {
             None => Vec::new(),
-            Some(None) => return Err(assert_failure(ML, 644)),
+            Some(None) => return Err(gri_assert(645)),
             Some(Some(path)) => path_tests(path, &cevent.tests),
         };
         let mut side_effects_dst: Vec<(SAgent, usize)> = extra.iter().rev().copied().collect();
@@ -765,12 +922,12 @@ impl Graph {
                 let found = patterns.iter().any(|pid| compare_canonicals(*pid, *pattern).is_eq());
                 if found {
                     let spec = self.edges.species(dm, env.signatures(), *root)?;
-                    acc.push((fname, spec));
+                    acc.push((fname.clone(), spec));
                 }
             }
         }
         for (file, mixture) in acc.into_iter().rev() {
-            outputs(Data::Species(file, counter.current_time(), mixture));
+            crate::data::emit(outputs, Data::Species(file, counter.current_time(), mixture))?;
         }
         Ok(())
     }
@@ -790,7 +947,7 @@ impl Graph {
         rule: &ElementaryRule,
     ) -> KResult<()> {
         if self.outdated {
-            return Err(assert_failure(ML, 709));
+            return Err(gri_assert(709));
         }
         self.outdated = true;
         let domain = env.domain();
@@ -927,12 +1084,8 @@ impl Graph {
             }
         });
         let va = new_pack.total();
-        if va == 0 {
-            self.nb_rectangular_instances_by_cc.remove(&i);
-        } else {
-            self.nb_rectangular_instances_by_cc.insert(i, new_pack);
-        }
-        self.unary_candidates.remove(&i);
+        self.set_nb_rectangular_instances_by_cc(i, if va == 0 { None } else { Some(new_pack) });
+        self.set_unary_candidates(i, None);
         self.store_activity(store, env, counter, 2 * i + 1, rule.syntactic_rule, &unrate.0, int63::of_int64(va))
     }
 
@@ -958,7 +1111,7 @@ impl Graph {
                     let rule = rule_of(env, i)?;
                     let pattern_va = self.imp.instances.number_of_instances(&rule.connected_components);
                     self.store_activity(store, env, counter, 2 * i, rule.syntactic_rule, &rule.rate.0, pattern_va)?;
-                    self.matchings_of_rule.remove(&i);
+                    self.set_matchings_of_rule(i, None);
                 }
             }
         }
@@ -975,7 +1128,7 @@ impl Graph {
         known_perts: Vec<usize>,
     ) -> KResult<Vec<usize>> {
         if self.outdated {
-            return Err(assert_failure(ML, 939));
+            return Err(gri_assert(939));
         }
         let mut perts = known_perts;
         let deps = self.outdated_elements.clone();
@@ -987,6 +1140,7 @@ impl Graph {
             self.imp.changed_connectivity.reset();
         }
         self.outdated_elements = self.imp.precomputed.always_outdated.clone();
+        self.new_record();
         Ok(perts)
     }
 
@@ -995,6 +1149,7 @@ impl Graph {
         let v = self.value_alg(counter, expr)?;
         *self.imp.variables_overwrite.get_mut(i).ok_or_else(KappaError::index_out_of_bounds)? = Some(AlgExpr::Const(v));
         self.outdated_elements = self.outdated_elements.add(RevDep::Alg(i as i64));
+        self.new_record();
         Ok(())
     }
 
@@ -1015,6 +1170,7 @@ impl Graph {
             }
         }
         self.outdated_elements = rdeps;
+        self.new_record();
         Ok(())
     }
 
@@ -1052,9 +1208,12 @@ impl Graph {
     ) -> KResult<Outcome> {
         let Some(p) = instance else { return Ok(Outcome::Clash) };
         if self.outdated {
-            return Err(assert_failure(ML, 1056));
+            return Err(gri_assert(1056));
         }
-        let add_rule = |g: &mut Graph| g.outdated_elements = g.outdated_elements.add(RevDep::Rule(rule_id as i64));
+        let add_rule = |g: &mut Graph| {
+            g.outdated_elements = g.outdated_elements.add(RevDep::Rule(rule_id as i64));
+            g.new_record();
+        };
         if p.path.is_some() {
             add_rule(self);
             return self.transform_by_a_rule(dm, outputs, env, counter, ek, Some(p.path.as_ref()), rule, &p.inj);
@@ -1103,7 +1262,7 @@ impl Graph {
     ) -> KResult<Outcome> {
         let Some(p) = instance else { return Ok(Outcome::Clash) };
         if self.outdated {
-            return Err(assert_failure(ML, 1107));
+            return Err(gri_assert(1107));
         }
         if dm {
             let mut roots = |f: &mut Formatter| {
@@ -1181,7 +1340,7 @@ impl Graph {
             Outcome::Success => Ok(true),
             Outcome::Corrected | Outcome::Blocked | Outcome::Clash => {
                 if self.outdated {
-                    return Err(assert_failure(ML, 1165));
+                    return Err(gri_assert(1165));
                 }
                 let unary_rate = self.unary_filter(counter, rule)?;
                 let l = all_injections(
@@ -1202,7 +1361,7 @@ impl Graph {
                     match self.transform_by_a_rule(dm, outputs, env, counter, ek, None, rule, &h)? {
                         Outcome::Success => Ok(true),
                         Outcome::Blocked => Ok(false),
-                        Outcome::Clash | Outcome::Corrected => Err(assert_failure(ML, 1199)),
+                        Outcome::Clash | Outcome::Corrected => Err(gri_assert(1199)),
                     }
                 }
             }
@@ -1212,7 +1371,7 @@ impl Graph {
     /// `adjust_rule_instances ~debug_mode ~rule_id env counter state rule`
     fn adjust_rule_instances(&mut self, dm: bool, rule_id: usize, env: &Model, counter: &Counter, rule: &ElementaryRule) -> KResult<()> {
         if self.outdated {
-            return Err(assert_failure(ML, 1202));
+            return Err(gri_assert(1202));
         }
         let unary_rate = self.unary_filter(counter, rule)?;
         let matches = all_injections(
@@ -1225,7 +1384,8 @@ impl Graph {
             &rule.connected_components,
         )?;
         let act = matches.len() as i64;
-        self.matchings_of_rule.insert(rule_id, matches);
+        self.set_matchings_of_rule(rule_id, Some(matches));
+        self.new_record();
         self.store_activity(&mut |_, _, _| (), env, counter, 2 * rule_id, rule.syntactic_rule, &rule.rate.0, act)
     }
 
@@ -1240,7 +1400,7 @@ impl Graph {
         rule: &ElementaryRule,
     ) -> KResult<()> {
         if self.outdated {
-            return Err(assert_failure(ML, 1226));
+            return Err(gri_assert(1226));
         }
         let domain = env.domain();
         let max_distance = match &rule.unary_rate {
@@ -1275,12 +1435,9 @@ impl Graph {
         )?;
         cands.reverse();
         let len = cands.len() as i64;
-        if len == 0 {
-            self.unary_candidates.remove(&rule_id);
-        } else {
-            self.unary_candidates.insert(rule_id, cands);
-        }
-        let Some((unrate, _)) = &rule.unary_rate else { return Err(assert_failure(ML, 1240)) };
+        self.set_unary_candidates(rule_id, if len == 0 { None } else { Some(cands) });
+        self.new_record();
+        let Some((unrate, _)) = &rule.unary_rate else { return Err(gri_assert(1240)) };
         self.store_activity(&mut |_, _, _| (), env, counter, 2 * rule_id + 1, rule.syntactic_rule, &unrate.0, len)
     }
 
@@ -1357,7 +1514,13 @@ impl Graph {
     // ------------------------------------------------------------------
 
     /// `add_tracked ~outputs patterns name tests state`
-    pub fn add_tracked(&mut self, outputs: &mut Outputs, patterns: &[Id], name: &str, tests: &[Vec<Test<Place>>]) {
+    pub fn add_tracked(&mut self, outputs: &mut Outputs, patterns: &[Id], name: &str, tests: &[Vec<Test<Place>>]) -> KResult<()> {
+        if self.outdated {
+            return Err(gri_assert(1385));
+        }
+        if self.imp.story_machinery.is_some() {
+            self.outdate_and_copy();
+        }
         match &mut self.imp.story_machinery {
             None => outputs(crate::data::warning(
                 None,
@@ -1365,25 +1528,30 @@ impl Graph {
             )),
             Some(tp) => {
                 for &pattern in patterns {
-                    let mut acc = obs_get(tp, pattern);
-                    acc.insert(0, (name.to_string(), patterns.to_vec(), tests.to_vec()));
-                    obs_set(tp, pattern, acc);
+                    obs_slot(tp, pattern).push_front((name.to_string(), patterns.to_vec(), tests.to_vec()));
                 }
             }
         }
+        Ok(())
     }
 
     /// `remove_tracked patterns name state`
-    pub fn remove_tracked(&mut self, patterns: &[Id], name: Option<&str>) {
-        let Some(tp) = &mut self.imp.story_machinery else { return };
+    pub fn remove_tracked(&mut self, patterns: &[Id], name: Option<&str>) -> KResult<()> {
+        if self.outdated {
+            return Err(gri_assert(1401));
+        }
+        if self.imp.story_machinery.is_none() {
+            return Ok(());
+        }
+        self.outdate_and_copy();
+        let Some(tp) = &mut self.imp.story_machinery else { return Ok(()) };
         match name {
             None => {
                 let tester = |(_, el, _): &TrackedEntry| {
                     !patterns.iter().enumerate().fold(true, |b, (i, x)| b && el.get(i).is_some_and(|y| is_equal_canonicals(*x, *y)))
                 };
                 for &pattern in patterns {
-                    let acc: Vec<_> = obs_get(tp, pattern).into_iter().filter(|e| tester(e)).collect();
-                    obs_set(tp, pattern, acc);
+                    obs_slot(tp, pattern).retain(|e| tester(e));
                 }
             }
             Some(name) => {
@@ -1392,19 +1560,20 @@ impl Graph {
                 }
             }
         }
+        Ok(())
     }
 
     /// `add_tracked_species patterns name tests state`
     pub fn add_tracked_species(&mut self, patterns: &[Id], name: &str, tests: &[Vec<Test<Place>>]) {
+        self.outdate_and_copy();
         for &pattern in patterns {
-            let mut acc = obs_get(&self.imp.species, pattern);
-            acc.insert(0, (name.to_string(), patterns.to_vec(), tests.to_vec()));
-            obs_set(&mut self.imp.species, pattern, acc);
+            obs_slot(&mut self.imp.species, pattern).push_front((name.to_string(), patterns.to_vec(), tests.to_vec()));
         }
     }
 
     /// `remove_tracked_species name state`
     pub fn remove_tracked_species(&mut self, name: &str) {
+        self.outdate_and_copy();
         for l in self.imp.species.iter_mut() {
             l.retain(|(n, _, _)| n != name);
         }
@@ -1455,8 +1624,12 @@ impl Graph {
 
     /// `incorporate_extra_pattern ~debug_mode domain state pattern`
     pub fn incorporate_extra_pattern(&mut self, dm: bool, domain: &Env, pattern: Id) -> KResult<()> {
+        if self.outdated {
+            return Err(gri_assert(1251));
+        }
         let roots = matching::roots_of(dm, domain, &self.edges, pattern)?;
         self.imp.instances.incorporate_extra_pattern(pattern, roots);
+        self.new_record();
         Ok(())
     }
 }

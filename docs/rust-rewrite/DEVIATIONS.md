@@ -8,6 +8,7 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 | # | Area | Difference | Approved |
 |---|---|---|---|
 | DV-1 | `-make-sim` / `-load-sim` | Rust writes its own blob format instead of OCaml `Marshal` | user, 2026-12-09 |
+| DV-2 | `--version` (KaSim, KaSimAgent) | prints the Rust build's version string, not the OCaml build's | user, 2026-12-10 |
 
 ## DV-1: simulation blobs (`-make-sim` / `-load-sim`)
 
@@ -33,3 +34,24 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 - **Tests:** `simulation/marshal` (make-sim, then two load-sim runs with other
   seeds and `-var`): each Rust run must give the same lockstep trace and
   outputs as the corresponding OCaml run.
+
+## DV-2: version string (`--version` of KaSim and KaSimAgent)
+
+- **OCaml:** `KaSim --version` and `KaSimAgent --version` print
+  `Kappa Simulator: V`, where `V` is `Version.version_string`, set when dune
+  builds `core/version` by `git describe --always --dirty`
+  (`dev/get-git-version.ml`; `unkown` if that fails). The same `V` is
+  in KaSim's usage header (`KaSim V:`).
+- **Rust:** prints the same text, but `V` is computed when cargo builds the
+  `kasim` crate (`rust/crates/kasim/build.rs`, the same `git describe` and the
+  same fallback). The `KAPPA_VERSION` environment variable at build time
+  overrides it.
+- **Consequence:** the two binaries print the same version only when they
+  were built from the same tree state (dune caches its result, so an OCaml
+  build can be older than the tree), or when the Rust build sets
+  `KAPPA_VERSION` to the OCaml string. Nothing else depends on `V`.
+- **Rationale:** the version should identify the build that runs.
+- **Tests:** none compare `V`: the differential tests do not run
+  `--version`, and `rust/crates/kasim/tests/non_utf8.rs` masks `V` in the
+  usage header.
+

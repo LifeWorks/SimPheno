@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "1041566003", "-u", "event", "-l", "1", "-syntax", "4"],
+ "note": "$PLOTENTRY with no plot file raises in Outputs.go (UB-23) during an alarm perturbation: OCaml leaves the loop at once (no lockstep line for the iteration); Rust used to finish the iteration and report the error afterwards."}

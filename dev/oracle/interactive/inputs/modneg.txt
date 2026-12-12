@@ -1,0 +1,6 @@
+$PRINT "A=".|A()|;
+$ADD 2 A(); $UPDATE 'neg' -1;
+$PRINT "A=".|A()|;
+$SNAPSHOT "after.ka";
+$RUN [E] > 3;
+$QUIT;

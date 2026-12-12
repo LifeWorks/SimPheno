@@ -1,0 +1,3 @@
+$RUN [E] > 100;
+$UPDATE 'neg' 100;
+$RUN [E] > 200;

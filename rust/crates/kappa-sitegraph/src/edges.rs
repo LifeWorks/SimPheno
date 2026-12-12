@@ -229,6 +229,9 @@ pub struct Edges {
     missings: BTreeSet<(usize, usize)>,
     /// (top id, free ids in OCaml list order)
     free_id: (usize, VecDeque<usize>),
+    /// number of mutations so far (OCaml: each one makes the value it was
+    /// applied to outdated, see [`Edges::poison`])
+    writes: u64,
 }
 
 /// `Edges.stats`
@@ -240,19 +243,29 @@ pub struct Stats {
 /// `Edges.path`: `((agent, site), (agent, site))` steps.
 pub type Path = Vec<((Agent, usize), (Agent, usize))>;
 
-fn outdated() -> KappaError {
-    assert_failure("edges.ml", 0)
+/// The `assert false` of `match graph.tables with None -> assert false`
+/// in `core/siteGraphs/edges.ml` at `line` (the function that met an
+/// outdated graph)
+fn outdated(line: u32) -> KappaError {
+    kappa_ds::error::ocaml_assert_failure("core/siteGraphs/edges.ml", line, 12, 18)
 }
 
 fn oob() -> KappaError {
     KappaError::index_out_of_bounds()
 }
 
-fn missings_assert(m: &BTreeSet<(usize, usize)>) -> KResult<()> {
+/// An `assert` of `core/siteGraphs/edges.ml` (its text names the line and
+/// the column of the `assert` keyword)
+fn edges_assert(line: u32, col: u32) -> KappaError {
+    kappa_ds::error::ocaml_assert_failure("core/siteGraphs/edges.ml", line, col, col + 6)
+}
+
+/// `assert (Mods.Int2Set.is_empty graph.missings)` at `line`
+fn missings_assert(m: &BTreeSet<(usize, usize)>, line: u32) -> KResult<()> {
     if m.is_empty() {
         Ok(())
     } else {
-        Err(assert_failure("edges.ml", 1))
+        Err(edges_assert(line, 13))
     }
 }
 
@@ -269,12 +282,13 @@ impl Edges {
             }),
             missings: BTreeSet::new(),
             free_id: (0, VecDeque::new()),
+            writes: 0,
         }
     }
 
     /// `copy` (fresh caches)
     pub fn copy(&self) -> KResult<Edges> {
-        let t = self.tables.as_ref().ok_or_else(outdated)?;
+        let t = self.tables.as_ref().ok_or_else(|| outdated(224))?;
         Ok(Edges {
             tables: Some(Tables {
                 connect: t.connect.clone(),
@@ -285,17 +299,19 @@ impl Edges {
             }),
             missings: self.missings.clone(),
             free_id: self.free_id.clone(),
+            writes: 0,
         })
     }
 
-    fn tables(&self) -> KResult<&Tables> {
-        self.tables.as_ref().ok_or_else(outdated)
+    fn tables(&self, line: u32) -> KResult<&Tables> {
+        self.tables.as_ref().ok_or_else(|| outdated(line))
     }
 
     /// Run a mutation: the tables are taken out first (OCaml
     /// `graph.tables <- None`) and only put back on success.
-    fn mutate<R>(&mut self, f: impl FnOnce(&mut Tables) -> KResult<R>) -> KResult<R> {
-        let mut t = self.tables.take().ok_or_else(outdated)?;
+    fn mutate<R>(&mut self, line: u32, f: impl FnOnce(&mut Tables) -> KResult<R>) -> KResult<R> {
+        let mut t = self.tables.take().ok_or_else(|| outdated(line))?;
+        self.writes += 1;
         let r = f(&mut t)?;
         self.tables = Some(t);
         Ok(r)
@@ -306,6 +322,19 @@ impl Edges {
         self.tables.is_none()
     }
 
+    /// The number of mutations made so far
+    pub fn writes(&self) -> u64 {
+        self.writes
+    }
+
+    /// Make the graph outdated: OCaml's `Edges.t` value an operation
+    /// started from, once a mutation was applied to it (`graph.tables <-
+    /// None`), when that operation raised and the value is used again
+    /// (every later operation fails on `assert false`)
+    pub fn poison(&mut self) {
+        self.tables = None;
+    }
+
     /// `stats`
     pub fn stats(&self) -> Stats {
         Stats { nb_agents: self.free_id.0 as i64 - self.free_id.1.len() as i64 }
@@ -314,7 +343,8 @@ impl Edges {
     /// `add_agent ?id sigs ty graph`
     pub fn add_agent(&mut self, id: Option<usize>, sigs: &Signatures, ty: usize) -> KResult<usize> {
         let ar = sigs.arity(ty)?;
-        let mut tables = self.tables.take().ok_or_else(outdated)?;
+        let mut tables = self.tables.take().ok_or_else(|| outdated(254))?;
+        self.writes += 1;
         let (h, free_id) = match id {
             Some(id) => {
                 let (new_id, l) = &self.free_id;
@@ -361,7 +391,7 @@ impl Edges {
 
     /// `add_free ag s graph`
     pub fn add_free(&mut self, ag: usize, s: usize) -> KResult<()> {
-        self.mutate(|t| {
+        self.mutate(294, |t| {
             let slot = t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)?;
             *slot = None;
             Ok(())
@@ -372,7 +402,7 @@ impl Edges {
 
     /// `add_internal ag s i graph`
     pub fn add_internal(&mut self, ag: usize, s: usize, i: usize) -> KResult<()> {
-        self.mutate(|t| {
+        self.mutate(306, |t| {
             let slot = t.state.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)?;
             *slot = Some(i);
             Ok(())
@@ -382,7 +412,7 @@ impl Edges {
     /// `add_link (ag, ty) s (ag', ty') s' graph`: `Some (i, j)` means cc `j`
     /// is now merged into cc `i`.
     pub fn add_link(&mut self, (ag, ty): Agent, s: usize, (ag2, ty2): Agent, s2: usize) -> KResult<Option<(usize, usize)>> {
-        let out = self.mutate(|t| {
+        let out = self.mutate(314, |t| {
             *t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)? = Some(((ag2, ty2), s2));
             *t.connect.get_mut(ag2).and_then(|a| a.get_mut(s2)).ok_or_else(oob)? = Some(((ag, ty), s));
             match &mut t.connected_component {
@@ -406,7 +436,7 @@ impl Edges {
 
     /// `remove_agent ag graph`
     pub fn remove_agent(&mut self, ag: usize) -> KResult<()> {
-        self.mutate(|t| {
+        self.mutate(350, |t| {
             t.connect.set(ag, Vec::new());
             t.state.set(ag, Vec::new());
             t.sort.set(ag, None);
@@ -422,9 +452,9 @@ impl Edges {
 
     /// `remove_free ag s graph` (asserts the site is free)
     pub fn remove_free(&mut self, ag: usize, s: usize) -> KResult<()> {
-        self.mutate(|t| {
+        self.mutate(371, |t| {
             if t.connect.get(ag).get(s).ok_or_else(oob)?.is_some() {
-                return Err(assert_failure("edges.ml", 334));
+                return Err(edges_assert(374, 13));
             }
             Ok(())
         })?;
@@ -434,7 +464,7 @@ impl Edges {
 
     /// `get_internal ag s graph`
     pub fn get_internal(&self, ag: usize, s: usize) -> KResult<usize> {
-        let t = self.tables()?;
+        let t = self.tables(383)?;
         match t.state.get(ag).get(s).ok_or_else(oob)? {
             Some(i) => Ok(*i),
             None => Err(KappaError::Failure(format!(
@@ -445,12 +475,12 @@ impl Edges {
 
     /// `get_sites ag graph`
     pub fn get_sites(&self, ag: usize) -> KResult<usize> {
-        Ok(self.tables()?.state.get(ag).len())
+        Ok(self.tables(394)?.state.get(ag).len())
     }
 
     /// `get_sort ag graph`
     pub fn get_sort(&self, ag: usize) -> KResult<usize> {
-        match self.tables()?.sort.get(ag) {
+        match self.tables(401)?.sort.get(ag) {
             Some(ty) => Ok(*ty),
             None => Err(KappaError::Failure(format!("Agent {ag} has no type in the current graph."))),
         }
@@ -458,17 +488,17 @@ impl Edges {
 
     /// `remove_internal ag s graph`: the previous state
     pub fn remove_internal(&mut self, ag: usize, s: usize) -> KResult<usize> {
-        self.mutate(|t| {
+        self.mutate(411, |t| {
             let slot = t.state.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)?;
             let i = slot.take();
-            i.ok_or_else(|| assert_failure("edges.ml", 375))
+            i.ok_or_else(|| edges_assert(417, 14))
         })
     }
 
     /// `remove_link ag s ag' s' graph`: `Some (i, j)` means the "new" cc `j`
     /// was separated from cc `i`.
     pub fn remove_link(&mut self, ag: usize, s: usize, ag2: usize, s2: usize) -> KResult<Option<(usize, usize)>> {
-        let out = self.mutate(|t| {
+        let out = self.mutate(428, |t| {
             *t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)? = None;
             *t.connect.get_mut(ag2).and_then(|a| a.get_mut(s2)).ok_or_else(oob)? = None;
             match &mut t.connected_component {
@@ -483,12 +513,12 @@ impl Edges {
 
     /// `is_agent (ag, ty) graph`
     pub fn is_agent(&self, (ag, ty): Agent) -> KResult<bool> {
-        let t = self.tables()?;
-        missings_assert(&self.missings)?;
+        let t = self.tables(449)?;
+        missings_assert(&self.missings, 451)?;
         match t.sort.get(ag) {
             Some(ty2) => {
                 if ty != *ty2 {
-                    return Err(assert_failure("edges.ml", 405));
+                    return Err(edges_assert(454, 15));
                 }
                 Ok(true)
             }
@@ -498,31 +528,31 @@ impl Edges {
 
     /// `is_agent_id ag graph`
     pub fn is_agent_id(&self, ag: usize) -> KResult<bool> {
-        let t = self.tables()?;
-        missings_assert(&self.missings)?;
+        let t = self.tables(460)?;
+        missings_assert(&self.missings, 462)?;
         Ok(t.sort.get(ag).is_some())
     }
 
     /// `is_free ag s graph`
     pub fn is_free(&self, ag: usize, s: usize) -> KResult<bool> {
-        let t = self.tables()?;
-        missings_assert(&self.missings)?;
+        let t = self.tables(467)?;
+        missings_assert(&self.missings, 469)?;
         let a = t.connect.get(ag);
         Ok(!a.is_empty() && a.get(s).ok_or_else(oob)?.is_none())
     }
 
     /// `is_internal i ag s graph`
     pub fn is_internal(&self, i: usize, ag: usize, s: usize) -> KResult<bool> {
-        let t = self.tables()?;
-        missings_assert(&self.missings)?;
+        let t = self.tables(475)?;
+        missings_assert(&self.missings, 477)?;
         let a = t.state.get(ag);
         Ok(!a.is_empty() && *a.get(s).ok_or_else(oob)? == Some(i))
     }
 
     /// `link_exists ag s ag' s' graph`
     pub fn link_exists(&self, ag: usize, s: usize, ag2: usize, s2: usize) -> KResult<bool> {
-        let t = self.tables()?;
-        missings_assert(&self.missings)?;
+        let t = self.tables(487)?;
+        missings_assert(&self.missings, 489)?;
         let a = t.connect.get(ag);
         Ok(!a.is_empty()
             && match a.get(s).ok_or_else(oob)? {
@@ -533,8 +563,8 @@ impl Edges {
 
     /// `exists_fresh ag s ty s' graph`
     pub fn exists_fresh(&self, ag: usize, s: usize, ty: usize, s2: usize) -> KResult<Option<usize>> {
-        let t = self.tables()?;
-        missings_assert(&self.missings)?;
+        let t = self.tables(499)?;
+        missings_assert(&self.missings, 501)?;
         let a = t.connect.get(ag);
         if a.is_empty() {
             return Ok(None);
@@ -547,12 +577,12 @@ impl Edges {
 
     /// `link_destination ag site graph`
     pub fn link_destination(&self, ag: usize, s: usize) -> KResult<Option<Edge>> {
-        Ok(*self.tables()?.connect.get(ag).get(s).ok_or_else(oob)?)
+        Ok(*self.tables(517)?.connect.get(ag).get(s).ok_or_else(oob)?)
     }
 
     /// `iter_neighbors f ag graph`
     pub fn iter_neighbors(&self, ag: usize, mut f: impl FnMut(Agent)) -> KResult<()> {
-        for x in self.tables()?.connect.get(ag).iter().flatten() {
+        for x in self.tables(522)?.connect.get(ag).iter().flatten() {
             f(x.0);
         }
         Ok(())
@@ -560,7 +590,7 @@ impl Edges {
 
     /// `all_agents_where f graph` (increasing ids)
     pub fn all_agents_where(&self, mut f: impl FnMut(Agent) -> KResult<bool>) -> KResult<IntCollection> {
-        let t = self.tables()?;
+        let t = self.tables(533)?;
         let mut out = IntCollection::create(0);
         for (id, ty) in t.sort.as_slice().iter().enumerate() {
             if let Some(ty) = ty {
@@ -574,7 +604,7 @@ impl Edges {
 
     /// `in_same_connected_component ag ag' graph`
     pub fn in_same_connected_component(&self, ag: usize, ag2: usize) -> KResult<bool> {
-        match &self.tables()?.connected_component {
+        match &self.tables(547)?.connected_component {
             None => Err(KappaError::internal("in_same_connected_component while not tracking ccs", &Loc::dummy())),
             Some(ccs) => Ok(ccs.get(ag) == ccs.get(ag2)),
         }
@@ -582,7 +612,7 @@ impl Edges {
 
     /// `get_connected_component ag graph`
     pub fn get_connected_component(&self, ag: usize) -> KResult<Option<usize>> {
-        match &self.tables()?.connected_component {
+        match &self.tables(559)?.connected_component {
             None => Err(KappaError::internal("get_connected_component while not tracking ccs", &Loc::dummy())),
             Some(ccs) => Ok(*ccs.get(ag)),
         }
@@ -590,7 +620,7 @@ impl Edges {
 
     /// `species ~debug_mode sigs root graph`
     pub fn species(&mut self, debug_mode: bool, sigs: &Signatures, root: usize) -> KResult<user_graph::ConnectedComponent> {
-        let t = self.tables.as_mut().ok_or_else(outdated)?;
+        let t = self.tables.as_mut().ok_or_else(|| outdated(627))?;
         let specie = match t.sort.get(root) {
             None => {
                 return Err(KappaError::internal(format!("Sort of node unavailable {root}"), &Loc::dummy()));
@@ -607,20 +637,20 @@ impl Edges {
 
     /// `build_snapshot ~raw sigs graph`
     pub fn build_snapshot(&mut self, raw: bool, sigs: &Signatures) -> KResult<Snapshot> {
-        let t = self.tables.as_mut().ok_or_else(outdated)?;
-        let mut ccs = Snapshot::empty();
+        let t = self.tables.as_mut().ok_or_else(|| outdated(664))?;
+        let mut ccs = Snapshot::builder(raw);
         let mut node = 0;
         while node != t.sort.length() {
             if !t.caches.0.test(node) {
                 if let Some(ty) = *t.sort.get(node) {
                     let out = one_connected_component(sigs, ty, node, t)?;
-                    ccs = ccs.increment_in_snapshot(raw, sigs, out)?;
+                    ccs.increment(sigs, out)?;
                 }
             }
             node += 1;
         }
         t.caches.0.reset();
-        Ok(ccs)
+        Ok(ccs.finish())
     }
 
     /// `build_user_snapshot ~debug_mode ~raw sigs graph`
@@ -682,14 +712,14 @@ impl Edges {
     /// `are_connected ?max_distance graph nodes_x nodes_y`
     pub fn are_connected(&mut self, max_distance: Option<i64>, nodes_x: &[Agent], nodes_y: &[Agent]) -> KResult<Option<Path>> {
         if self.tables.is_none() {
-            return Err(outdated());
+            return Err(outdated(832));
         }
         let hx = nodes_x.first().ok_or_else(|| KappaError::Failure("hd".into()))?;
         let hy = nodes_y.first().ok_or_else(|| KappaError::Failure("hd".into()))?;
         if !self.in_same_connected_component(hx.0, hy.0)? {
             return Ok(None);
         }
-        let t = self.tables.as_mut().ok_or_else(outdated)?;
+        let t = self.tables.as_mut().ok_or_else(|| outdated(832))?;
         let mut prepare: Vec<(Agent, Path)> = Vec::new();
         for ag in nodes_x {
             t.caches.0.mark(ag.0);

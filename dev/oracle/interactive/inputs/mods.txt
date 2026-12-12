@@ -1,0 +1,11 @@
+$UPDATE 'v' 10;
+$RUN [E] > 200;
+$PLOTENTRY;
+$SNAPSHOT "a.ka";
+$SNAPSHOT "a.ka";
+$SNAPSHOT "b.json";
+$SNAPSHOT "c.dot";
+$DIN "f.json" [true];
+$RUN [E] > 400;
+$DIN "f.json" [false];
+$RUN [E] > 500;

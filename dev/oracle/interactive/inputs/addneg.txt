@@ -1,0 +1,4 @@
+$ADD 3 A(); $UPDATE 'neg' -1;
+$PRINT "E=".[E];
+$PRINT "A=".|A()|;
+$SNAPSHOT "s.ka";

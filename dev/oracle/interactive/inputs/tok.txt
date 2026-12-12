@@ -1,0 +1,4 @@
+$ADD 3 atp;
+$UPDATE atp 100;
+$RUN |atp| > 120;
+$RUN [E] > 1000;

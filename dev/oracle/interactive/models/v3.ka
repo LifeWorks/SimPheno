@@ -1,0 +1,10 @@
+%agent: A(x~u~p,l)
+%agent: B(r)
+%var: 'k' 1.0
+%obs: 'Ap' A(x~p)
+'p' A(x~u) -> A(x~p) @ 'k'
+'u' A(x~p) -> A(x~u) @ 0.5
+'b' A(l),B(r) -> A(l!1),B(r!1) @ 0.01
+'ub' A(l!1),B(r!1) -> A(l),B(r) @ 1
+%init: 100 A()
+%init: 20 B()

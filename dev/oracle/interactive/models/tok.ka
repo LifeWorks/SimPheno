@@ -1,0 +1,15 @@
+%agent: A(x{u p}, l)
+%agent: B(r, c{=0/+=5})
+%token: atp
+%var: 'v' 2
+%obs: 'Ap' |A(x{p})|
+%obs: 'tok' |atp|
+%obs: 'Bc' |B(c{>=2})|
+'p' A(x{u}) -> A(x{p}) | 0.1 atp @ 'v'
+'u' A(x{p}) -> A(x{u}) @ 1
+'bind' A(l[.]),B(r[.]) -> A(l[1]),B(r[1]) @ 0.01
+'unbind' A(l[1]),B(r[1]) -> A(l[.]),B(r[.]) @ 1
+'inc' B(c{=n}) -> B(c{=n+1}) @ 0.2
+%init: 200 A()
+%init: 30 B()
+%init: 5 atp

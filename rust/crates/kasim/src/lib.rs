@@ -7,13 +7,18 @@
 pub mod args;
 pub mod blob;
 pub mod cli_init;
+pub mod agent;
+pub mod evaluator;
 pub mod kappa_files;
+pub mod lwt;
 pub mod outputs;
 pub mod pp_svg;
 pub mod printers;
 pub mod progress;
 
 use args::{Args, Exit};
+use evaluator::{Held, Parts};
+use kappa_sim::state_interpreter::Sim;
 use cli_init::{ocaml_string, Compiled, Failure};
 use kappa_ds::error::KappaError;
 use kappa_sim::data::Data;
@@ -186,6 +191,16 @@ fn handle(ctx: &mut Ctx, f: Failure) -> i32 {
             print_err(err);
             code
         }
+        Failure::Break => {
+            ctx.close();
+            ctx.remove_trace();
+            with_err(|f| {
+                f.print_newline();
+                f.print_string("***Interrupted by user out of simulation loop***");
+                f.print_newline();
+            });
+            1
+        }
     }
 }
 
@@ -200,6 +215,8 @@ pub fn run(argv: &[String]) -> i32 {
     ARGV0.with(|a| *a.borrow_mut() = argv.first().cloned().unwrap_or_default());
     let code = run_inner(argv);
     exit_flush();
+    // Lwt_main.at_exit flush_all
+    lwt::flush();
     code
 }
 
@@ -252,17 +269,10 @@ fn set_dir(ctx: &mut Ctx, s: &str) -> Result<(), Failure> {
 /// `Tools.read_input ()`: a line of stdin (`Invalid_argument` at the end
 /// of the input)
 fn read_input() -> Result<String, Failure> {
-    use std::io::Read;
-    let mut acc = Vec::new();
-    let mut b = [0u8; 1];
-    loop {
-        match std::io::stdin().read(&mut b) {
-            Ok(1) if b[0] == b'\n' => return Ok(ocaml_compat::ostr::of_bytes(&acc)),
-            Ok(1) => acc.push(b[0]),
-            _ => {
-                return Err(Failure::Kappa(KappaError::InvalidArgument("Tools.Read_input: cannot read stream".into())))
-            }
-        }
+    match lwt::read_input() {
+        Err(lwt::Break) => Err(Failure::Break),
+        Ok(Some(l)) => Ok(ocaml_compat::ostr::of_bytes(&l)),
+        Ok(None) => Err(Failure::Kappa(KappaError::InvalidArgument("Tools.Read_input: cannot read stream".into()))),
     }
 }
 
@@ -296,6 +306,7 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
         print_err(args::usage_msg());
         return Ok(1);
     }
+    lwt::catch_break();
     let check_invariants =
         a.check_invariants || std::env::var("KAPPA_CHECK_INVARIANTS").is_ok_and(|v| !v.is_empty() && v != "0");
     let cpu_time = progress::sys_time();
@@ -467,43 +478,132 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
         check_output(&mut ctx.outputs)?;
     }
     let mut progress = progress::Progress::create(c.conf.progress_size, c.conf.progress_char);
-    if !stop {
+    let run = RunCtx { a, c: &c, trace_file: &trace_file, check_invariants };
+    let mut held = Held::new(Parts::of_sim(sim));
+    if stop {
+        held.with(&c.env, |sim| finalize(ctx, &run, sim, &mut progress))?;
+    } else if a.batchmode {
+        held.with(&c.env, |sim| {
+            batch_loop(ctx, &run, sim, &mut progress)?;
+            finalize(ctx, &run, sim, &mut progress)
+        })?;
+    } else {
+        let intro: &[u8] = b"KaSim toplevel: type `$RUN (optionally followed by a pause criteria) ;` to launch the simulation or a intervention effect (followed by its `;`) to perform it\n> ";
         if a.interactive {
-            return Err(Failure::Exit(2, "KaSim (Rust): interactive mode is not supported yet (Phase 6)\n".into(), String::new()));
-        }
-        loop {
-            let Ctx { outputs, colors, .. } = &mut *ctx;
-            let mut out = |d: Data| outputs.go(colors, d);
-            let r = sim.a_loop(&mut out);
-            outputs.counter_now = (sim.counter.current_time(), sim.counter.current_event());
-            let stop = r?;
-            check_output(&mut ctx.outputs)?;
-            if check_invariants {
-                if let Err(m) = kappa_sim::invariants::check(&sim) {
-                    return Err(Failure::Exit(
-                        4,
-                        format!(
-                            "Invariant violated after event {} (t={}): {m}\n",
-                            sim.counter.current_event(),
-                            sim.counter.current_time()
-                        ),
-                        String::new(),
-                    ));
-                }
-            }
+            lwt::print(intro);
+            toplevel(ctx, &run, &mut held, &mut progress)?;
+        } else {
+            let stop = held.with(&c.env, |sim| interactive_loop(ctx, &run, sim, &mut progress, None))?;
             if stop {
-                break;
+                held.with(&c.env, |sim| finalize(ctx, &run, sim, &mut progress))?;
+            } else {
+                lwt::print(intro);
+                toplevel(ctx, &run, &mut held, &mut progress)?;
             }
-            progress.tick(
-                a.show_efficiency,
-                sim.counter.current_time(),
-                sim.counter.time_ratio(),
-                sim.counter.current_event(),
-                sim.counter.event_ratio(),
-            );
         }
     }
-    // finalize
+    lwt::print(b"Simulation ended\n");
+    ctx.remove_trace();
+    let mut f = ocaml_compat::format::Formatter::new();
+    held.parts()?.counter.print_efficiency(&mut f);
+    f.print_flush();
+    lwt::print(&f.take_buffer());
+    Ok(0)
+}
+
+/// What the loops of KaSim.ml need besides the simulation.
+struct RunCtx<'a> {
+    a: &'a Args,
+    c: &'a Compiled,
+    trace_file: &'a Option<String>,
+    check_invariants: bool,
+}
+
+/// One `State_interpreter.a_loop` with its outputs (and the Rust-only
+/// invariant check): whether the simulation stops
+fn a_step(ctx: &mut Ctx, run: &RunCtx<'_>, sim: &mut Sim<'_>) -> Result<bool, Failure> {
+    let Ctx { outputs, colors, .. } = &mut *ctx;
+    let mut out = |d: Data| outputs.go(colors, d);
+    let r = sim.a_loop(&mut out);
+    outputs.counter_now = (sim.counter.current_time(), sim.counter.current_event());
+    let stop = r?;
+    check_output(&mut ctx.outputs)?;
+    if run.check_invariants {
+        if let Err(m) = kappa_sim::invariants::check(sim) {
+            return Err(Failure::Exit(
+                4,
+                format!(
+                    "Invariant violated after event {} (t={}): {m}\n",
+                    sim.counter.current_event(),
+                    sim.counter.current_time()
+                ),
+                String::new(),
+            ));
+        }
+    }
+    Ok(stop)
+}
+
+fn tick(run: &RunCtx<'_>, sim: &Sim<'_>, progress: &mut progress::Progress) {
+    progress.tick(
+        run.a.show_efficiency,
+        sim.counter.current_time(),
+        sim.counter.time_ratio(),
+        sim.counter.current_event(),
+        sim.counter.event_ratio(),
+    );
+}
+
+/// `batch_loop`
+fn batch_loop(ctx: &mut Ctx, run: &RunCtx<'_>, sim: &mut Sim<'_>, progress: &mut progress::Progress) -> Result<(), Failure> {
+    loop {
+        let stop = a_step(ctx, run, sim)?;
+        if lwt::take_break() {
+            return Err(Failure::Break);
+        }
+        if stop {
+            return Ok(());
+        }
+        tick(run, sim, progress);
+    }
+}
+
+/// `interactive_loop pause_criteria` (`None`: `Alg_expr.FALSE`): whether
+/// the simulation stopped (`false`: paused)
+fn interactive_loop(
+    ctx: &mut Ctx,
+    run: &RunCtx<'_>,
+    sim: &mut Sim<'_>,
+    progress: &mut progress::Progress,
+    pause: Option<&kappa_terms::primitives::PBoolExpr>,
+) -> Result<bool, Failure> {
+    lwt::set_loop_handler(true);
+    loop {
+        let paused = lwt::user_interrupted()
+            || match pause {
+                None => false,
+                Some(b) => sim.graph.value_bool(&sim.counter, b)?,
+            };
+        if paused {
+            lwt::set_loop_handler(false);
+            with_out(|f| f.print_newline());
+            return Ok(false);
+        }
+        let stop = a_step(ctx, run, sim)?;
+        if lwt::take_break() {
+            return Err(Failure::Break);
+        }
+        if stop {
+            lwt::set_loop_handler(false);
+            return Ok(true);
+        }
+        tick(run, sim, progress);
+    }
+}
+
+/// `finalize`
+fn finalize(ctx: &mut Ctx, run: &RunCtx<'_>, sim: &mut Sim<'_>, progress: &mut progress::Progress) -> Result<(), Failure> {
+    let (a, c) = (run.a, run.c);
     {
         let Ctx { outputs, colors, .. } = &mut *ctx;
         let mut out = |d: Data| outputs.go(colors, d);
@@ -514,7 +614,7 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
     check_output(&mut ctx.outputs)?;
     progress.complete(sim.counter.current_time(), sim.counter.current_event());
     ctx.outputs.close(Some(sim.counter.current_event()))?;
-    if let (Some(dump), Some((none, weak, strong))) = (&trace_file, c.story_compression) {
+    if let (Some(dump), Some((none, weak, strong))) = (run.trace_file, c.story_compression) {
         let mut args: Vec<String> = Vec::new();
         if a.time_independent {
             args.push("--time-independent".into());
@@ -538,6 +638,8 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
         args.push(ctx.outputs.files.dir.clone());
         args.push(ctx.outputs.files.path(dump));
         let prog = kastor_path();
+        // the program waits for KaStor: Lwt's auto-flusher runs
+        lwt::flush();
         match std::process::Command::new(ocaml_compat::ostr::path(&prog)).args(args.iter().map(|a| ocaml_compat::ostr::path(a))).status() {
             Err(_) => {
                 return Err(Failure::Kappa(KappaError::malformed(
@@ -562,17 +664,155 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
             },
         }
     }
-    print_out("Simulation ended\n");
-    ctx.remove_trace();
-    let mut f = ocaml_compat::format::Formatter::new();
-    sim.counter.print_efficiency(&mut f);
-    f.print_flush();
-    print_out(f.take_buffer());
-    Ok(0)
+    Ok(())
+}
+
+/// `read_interactive_command ()`; `Err`: `Sys.Break`
+fn read_interactive_command() -> Result<Vec<u8>, Failure> {
+    let mut buffer = Vec::new();
+    loop {
+        match lwt::read_char() {
+            Err(lwt::Break) => return Err(Failure::Break),
+            Ok(Some(ch)) => {
+                buffer.push(ch);
+                if ch == b';' {
+                    return Ok(buffer);
+                } else if ch == b'\n' {
+                    lwt::print(b"> ");
+                }
+            }
+            Ok(None) => return Ok(buffer),
+        }
+    }
+}
+
+/// A parse failure of an interactive command as the exception OCaml raises
+fn parse_failure(o: kappa_grammar::driver::ParseOutcome) -> Failure {
+    use kappa_grammar::driver::ParseOutcome;
+    match o {
+        ParseOutcome::Errors(mut l) if !l.is_empty() => {
+            let (m, loc) = l.remove(0);
+            Failure::Kappa(KappaError::SyntaxError(m, loc))
+        }
+        ParseOutcome::InternalError(m, l) => Failure::Kappa(KappaError::InternalError(m, l)),
+        ParseOutcome::Escaped(s) if s == "Parse_error" => Failure::Exn("Stdlib.Parsing.Parse_error".into()),
+        ParseOutcome::Escaped(s) => Failure::Kappa(KappaError::Failure(s)),
+        ParseOutcome::Diverges => Failure::Diverges,
+        _ => Failure::Exn("unexpected parse outcome".into()),
+    }
+}
+
+/// `Outputs.input_modifications env event mods`
+fn input_modifications(
+    ctx: &mut Ctx,
+    env: &kappa_terms::model::Model,
+    dm: bool,
+    event: i64,
+    mods: &[kappa_terms::primitives::Modification],
+) -> Result<(), Failure> {
+    use std::io::Write;
+    let Some(inputs) = ctx.outputs.inputs_mut() else { return Ok(()) };
+    let mut r = Ok(());
+    let b = ocaml_compat::format::asprint(|f| {
+        f.print_string(format!("%mod: [E] = {event} do "));
+        // Pp.list ~trailing:Pp.colon Pp.colon (Kappa_printer.modification ...)
+        for m in mods.iter() {
+            if r.is_ok() {
+                r = kappa_terms::kappa_printer::modification(f, dm, Some(env), m);
+            }
+            f.print_string(";");
+            f.print_space();
+        }
+        f.print_newline();
+    });
+    r?;
+    let _ = inputs.write_all(&b);
+    Ok(())
+}
+
+/// The toplevel loop of KaSim.ml (`toplevel`): commands read on stdin
+fn toplevel(ctx: &mut Ctx, run: &RunCtx<'_>, held: &mut Held, progress: &mut progress::Progress) -> Result<(), Failure> {
+    let (a, c) = (run.a, run.c);
+    let syntax = a.syntax;
+    let sv = if syntax == kappa_grammar::driver::Syntax::V3 {
+        kappa_grammar::ast::SyntaxVersion::V3
+    } else {
+        kappa_grammar::ast::SyntaxVersion::V4
+    };
+    loop {
+        ctx.outputs.flush_warning();
+        let r: Result<bool, Failure> = (|| {
+            let s = read_interactive_command()?;
+            let cmd = kappa_grammar::driver::interactive_command(syntax, &s).map_err(parse_failure)?;
+            // the toplevel goes on with the graph of before the command if
+            // it raises (`Graph::rollback`)
+            held.parts_mut()?.graph.checkpoint();
+            match cmd {
+                kappa_grammar::ast::Command::Run(b) => {
+                    let (env2, b2) = {
+                        let Ctx { outputs, colors, .. } = &mut *ctx;
+                        let mut out = |d: Data| outputs.go(colors, d);
+                        let graph = &mut held.parts_mut()?.graph;
+                        evaluator::get_pause_criteria(a.debug, &mut out, a.sharing, sv, &c.contact_map, &c.env, graph, &b)?
+                    };
+                    check_output(&mut ctx.outputs)?;
+                    let mut progress2 = progress::Progress::create(c.conf.progress_size, c.conf.progress_char);
+                    let env_run = env2.as_ref().unwrap_or(&c.env);
+                    held.with(env_run, |sim| interactive_loop(ctx, run, sim, &mut progress2, Some(&b2.0)))
+                }
+                kappa_grammar::ast::Command::Quit => Ok(true),
+                kappa_grammar::ast::Command::Modify(e) => {
+                    let (e2, env2, stop) = {
+                        let Ctx { outputs, colors, .. } = &mut *ctx;
+                        let mut out = |d: Data| outputs.go(colors, d);
+                        let r = evaluator::do_interactive_directives(
+                            a.debug,
+                            &mut out,
+                            a.sharing,
+                            sv,
+                            &c.contact_map,
+                            &c.env,
+                            held,
+                            &e,
+                        );
+                        if let Ok(p) = held.parts() {
+                            outputs.counter_now = (p.counter.current_time(), p.counter.current_event());
+                        }
+                        r?
+                    };
+                    check_output(&mut ctx.outputs)?;
+                    lwt::print("\u{2714} ".as_bytes());
+                    let event = held.parts()?.counter.current_event();
+                    input_modifications(ctx, env2.as_ref().unwrap_or(&c.env), a.debug, event, &e2)?;
+                    Ok(stop)
+                }
+            }
+        })();
+        let stop = match r {
+            Ok(s) => {
+                if let Ok(p) = held.parts_mut() {
+                    p.graph.commit();
+                }
+                s
+            }
+            Err(Failure::Kappa(KappaError::SyntaxError(m, l) | KappaError::MalformedDecl(m, l))) => {
+                if let Ok(p) = held.parts_mut() {
+                    p.graph.rollback();
+                }
+                pp_error(&l, &mut |f| f.print_string(&m));
+                false
+            }
+            Err(e) => return Err(e),
+        };
+        if stop {
+            return held.with(&c.env, |sim| finalize(ctx, run, sim, progress));
+        }
+    }
 }
 
 /// An output error met during the last step escapes as OCaml's exception
 fn check_output(o: &mut Outputs) -> Result<(), Failure> {
+    kappa_sim::data::clear_output_error();
     match o.error.take() {
         None => Ok(()),
         Some(e) => Err(e.into()),

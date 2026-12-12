@@ -253,11 +253,15 @@ fn compile_matches_ocaml_with_options() {
             }
             if i % 4 == 0 {
                 if let Ok(compil) = parse_files_compil(Syntax::V4, one) {
-                    if let Some(((x, _), _)) = compil.variables.first() {
+                    // the oracle reads its requests as UTF-8 JSON: a name that
+                    // is not ASCII cannot be passed byte for byte (kasim's
+                    // non_utf8.rs checks `-var` with such names end to end)
+                    let ascii = |x: &String| x.is_ascii();
+                    if let Some(((x, _), _)) = compil.variables.first().filter(|((x, _), _)| ascii(x)) {
                         let o = Options { var_overwrite: vec![(x.clone(), Nbr::I(42))], ..Options::new(Syntax::V4) };
                         n_ow += usize::from(ok(c.check(one, &o, &format!("{f} overwrite {x}"))));
                     }
-                    if let Some(((x, _), _)) = compil.variables.last() {
+                    if let Some(((x, _), _)) = compil.variables.last().filter(|((x, _), _)| ascii(x)) {
                         let o = Options { var_overwrite: vec![(x.clone(), Nbr::F(0.5))], ..Options::new(Syntax::V4) };
                         c.check(one, &o, &format!("{f} overwrite last {x}"));
                     }

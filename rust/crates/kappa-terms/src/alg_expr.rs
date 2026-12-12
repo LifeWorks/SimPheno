@@ -2,7 +2,7 @@
 //! `('mix, 'id) e` is [`AlgExpr<M, I>`], `('mix, 'id) bool` is [`BoolExpr<M, I>`].
 
 use kappa_ds::json::Json;
-use kappa_ds::json_read::{annoted_of_yojson, type_error, JResult};
+use kappa_ds::json_read::{annoted_of_yojson, is_type_error, type_error, JResult};
 use kappa_ds::loc::{yojson_of_annoted, Annoted, Loc};
 use kappa_ds::nbr::Nbr;
 use kappa_ds::operator::{BinAlgOp, BinBoolOp, CompareOp, StateAlgOp, UnAlgOp};
@@ -164,32 +164,38 @@ pub fn e_of_yojson<M, I>(
 ) -> JResult<AlgExpr<M, I>> {
     let is = |x: &Json, s: &str| matches!(x, Json::String(t) if t == s);
     match j {
+        // OCaml evaluates the components of a constructor right to left
         Json::List(l) if l.len() == 3 && is(&l[0], "DIFF_MIXTURE") => {
-            Ok(AlgExpr::DiffKappaInstance(re(filenames, f_mix, f_id, &l[1])?, f_mix(&l[2])?))
+            let m = f_mix(&l[2])?;
+            Ok(AlgExpr::DiffKappaInstance(re(filenames, f_mix, f_id, &l[1])?, m))
         }
         Json::List(l) if l.len() == 3 && is(&l[0], "DIFF_TOKEN") => {
-            Ok(AlgExpr::DiffToken(re(filenames, f_mix, f_id, &l[1])?, f_id(&l[2])?))
+            let t = f_id(&l[2])?;
+            Ok(AlgExpr::DiffToken(re(filenames, f_mix, f_id, &l[1])?, t))
         }
-        Json::List(l) if l.len() == 3 => Ok(AlgExpr::BinAlgOp(
-            BinAlgOp::of_json(&l[0])?,
-            re(filenames, f_mix, f_id, &l[1])?,
-            re(filenames, f_mix, f_id, &l[2])?,
-        )),
+        Json::List(l) if l.len() == 3 => {
+            let b = re(filenames, f_mix, f_id, &l[2])?;
+            let a = re(filenames, f_mix, f_id, &l[1])?;
+            Ok(AlgExpr::BinAlgOp(BinAlgOp::of_json(&l[0])?, a, b))
+        }
         Json::List(l) if l.len() == 2 && is(&l[0], "VAR") => Ok(AlgExpr::AlgVar(f_id(&l[1])?)),
         Json::List(l) if l.len() == 2 && is(&l[0], "TOKEN") => Ok(AlgExpr::TokenId(f_id(&l[1])?)),
         Json::List(l) if l.len() == 2 && is(&l[0], "MIX") => Ok(AlgExpr::KappaInstance(f_mix(&l[1])?)),
         Json::List(l) if l.len() == 2 => {
-            Ok(AlgExpr::UnAlgOp(UnAlgOp::of_json(&l[0])?, re(filenames, f_mix, f_id, &l[1])?))
+            let a = re(filenames, f_mix, f_id, &l[1])?;
+            Ok(AlgExpr::UnAlgOp(UnAlgOp::of_json(&l[0])?, a))
         }
-        Json::List(l) if l.len() == 4 && is(&l[0], "IF") => Ok(AlgExpr::If(
-            rb(filenames, f_mix, f_id, &l[1])?,
-            re(filenames, f_mix, f_id, &l[2])?,
-            re(filenames, f_mix, f_id, &l[3])?,
-        )),
+        Json::List(l) if l.len() == 4 && is(&l[0], "IF") => {
+            let no = re(filenames, f_mix, f_id, &l[3])?;
+            let yes = re(filenames, f_mix, f_id, &l[2])?;
+            Ok(AlgExpr::If(rb(filenames, f_mix, f_id, &l[1])?, yes, no))
+        }
         x => match StateAlgOp::of_json(x) {
             Ok(op) => Ok(AlgExpr::StateAlgOp(op)),
+            Err(e) if !is_type_error(&e) => Err(e),
             Err(_) => match Nbr::of_yojson(x) {
                 Ok(n) => Ok(AlgExpr::Const(n)),
+                Err(e) if !is_type_error(&e) => Err(e),
                 Err(_) => Err(type_error("Invalid Alg_expr", x)),
             },
         },
@@ -197,7 +203,7 @@ pub fn e_of_yojson<M, I>(
 }
 
 /// `Alg_expr.bool_of_yojson`: a 3-element list is a `BIN_BOOL_OP` if that
-/// parses, else a `COMPARE_OP`.
+/// parses (a `Type_error` anywhere inside makes it a `COMPARE_OP`).
 pub fn bool_of_yojson<M, I>(
     filenames: &[Rc<str>],
     f_mix: OfJson<M>,
@@ -208,24 +214,27 @@ pub fn bool_of_yojson<M, I>(
         Json::Bool(true) => Ok(BoolExpr::True),
         Json::Bool(false) => Ok(BoolExpr::False),
         Json::List(l) if l.len() == 2 => {
-            Ok(BoolExpr::UnBoolOp(UnBoolOp::of_json(&l[0])?, rb(filenames, f_mix, f_id, &l[1])?))
+            let a = rb(filenames, f_mix, f_id, &l[1])?;
+            Ok(BoolExpr::UnBoolOp(UnBoolOp::of_json(&l[0])?, a))
         }
         Json::List(l) if l.len() == 3 => {
             let bin = || -> JResult<BoolExpr<M, I>> {
-                Ok(BoolExpr::BinBoolOp(
-                    BinBoolOp::of_json(&l[0])?,
-                    rb(filenames, f_mix, f_id, &l[1])?,
-                    rb(filenames, f_mix, f_id, &l[2])?,
-                ))
+                let b = rb(filenames, f_mix, f_id, &l[2])?;
+                let a = rb(filenames, f_mix, f_id, &l[1])?;
+                Ok(BoolExpr::BinBoolOp(BinBoolOp::of_json(&l[0])?, a, b))
             };
             let cmp = || -> JResult<BoolExpr<M, I>> {
-                Ok(BoolExpr::CompareOp(
-                    CompareOp::of_json(&l[0])?,
-                    re(filenames, f_mix, f_id, &l[1])?,
-                    re(filenames, f_mix, f_id, &l[2])?,
-                ))
+                let b = re(filenames, f_mix, f_id, &l[2])?;
+                let a = re(filenames, f_mix, f_id, &l[1])?;
+                Ok(BoolExpr::CompareOp(CompareOp::of_json(&l[0])?, a, b))
             };
-            bin().or_else(|_| cmp()).map_err(|_| type_error("Incorrect bool expr", j))
+            match bin() {
+                Err(e) if is_type_error(&e) => match cmp() {
+                    Err(e) if is_type_error(&e) => Err(type_error("Incorrect bool expr", j)),
+                    r => r,
+                },
+                r => r,
+            }
         }
         x => Err(type_error("Incorrect bool_expr", x)),
     }

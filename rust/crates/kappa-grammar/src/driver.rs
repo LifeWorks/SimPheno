@@ -169,3 +169,61 @@ fn model4(lb: &mut LexBuf, env: &mut Env<V>, compil: ParsingCompil) -> Result<Pa
         }
     }
 }
+
+thread_local! {
+    /// OCaml's global `Parsing.env` as seen by the parses of interactive
+    /// commands and standalone expressions (`Kparser4.interactive_command`,
+    /// `standalone_bool_expr`, `standalone_effect_list`, and their syntax-3
+    /// counterparts), which a process performs one after the other.
+    static ENTRY_ENV: std::cell::RefCell<Env<V>> = std::cell::RefCell::new(Env::new());
+}
+
+/// Parse `text` (`Lexing.from_string`, file name `""`) from the entry
+/// point `entry` (2: `interactive_command`, 3: `standalone_effect_list`,
+/// 4: `standalone_bool_expr`) of the given syntax. A syntax error is
+/// `ParseOutcome::Errors` with one element.
+fn parse_entry(syntax: Syntax, entry: i64, text: &[u8]) -> Result<V, ParseOutcome> {
+    let mut lb = LexBuf::new("", text.to_vec());
+    ENTRY_ENV.with(|env| {
+        let env = &mut *env.borrow_mut();
+        let r = match syntax {
+            Syntax::V4 => yyparse_env(&mut Parser4::default(), entry, &mut lb, None, env),
+            Syntax::V3 => yyparse_env(&mut crate::parser3::Parser3, entry, &mut lb, None, env),
+        };
+        match r {
+            Ok(v) => Ok(v),
+            Err(ParseFailure::Action(Raised::Syntax(m, l)) | ParseFailure::Lex(LexError::Syntax(m, l))) => {
+                Err(ParseOutcome::Errors(vec![(m, l)]))
+            }
+            Err(ParseFailure::Action(Raised::Internal(m, l))) => Err(ParseOutcome::InternalError(m, l)),
+            Err(f) => Err(other_failure(f)),
+        }
+    })
+}
+
+/// `Kparser4.interactive_command Klexer4.token (Lexing.from_string text)`
+/// (or `KappaParser.interactive_command KappaLexer.token` for syntax 3).
+pub fn interactive_command(syntax: Syntax, text: &[u8]) -> Result<crate::ast::ParsingCommand, ParseOutcome> {
+    match parse_entry(syntax, crate::parser4::INTERACTIVE_COMMAND, text)? {
+        V::Cmd(c) => Ok(c),
+        other => Err(ParseOutcome::Escaped(format!("BUG interactive_command value {other:?}"))),
+    }
+}
+
+/// `Kparser4.standalone_bool_expr Klexer4.token (Lexing.from_string text)`
+pub fn standalone_bool_expr(
+    text: &[u8],
+) -> Result<kappa_ds::loc::Annoted<kappa_terms::alg_expr::BoolExpr<crate::ast::Mixture, String>>, ParseOutcome> {
+    match parse_entry(Syntax::V4, crate::parser4::STANDALONE_BOOL_EXPR, text)? {
+        V::BoolE(b) => Ok(b),
+        other => Err(ParseOutcome::Escaped(format!("BUG standalone_bool_expr value {other:?}"))),
+    }
+}
+
+/// `Kparser4.standalone_effect_list Klexer4.token (Lexing.from_string text)`
+pub fn standalone_effect_list(text: &[u8]) -> Result<Vec<crate::ast::ParsingModif>, ParseOutcome> {
+    match parse_entry(Syntax::V4, crate::parser4::STANDALONE_EFFECT_LIST, text)? {
+        V::Effects(l) => Ok(l),
+        other => Err(ParseOutcome::Escaped(format!("BUG standalone_effect_list value {other:?}"))),
+    }
+}

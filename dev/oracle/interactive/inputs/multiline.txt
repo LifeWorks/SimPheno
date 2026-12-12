@@ -1,0 +1,9 @@
+$RUN
+ [E] >
+ 100
+;
+
+
+$PRINT
+ "a";$PRINT "b";$PRINT "c"
+;

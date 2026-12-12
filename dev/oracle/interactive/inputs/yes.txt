@@ -1,0 +1,3 @@
+y
+$RUN [E] > 3;
+$PRINT "after";

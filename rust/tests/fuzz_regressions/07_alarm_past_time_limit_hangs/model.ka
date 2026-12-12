@@ -1,0 +1,4 @@
+%agent: E()
+%init: 49 E()
+E() -> E() @ 0.003
+%mod: alarm 0.1 [true] do $PRINT "x";

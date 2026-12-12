@@ -1,0 +1,5 @@
+$SPECIES_OF "sp.ka" A(l[1]),B(r[1]) [true];
+$RUN [E] > 200;
+$SPECIES_OF "sp.ka" A(l[1]),B(r[1]) [false];
+$TRACK A(x{p}) [true];
+$RUN [E] > 300;

@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "1", "-l", "10", "-syntax", "4"],
+ "note": "an observable that deletes an agent: OCaml's `assert false` in Pattern_compiler.connected_components_sum_of_ambiguous_mixture; Rust printed `Assert_failure(pattern_compiler.ml:723)` (found by oracle_compile's compile fuzz)."}

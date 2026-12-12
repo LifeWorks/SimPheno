@@ -71,6 +71,12 @@ impl KappaError {
 }
 
 /// `assert false` (or a failed `assert`) at `file:line`.
+/// OCaml's `Assert_failure` as `Printexc.to_string` prints it: `path` from
+/// the repository root (`core/...`), the line and the columns of `assert`.
+pub fn ocaml_assert_failure(path: &str, line: u32, c0: u32, c1: u32) -> KappaError {
+    KappaError::Exn(format!("File \"{path}\", line {line}, characters {c0}-{c1}: Assertion failed"))
+}
+
 pub fn assert_failure(file: &str, line: u32) -> KappaError {
     KappaError::Exn(format!("Assert_failure({file}:{line})"))
 }

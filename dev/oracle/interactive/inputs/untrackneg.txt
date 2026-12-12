@@ -1,0 +1,2 @@
+$TRACK A(x[1]),B(y[1]) [false]; $UPDATE 'neg' -1;
+$PRINT "E=".[E];

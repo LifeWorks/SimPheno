@@ -1,0 +1,4 @@
+$RUN [E] > ;
+$UPDATE 'nope' 3;
+$ADD 1 Q();
+$RUN [E] > 50;

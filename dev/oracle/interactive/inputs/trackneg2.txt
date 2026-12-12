@@ -1,0 +1,2 @@
+$TRACK A(x[_]) [true]; $UPDATE 'neg' -1;
+$PRINT "E=".[E];

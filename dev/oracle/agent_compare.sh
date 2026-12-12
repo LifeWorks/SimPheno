@@ -1,0 +1,84 @@
+#!/bin/bash
+# Differential test of the Rust KaSimAgent against OCaml's.
+#
+# usage: dev/oracle/agent_compare.sh OCAML_BIN_DIR RUST_BIN_DIR OUTDIR [NFUZZ]
+#
+# env PYTHON: a Python with kappy's dependencies (future, nose), e.g. a
+# venv; default python3.
+#
+# 1. corpus: the integration/examples models are loaded through kappy +
+#    OCaml KappaSwitchman/KaMoHa; the SimulationLoad requests are recorded;
+# 2. direct: per model a scripted request sequence (every request kind,
+#    errors, plots, snapshots, flux maps, file lines, interventions,
+#    pause/continue/stop/delete, trace, outputs zip) plus NFUZZ (default
+#    300) random sequences are sent to both agents (diff.py);
+# 3. switchman: kappy scenarios are recorded at KappaSwitchman's stdin and
+#    replayed through a KappaSwitchman next to each agent (diff_sw.py);
+# 4. tests/kappy with the Rust KaSimAgent;
+# 5. malformed requests (Yojson/atdgen errors) sent to both agents
+#    (malformed.py, with 400 random mutants);
+# 6. structural mutants of the corpus ASTs (astfuzz.py: 2000 random,
+#    2000 with two broken siblings; env JOBS: parallel runs, default 8).
+set -u
+O=$(cd "$1" && pwd); R=$(cd "$2" && pwd); OUT=$3; NFUZZ=${4:-300}
+PY=${PYTHON:-python3}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd); A=$ROOT/dev/oracle/agent
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+OEXE=$(readlink -f "$O/KaSimAgent")
+# bin dirs: KappaSwitchman finds its agents next to its own executable
+mk_bin() { # dir agent
+  mkdir -p "$1"; cp -f "$(readlink -f "$O/KappaSwitchman")" "$1/KappaSwitchman"
+  for x in KaMoHa KaSaAgent KaStor; do ln -sfn "$(readlink -f "$O/$x")" "$1/$x"; done
+  ln -sfn "$2" "$1/KaSimAgent"
+}
+mk_bin "$OUT/kbin-ocaml/bin" "$OEXE"
+mk_bin "$OUT/kbin-rust/bin" "$(readlink -f "$R/KaSimAgent")"
+mk_bin "$OUT/kbin-rec/bin" "$OUT/kasimagent-rec"
+cat > "$OUT/kasimagent-rec" <<EOS
+#!/bin/bash
+D=\${KASIMAGENT_REC:-$OUT/junk}; mkdir -p "\$D"; n=\$(date +%s%N)
+tee "\$D/\$n.req" | "$OEXE" "\$@" | tee "\$D/\$n.resp"
+EOS
+mkdir -p "$OUT/kbin-swrec/bin"
+cat > "$OUT/kbin-swrec/bin/KappaSwitchman" <<EOS
+#!/bin/bash
+D=\${SWITCHMAN_REC:-$OUT/junk}; mkdir -p "\$D"; n=\$(date +%s%N)
+tee "\$D/\$n.req" | "$OUT/kbin-ocaml/bin/KappaSwitchman" "\$@" | tee "\$D/\$n.resp"
+EOS
+chmod +x "$OUT/kasimagent-rec" "$OUT/kbin-swrec/bin/KappaSwitchman"
+cd "$ROOT"
+MODELS=$(ls tests/integration/{simulation,compiler,cflows,boolean_parameters,trace_analysis,kade,error}/*/*.ka examples/*.ka dev/oracle/agent/models/*.ka 2>/dev/null)
+# 1 (models already in OUT/corpus are not loaded again)
+for m in $MODELS; do
+  [ -d "$OUT/corpus/$(echo "$m" | sed 's#/#__#g')" ] && continue
+  timeout 60 "$PY" "$A/collect.py" "$OUT/kbin-rec/bin" "$OUT/corpus" "$m" > /dev/null 2>&1
+done
+# 2
+rm -rf "$OUT/scen" "$OUT/direct"; mkdir -p "$OUT/direct"
+python3 "$A/gen.py" "$OUT/corpus" "$OUT/scen" "$NFUZZ"
+for f in "$OUT"/scen/*.req; do
+  n=$(basename "$f" .req)
+  timeout 600 python3 "$A/diff.py" "$OEXE" "$R/KaSimAgent" "$f" "$OUT/direct/$n" > "$OUT/direct/$n.log" 2>&1
+  tail -1 "$OUT/direct/$n.log"
+done > "$OUT/direct.txt"
+echo "direct: $(grep -c '^OK' "$OUT/direct.txt") OK / $(wc -l < "$OUT/direct.txt")"
+# 3
+rm -rf "$OUT/swrec" "$OUT/sw"; mkdir -p "$OUT/sw"
+for m in $(echo "$MODELS" | awk 'NR%4==0'); do
+  SWITCHMAN_REC=$OUT/swrec KASIMAGENT_REC=$OUT/junk timeout 120 "$PY" "$A/sw_scen.py" "$OUT/kbin-swrec/bin" "$m" > /dev/null 2>&1
+done
+for f in "$OUT"/swrec/*.req; do
+  KASIMAGENT_REC=$OUT/junk timeout 600 python3 "$A/diff_sw.py" "$OUT/kbin-ocaml/bin/KappaSwitchman" "$OUT/kbin-rust/bin/KappaSwitchman" "$f" "$OUT/sw/$(basename "$f" .req)" 2>&1 | tail -1
+done > "$OUT/switchman.txt"
+echo "switchman: $(grep -c '^OK' "$OUT/switchman.txt") OK / $(wc -l < "$OUT/switchman.txt")"
+# 4
+(cd tests/kappy && KAPPY_DIR=$OUT/kbin-rust KASIM_DIR=$ROOT PYTHONPATH=$ROOT "$PY" test_std.py > "$OUT/kappy.txt" 2>&1)
+echo "tests/kappy (Rust KaSimAgent): $(grep -E '^(OK|FAILED)' "$OUT/kappy.txt")"
+# 5
+L=$(ls "$OUT"/corpus/examples__abc.ka/*.req | head -1)
+python3 "$A/malformed.py" "$OEXE" "$R/KaSimAgent" "$L" "$OUT/malformed" > "$OUT/malformed.txt" 2>&1
+tail -1 "$OUT/malformed.txt"
+# 6
+python3 "$A/astfuzz.py" "$OEXE" "$R/KaSimAgent" "$OUT/corpus" 2000 1 "${JOBS:-8}" "$OUT/astfuzz" > "$OUT/astfuzz.txt" 2>&1
+SIBLINGS=1 python3 "$A/astfuzz.py" "$OEXE" "$R/KaSimAgent" "$OUT/corpus" 2000 7 "${JOBS:-8}" "$OUT/astfuzz" > "$OUT/astfuzz_siblings.txt" 2>&1
+echo "ast mutants: $(tail -1 "$OUT/astfuzz.txt"); siblings: $(tail -1 "$OUT/astfuzz_siblings.txt")"

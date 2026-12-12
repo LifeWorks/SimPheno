@@ -16,7 +16,11 @@ pub fn corpus() -> Vec<String> {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if p.is_dir() {
-                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git" | ".claude") {
+                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git" | ".claude"
+                        // the fuzzer's regression models (own test,
+                        // kasim/tests/fuzz_regressions.rs): adding one must
+                        // not shift the corpus-derived cases of these tests
+                        | "fuzz_regressions") {
                     walk(&p, root, out);
                 }
             } else if name.ends_with(".ka") {

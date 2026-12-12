@@ -1,0 +1,10 @@
+// Interventions that raise (negative activity) after changing the graph
+%agent: A(x)
+%agent: B(y)
+%var: 'neg' 5
+%init: 10 A()
+%init: 10 B()
+'r_neg' A() -> A() @ 'neg'
+'bind' A(x[.]),B(y[.]) -> A(x[1]),B(y[1]) @ 0.1
+'unbind' A(x[1]),B(y[1]) -> A(x[.]),B(y[.]) @ 1
+%obs: 'AB' |A(x[1]),B(y[1])|

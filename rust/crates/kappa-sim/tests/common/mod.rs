@@ -40,7 +40,11 @@ pub fn corpus() -> Vec<String> {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if p.is_dir() {
-                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git" | ".claude") {
+                if !matches!(name.as_str(), "_build" | "node_modules" | "target" | ".git" | ".claude"
+                        // the fuzzer's regression models (own test,
+                        // kasim/tests/fuzz_regressions.rs): adding one must
+                        // not shift the corpus-derived cases of these tests
+                        | "fuzz_regressions") {
                     walk(&p, out);
                 }
             } else if name.ends_with(".ka") {
@@ -85,7 +89,7 @@ pub fn exn(e: &KappaError) -> Value {
         KappaError::NotFound => json!(["Not_found"]),
         KappaError::InternalError(m, _) => json!(["Internal_Error", kappa_ds::json::esc_bytes(m)]),
         KappaError::MalformedDecl(m, _) => json!(["Malformed_Decl", kappa_ds::json::esc_bytes(m)]),
-        KappaError::Exn(s) if s.starts_with("Assert_failure") => json!(["Assert_failure"]),
+        KappaError::Exn(s) if s.starts_with("Assert_failure") || s.ends_with(": Assertion failed") => json!(["Assert_failure"]),
         KappaError::Exn(s) if s == "Renaming.Undefined" => json!(["Undefined"]),
         KappaError::Exn(s) if s == "Renaming.Clashing" => json!(["Clashing"]),
         KappaError::Exn(s) if s == "Division_by_zero" => json!(["Division_by_zero"]),

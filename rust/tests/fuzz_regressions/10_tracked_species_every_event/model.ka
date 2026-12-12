@@ -1,0 +1,7 @@
+%agent: A()
+%agent: B()
+%init: 100 A()
+'noop' A(), A() @ 0.001
+'b' . -> B() @ 0.01
+%mod: [true] do $SPECIES_OF B() [true] > "s.txt"; repeat [true]
+%mod: [E] > 20000 do $STOP;

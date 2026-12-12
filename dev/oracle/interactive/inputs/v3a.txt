@@ -1,0 +1,6 @@
+$RUN [E] > 100;
+$ADD 3 A(x~p);
+$RUN [E] > 200
+;
+$PRINT "z" ;
+$SNAPSHOT "v3.ka";

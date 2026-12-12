@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "1", "-u", "event", "-l", "100", "-syntax", "4"], "nofile": 32, "timeout": 3,
+ "note": "UB-29: $PRINT to a new file every event keeps the descriptors open; when they run out, the $SNAPSHOT's Kappa_files.open_out_fresh retries f_N~0, f_N~1, ... forever (any Sys_error, not only 'file exists'). Rust gave up after 10^6 names with a Sys_error (exit 3). Fuzz case401035 (16 376 events at the default fd limit)."}

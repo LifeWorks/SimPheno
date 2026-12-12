@@ -147,6 +147,8 @@ pub enum FileError {
     Sys(String),
     /// `Unix.handle_unix_error`: message already formatted, exit 2
     Unix(String),
+    /// any other exception, as `Printexc.to_string` prints it
+    Exn(String),
 }
 
 /// `Unix.handle_unix_error` message for `mkdir` on `arg`
@@ -223,15 +225,16 @@ impl KappaFiles {
         if let Ok(f) = open_gen(&format!("{base2}{ext}"), self.overwrite) {
             return Ok(f);
         }
-        let mut v: u64 = 0;
+        // `aux_open_out_fresh`: retries on *any* `Sys_error`, so when the
+        // error is not "file exists" (no file descriptor left, no write
+        // permission, ...) it never ends, as in OCaml (UB-29). `v` is an
+        // OCaml int (63 bits, wraps).
+        let mut v: i64 = 0;
         loop {
-            match open_gen(&format!("{base2}~{v}{ext}"), false) {
-                Ok(f) => return Ok(f),
-                Err(e) if e.kind() != io::ErrorKind::AlreadyExists && v > 1_000_000 => {
-                    return Err(FileError::Sys(sys_error(&format!("{base2}~{v}{ext}"), &e)))
-                }
-                Err(_) => v += 1,
+            if let Ok(f) = open_gen(&format!("{base2}~{v}{ext}"), false) {
+                return Ok(f);
             }
+            v = ocaml_compat::int63::add(v, 1);
         }
     }
 

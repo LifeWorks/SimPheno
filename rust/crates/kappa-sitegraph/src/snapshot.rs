@@ -229,6 +229,15 @@ impl Snapshot {
         Ok(Snapshot(self.0.add(hs, Rc::new(new_l))))
     }
 
+    /// A builder doing a sequence of [`increment_in_snapshot`] in place: the
+    /// same buckets, without copying a bucket at every step (a raw snapshot
+    /// of n agents was quadratic).
+    ///
+    /// [`increment_in_snapshot`]: Snapshot::increment_in_snapshot
+    pub fn builder(raw: bool) -> SnapshotBuilder {
+        SnapshotBuilder { raw, buckets: std::collections::BTreeMap::new() }
+    }
+
     /// `fold f x s`: buckets in increasing hash order, each in list order.
     pub fn fold<A>(&self, acc: A, mut f: impl FnMut(A, i64, &ConnectedComponent) -> A) -> A {
         self.0.fold(acc, &mut |_, l, acc| l.iter().fold(acc, |a, (nb, _, cc)| f(a, *nb, cc)))
@@ -254,6 +263,45 @@ impl Snapshot {
         }
         out.reverse();
         Ok(out)
+    }
+}
+
+/// In-place [`Snapshot::increment_in_snapshot`]s (see [`Snapshot::builder`]).
+/// A raw bucket is kept in insertion order and reversed at the end (OCaml
+/// prepends).
+pub struct SnapshotBuilder {
+    raw: bool,
+    buckets: std::collections::BTreeMap<i64, Vec<Entry>>,
+}
+
+impl SnapshotBuilder {
+    /// `increment_in_snapshot ~raw sigs x s`, in place
+    pub fn increment(&mut self, sigs: &Signatures, x: ConnectedComponent) -> KResult<()> {
+        let cbt_x = Rc::new(classify_by_type(sigs, &x)?);
+        let hs = coarse_hash(&cbt_x);
+        let l = self.buckets.entry(hs).or_default();
+        if !self.raw {
+            for (n, cbt_y, y) in l.iter_mut() {
+                if equal(&cbt_x, &x, cbt_y, y)? {
+                    *n += 1;
+                    return Ok(());
+                }
+            }
+        }
+        l.push((1, cbt_x, Rc::new(x)));
+        Ok(())
+    }
+
+    /// The snapshot built
+    pub fn finish(self) -> Snapshot {
+        let mut m = Map::empty();
+        for (hs, mut l) in self.buckets {
+            if self.raw {
+                l.reverse();
+            }
+            m = m.add(hs, Rc::new(l));
+        }
+        Snapshot(m)
     }
 }
 

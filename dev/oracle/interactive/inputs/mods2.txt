@@ -1,0 +1,7 @@
+$ADD 5 A(x{p});
+$DEL 3 A(x{u});
+$APPLY 2 A(x{u}) -> A(x{p});
+$PRINTF "out.txt" "x=".[E];
+$PRINT "t=".[T];
+$RUN [E] > 100;
+$PRINTF "out.txt" "y=".|A(x{p})|;

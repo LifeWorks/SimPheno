@@ -1,0 +1,4 @@
+$RUN |A(x{u})| < 80;
+$PRINT "ok ".|A(x{u})|;
+$RUN |A(l[_])| > 10;
+$STOP "end.ka";

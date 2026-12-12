@@ -2,8 +2,15 @@
 //! [`Json`], the `JsonUtil.to_*` / `Yojson.Basic.Util` readers and the `Loc`
 //! readers (`Loc.of_compact_yojson`, `Loc.annoted_of_yojson`, ...).
 //!
-//! OCaml raises `Yojson.Basic.Util.Type_error`; here every reader returns
-//! `Err(String)`. Messages are informative only (not byte-exact with OCaml).
+//! OCaml raises exceptions; here every reader returns `Err(String)`, the
+//! exception as `Printexc.to_string` prints it, after [`EXN`]
+//! (`Yojson.Basic.Util.Type_error("msg", _)`, `Not_found`,
+//! `Invalid_argument("index out of bounds")`, ...). The readers follow
+//! OCaml's evaluation order (native code: the components of a tuple, a
+//! record or a constructor and the arguments of an application right to
+//! left; `JsonUtil.to_list` from the last element to the first) and where
+//! `Not_found` is caught, so that the first error met is OCaml's
+//! (`KaSimAgent` dies with it).
 
 use crate::json::Json;
 use crate::loc::{Annoted, Loc, Position};
@@ -12,19 +19,98 @@ use std::rc::Rc;
 
 pub type JResult<T> = Result<T, String>;
 
-/// `Yojson.Basic.Util.Type_error (msg, x)` rendered as a string (the JSON
-/// value is truncated).
-pub fn type_error(msg: &str, x: &Json) -> String {
-    let mut s = x.to_compact_string();
-    if s.len() > 200 {
-        let mut cut = 200;
-        while !s.is_char_boundary(cut) {
-            cut -= 1;
+/// The first character of an error string of the readers
+pub const EXN: char = '\u{1}';
+
+/// The exception `Not_found`
+pub const NOT_FOUND: &str = "\u{1}Not_found";
+
+/// OCaml's `%S` (`String.escaped` between quotes)
+pub fn ocaml_quoted(s: &str) -> String {
+    let mut o = String::from("\"");
+    for &c in s.as_bytes() {
+        match c {
+            b'"' => o.push_str("\\\""),
+            b'\\' => o.push_str("\\\\"),
+            b'\n' => o.push_str("\\n"),
+            b'\t' => o.push_str("\\t"),
+            b'\r' => o.push_str("\\r"),
+            8 => o.push_str("\\b"),
+            b' '..=b'~' => o.push(c as char),
+            _ => o.push_str(&format!("\\{c:03}")),
         }
-        s.truncate(cut);
-        s.push_str("...");
     }
-    format!("{msg}: {s}")
+    o.push('"');
+    o
+}
+
+/// `Yojson.Basic.Util.Type_error (msg, x)`: `Printexc` prints `` `Null ``
+/// (an immediate value) as its hash, the other values as `_`
+pub fn type_error(msg: &str, x: &Json) -> String {
+    let arg = if matches!(x, Json::Null) { "870828711" } else { "_" };
+    format!("{EXN}Yojson.Basic.Util.Type_error({}, {arg})", ocaml_quoted(msg))
+}
+
+/// The error is a `Yojson.Basic.Util.Type_error` (`with Type_error _ ->`)
+pub fn is_type_error(e: &str) -> bool {
+    e.starts_with("\u{1}Yojson.Basic.Util.Type_error(")
+}
+
+/// `Invalid_argument msg`
+pub fn invalid_argument(msg: &str) -> String {
+    format!("{EXN}Invalid_argument({})", ocaml_quoted(msg))
+}
+
+/// `Failure msg`
+pub fn failure(msg: &str) -> String {
+    format!("{EXN}Failure({})", ocaml_quoted(msg))
+}
+
+/// `try r with Not_found -> raise (Type_error (msg, x))`
+pub fn catch_nf<T>(r: JResult<T>, msg: &str, x: &Json) -> JResult<T> {
+    match r {
+        Err(e) if e == NOT_FOUND => Err(type_error(msg, x)),
+        r => r,
+    }
+}
+
+/// `Yojson.Basic.Util`'s `typeof`
+pub fn type_of(x: &Json) -> &'static str {
+    match x {
+        Json::Null => "null",
+        Json::Bool(_) => "bool",
+        Json::Int(_) => "int",
+        Json::Float(_) => "float",
+        Json::String(_) => "string",
+        Json::Assoc(_) => "object",
+        Json::List(_) => "array",
+    }
+}
+
+/// `Yojson.Basic.Util.typerr`: `Type_error (msg ^ typeof x, x)`
+pub fn typerr(msg: &str, x: &Json) -> String {
+    type_error(&format!("{msg}{}", type_of(x)), x)
+}
+
+/// `Yojson.Basic.Util.to_string`
+pub fn yo_to_string(x: &Json) -> JResult<String> {
+    match x {
+        Json::String(s) => Ok(s.clone()),
+        x => Err(typerr("Expected string, got ", x)),
+    }
+}
+
+/// `Yojson.Basic.Util.to_int`
+pub fn yo_to_int(x: &Json) -> JResult<i64> {
+    match x {
+        Json::Int(i) => Ok(*i),
+        x => Err(typerr("Expected int, got ", x)),
+    }
+}
+
+/// `JsonUtil.exn_msg_cant_import_from_json s`
+pub fn cant_import(s: &str) -> String {
+    format!("Not a correct `{s}`: couldn't import from json.")
 }
 
 static NULL: Json = Json::Null;
@@ -292,11 +378,16 @@ pub fn assoc_or<'a>(l: &'a [(String, Json)], key: &str, msg: &str, x: &Json) -> 
     assoc(l, key).ok_or_else(|| type_error(msg, x))
 }
 
+/// `List.assoc key l` raising `Not_found`
+pub fn assoc_nf<'a>(l: &'a [(String, Json)], key: &str) -> JResult<&'a Json> {
+    assoc(l, key).ok_or_else(|| NOT_FOUND.to_string())
+}
+
 /// `Yojson.Basic.Util.member`: `Null` when absent, error on non-objects.
 pub fn member<'a>(key: &str, j: &'a Json) -> JResult<&'a Json> {
     match j {
         Json::Assoc(l) => Ok(assoc(l, key).unwrap_or(&NULL)),
-        x => Err(type_error(&format!("Can't get member '{key}' of non-object type"), x)),
+        x => Err(typerr(&format!("Can't get member '{key}' of non-object type "), x)),
     }
 }
 
@@ -335,7 +426,7 @@ pub fn to_int(j: &Json) -> JResult<i64> {
 pub fn to_json_bool(j: &Json) -> JResult<bool> {
     match j {
         Json::Bool(b) => Ok(*b),
-        x => Err(type_error("Expected bool", x)),
+        x => Err(typerr("Expected bool, got ", x)),
     }
 }
 
@@ -358,16 +449,32 @@ pub fn to_option<T>(j: &Json, f: impl FnOnce(&Json) -> JResult<T>) -> JResult<Op
 
 /// `JsonUtil.to_list` (`Null` is the empty list).
 pub fn to_list<T>(j: &Json, f: impl FnMut(&Json) -> JResult<T>) -> JResult<Vec<T>> {
+    to_list_msg(j, "Not a correct `list`: couldn't import from json.", f)
+}
+
+/// `JsonUtil.to_list ~error_msg`: `List.rev_map f (List.rev l)` (the
+/// last element first), `Not_found` caught
+pub fn to_list_msg<T>(j: &Json, msg: &str, mut f: impl FnMut(&Json) -> JResult<T>) -> JResult<Vec<T>> {
     match j {
-        Json::List(l) => l.iter().map(f).collect(),
+        Json::List(l) => {
+            let r: JResult<Vec<T>> = l.iter().rev().map(&mut f).collect();
+            let mut v = catch_nf(r, msg, j)?;
+            v.reverse();
+            Ok(v)
+        }
         Json::Null => Ok(Vec::new()),
-        x => Err(type_error("Not a correct `list`: couldn't import from json.", x)),
+        x => Err(type_error(msg, x)),
     }
 }
 
-/// `JsonUtil.to_array` (same shape as `to_list`).
+/// `JsonUtil.to_array` (`Tools.array_map_of_list`: first to last, no
+/// `Not_found` handler).
 pub fn to_array<T>(j: &Json, f: impl FnMut(&Json) -> JResult<T>) -> JResult<Vec<T>> {
-    to_list(j, f)
+    match j {
+        Json::List(l) => l.iter().map(f).collect(),
+        Json::Null => Ok(Vec::new()),
+        x => Err(type_error("Not a correct `array`: couldn't import from json.", x)),
+    }
 }
 
 /// `JsonUtil.to_pair` with the default labels.
@@ -376,14 +483,27 @@ pub fn to_pair<A, B>(
     f1: impl FnOnce(&Json) -> JResult<A>,
     f2: impl FnOnce(&Json) -> JResult<B>,
 ) -> JResult<(A, B)> {
-    const MSG: &str = "Not a correct `pair`: couldn't import from json.";
+    to_pair_msg(j, "Not a correct `pair`: couldn't import from json.", f1, f2)
+}
+
+/// `JsonUtil.to_pair ~error_msg` (second component first)
+pub fn to_pair_msg<A, B>(
+    j: &Json,
+    msg: &str,
+    f1: impl FnOnce(&Json) -> JResult<A>,
+    f2: impl FnOnce(&Json) -> JResult<B>,
+) -> JResult<(A, B)> {
     match j {
-        Json::Assoc(l) if l.len() == 2 => {
-            let a = assoc_or(l, "first", MSG, j)?;
-            let b = assoc_or(l, "second", MSG, j)?;
-            Ok((f1(a)?, f2(b)?))
-        }
-        x => Err(type_error(MSG, x)),
+        Json::Assoc(l) if l.len() == 2 => catch_nf(
+            (|| {
+                let b = f2(assoc_nf(l, "second")?)?;
+                let a = f1(assoc_nf(l, "first")?)?;
+                Ok((a, b))
+            })(),
+            msg,
+            j,
+        ),
+        x => Err(type_error(msg, x)),
     }
 }
 
@@ -394,15 +514,29 @@ pub fn to_triple<A, B, C>(
     f2: impl FnOnce(&Json) -> JResult<B>,
     f3: impl FnOnce(&Json) -> JResult<C>,
 ) -> JResult<(A, B, C)> {
-    const MSG: &str = "Not a correct `triple`: couldn't import from json.";
+    to_triple_msg(j, "Not a correct `triple`: couldn't import from json.", f1, f2, f3)
+}
+
+/// `JsonUtil.to_triple ~error_msg` (third component first)
+pub fn to_triple_msg<A, B, C>(
+    j: &Json,
+    msg: &str,
+    f1: impl FnOnce(&Json) -> JResult<A>,
+    f2: impl FnOnce(&Json) -> JResult<B>,
+    f3: impl FnOnce(&Json) -> JResult<C>,
+) -> JResult<(A, B, C)> {
     match j {
-        Json::Assoc(l) if l.len() == 3 => {
-            let a = assoc_or(l, "first", MSG, j)?;
-            let b = assoc_or(l, "second", MSG, j)?;
-            let c = assoc_or(l, "third", MSG, j)?;
-            Ok((f1(a)?, f2(b)?, f3(c)?))
-        }
-        x => Err(type_error(MSG, x)),
+        Json::Assoc(l) if l.len() == 3 => catch_nf(
+            (|| {
+                let c = f3(assoc_nf(l, "third")?)?;
+                let b = f2(assoc_nf(l, "second")?)?;
+                let a = f1(assoc_nf(l, "first")?)?;
+                Ok((a, b, c))
+            })(),
+            msg,
+            j,
+        ),
+        x => Err(type_error(msg, x)),
     }
 }
 
@@ -419,15 +553,22 @@ pub fn to_map<K: Ord, V>(
     fv: impl Fn(&Json) -> JResult<V>,
 ) -> JResult<BTreeMap<K, V>> {
     const MSG: &str = "Not a correct `map`: couldn't import from json.";
+    // `add (fk (assoc key)) (fv (assoc value)) map`: the value first
     match j {
         Json::List(l) => {
             let mut m = BTreeMap::new();
             for x in l {
                 match x {
                     Json::Assoc(f) if f.len() == 2 => {
-                        let k = assoc_or(f, "key", MSG, x)?;
-                        let v = assoc_or(f, "value", MSG, x)?;
-                        m.insert(fk(k)?, fv(v)?);
+                        let (k, v) = catch_nf(
+                            (|| {
+                                let v = fv(assoc_nf(f, "value")?)?;
+                                Ok((fk(assoc_nf(f, "key")?)?, v))
+                            })(),
+                            MSG,
+                            x,
+                        )?;
+                        m.insert(k, v);
                     }
                     x => return Err(type_error(MSG, x)),
                 }
@@ -445,46 +586,50 @@ pub fn to_map<K: Ord, V>(
 impl Loc {
     /// `Loc.of_compact_yojson ~filenames`.
     pub fn of_compact_yojson(j: &Json, filenames: &[Rc<str>]) -> JResult<Loc> {
-        const NF: &str = "Incorrect AST arrow_notation"; // sic (OCaml's Not_found message)
         const INV: &str = "Invalid location";
         match j {
             Json::Null => Ok(Loc::dummy()),
-            Json::Assoc(l) if l.len() <= 5 => {
-                let file: Rc<str> = match assoc_or(l, "file", NF, j)? {
-                    Json::String(s) => Rc::from(s.as_str()),
-                    Json::Int(i) => usize::try_from(*i)
-                        .ok()
-                        .and_then(|i| filenames.get(i))
-                        .cloned()
-                        .ok_or_else(|| format!("Invalid_argument(\"index out of bounds\") for file {i}"))?,
-                    x => return Err(type_error(INV, x)),
-                };
-                let int = |k: &str| -> JResult<i64> {
-                    match assoc_or(l, k, NF, j)? {
-                        Json::Int(i) => Ok(*i),
-                        x => Err(type_error(INV, x)),
-                    }
-                };
-                let of_line = int("bline")?;
-                let of_chr = int("bchr")?;
-                let to_chr = int("echr")?;
-                let to_line = match assoc(l, "eline") {
-                    None | Some(Json::Null) => of_line,
-                    Some(Json::Int(i)) => *i,
-                    Some(x) => return Err(type_error(INV, x)),
-                };
-                Ok(Loc {
-                    file,
-                    from: Position { line: of_line, chr: of_chr },
-                    to: Position { line: to_line, chr: to_chr },
-                })
-            }
+            Json::Assoc(l) if l.len() <= 5 => catch_nf(
+                (|| {
+                    let file: Rc<str> = match assoc_nf(l, "file")? {
+                        Json::String(s) => Rc::from(s.as_str()),
+                        Json::Int(i) => usize::try_from(*i)
+                            .ok()
+                            .and_then(|i| filenames.get(i))
+                            .cloned()
+                            .ok_or_else(|| invalid_argument("index out of bounds"))?,
+                        x => return Err(type_error(INV, x)),
+                    };
+                    let int = |k: &str| -> JResult<i64> {
+                        match assoc_nf(l, k)? {
+                            Json::Int(i) => Ok(*i),
+                            x => Err(type_error(INV, x)),
+                        }
+                    };
+                    let of_line = int("bline")?;
+                    let of_chr = int("bchr")?;
+                    let to_chr = int("echr")?;
+                    let to_line = match assoc(l, "eline") {
+                        None | Some(Json::Null) => of_line,
+                        Some(Json::Int(i)) => *i,
+                        Some(x) => return Err(type_error(INV, x)),
+                    };
+                    Ok(Loc {
+                        file,
+                        from: Position { line: of_line, chr: of_chr },
+                        to: Position { line: to_line, chr: to_chr },
+                    })
+                })(),
+                "Incorrect AST arrow_notation", // sic
+                j,
+            ),
             x => Err(type_error(INV, x)),
         }
     }
 }
 
-/// `Loc.annoted_of_yojson ~filenames f`.
+/// `Loc.annoted_of_yojson ~filenames f`: `f x, of_compact_yojson l` (the
+/// location first)
 pub fn annoted_of_yojson<T>(
     filenames: &[Rc<str>],
     j: &Json,
@@ -497,7 +642,8 @@ pub fn annoted_of_yojson<T>(
                 ((k1, loc), (k2, v)) if k1 == "loc" && k2 == "val" => (v, loc),
                 _ => return Err(type_error("Invalid location", j)),
             };
-            Ok((f(v)?, Loc::of_compact_yojson(loc, filenames)?))
+            let loc = Loc::of_compact_yojson(loc, filenames)?;
+            Ok((f(v)?, loc))
         }
         Json::Assoc(l) if l.len() == 1 && l[0].0 == "val" => Ok((f(&l[0].1)?, Loc::dummy())),
         x => Err(type_error("Invalid location", x)),

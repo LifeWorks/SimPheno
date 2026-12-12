@@ -208,7 +208,7 @@ impl Renaming {
                 return Ok(out);
             }
             match rest.next() {
-                None => return Err(crate::error::assert_failure("renaming.ml", 152)),
+                None => return Err(crate::error::ocaml_assert_failure("core/dataStructures/renaming.ml", 147, 10, 16)),
                 Some(&h) => {
                     out.unsafe_imperative_add(pre, h);
                     pre = h;

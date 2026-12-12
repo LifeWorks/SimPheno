@@ -937,7 +937,7 @@ fn print_internal_rhs(f: &mut Formatter, sigs: &Signatures, ag_ty: usize, site: 
             f.print_string("}");
         }
         RuleInternal::IAnyErased | RuleInternal::IValErased(_) => {
-            return Err(kappa_ds::error::assert_failure("term/lKappa.ml", 334))
+            return Err(kappa_ds::error::ocaml_assert_failure("core/term/lKappa.ml", 334, 37, 43))
         }
     }
     Ok(())
@@ -948,7 +948,7 @@ fn print_link_rhs(f: &mut Formatter, ltypes: bool, sigs: &Signatures, p: &RaPort
         Switching::Linked(i) => f.print_string(i.to_string()),
         Switching::Freed => f.print_string("."),
         Switching::Maintained => print_ra_link(f, sigs, &|f, a| print_link_annot(f, ltypes, sigs, a), &p.0 .0)?,
-        Switching::Erased => return Err(kappa_ds::error::assert_failure("term/lKappa.ml", 359)),
+        Switching::Erased => return Err(kappa_ds::error::ocaml_assert_failure("core/term/lKappa.ml", 359, 14, 20)),
     }
     Ok(())
 }

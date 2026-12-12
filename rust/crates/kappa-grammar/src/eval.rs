@@ -702,3 +702,23 @@ fn compile_inner(
     let init_l = compile_inits(dm, warning, rescale_init, cm, &env, inits)?;
     Ok((env, has_tracking, init_l))
 }
+
+/// `Eval.compile_modifications_no_track ~debug_mode ~warning
+/// ~compile_mode_on contact_map domain l` (the interventions typed at
+/// KaSim's toplevel or sent to the simulation agent): the domain and the
+/// modifications, in order.
+pub fn compile_modifications_no_track(
+    dm: bool,
+    warning: &mut Warning,
+    cm: &ContactMap,
+    env: PreEnv,
+    l: &[crate::compiled::CompiledModif],
+) -> KResult<(PreEnv, Vec<Modification>)> {
+    let refs = Refs { algs: &[], rules: &[] };
+    let mut env = env;
+    let mut effects = Vec::new();
+    for m in l {
+        env = effects_of_modif(dm, warning, &refs, RevDep::Modif(-1), cm, env, &mut effects, m)?;
+    }
+    Ok((env, effects))
+}

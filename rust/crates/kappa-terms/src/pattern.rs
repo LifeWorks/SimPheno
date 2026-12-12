@@ -42,8 +42,27 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+/// An `assert` of `core/term/pattern.ml` at `line` (the column is that of
+/// its `assert` keyword)
 fn af(line: u32) -> KappaError {
-    assert_failure("pattern.ml", line)
+    let col = match line {
+        105 => 4,
+        244 => 12,
+        402 => 18,
+        407 | 412 | 540 => 16,
+        622 => 14,
+        688 => 38,
+        1004 | 1029 => 22,
+        1008 | 1706 => 20,
+        1573 => 27,
+        1609 => 61,
+        1632 => 45,
+        1639 => 18,
+        1815 => 24,
+        // `List_util.pop_last []` (unreachable: `l` is not empty)
+        _ => return assert_failure("pattern.ml", line),
+    };
+    kappa_ds::error::ocaml_assert_failure("core/term/pattern.ml", line, col, col + 6)
 }
 
 // ---------------------------------------------------------------------------
@@ -2164,6 +2183,12 @@ impl PreEnv {
 
     pub fn id_by_type(&self) -> &IdByType {
         &self.id_by_type
+    }
+
+    /// `env == other` (OCaml physical equality): whether `other` is this
+    /// very record, i.e. no `finish_new` produced a new one in between
+    pub fn same_record(&self, other: &PreEnv) -> bool {
+        Rc::ptr_eq(&self.used_by_a_begin_new, &other.used_by_a_begin_new)
     }
 
     /// `PreEnv.of_env env`

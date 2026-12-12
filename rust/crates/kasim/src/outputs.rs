@@ -134,6 +134,15 @@ impl Outputs {
     }
 
     fn fail(&mut self, e: FileError) {
+        // OCaml raises out of `Outputs.go`: the simulation stops at the call
+        match &e {
+            FileError::Sys(m) => kappa_sim::data::raise_output_error(kappa_ds::error::KappaError::Exn(format!(
+                "Sys_error({})",
+                crate::cli_init::ocaml_string(m)
+            ))),
+            FileError::Exn(m) => kappa_sim::data::raise_output_error(kappa_ds::error::KappaError::Exn(m.clone())),
+            FileError::Unix(_) => (),
+        }
         if self.error.is_none() {
             self.error = Some(e);
         }
@@ -236,8 +245,11 @@ impl Outputs {
             self.plot = Some(p);
         }
         match &mut self.plot {
-            // OCaml: assert false
-            None | Some(Plot::StandBy(..)) => Err(FileError::Sys("Assert_failure(\"core/cli/outputs.ml\", 141, 12)".into())),
+            // OCaml: `assert false`, reached by `$PLOTENTRY` when the model
+            // has no observable (no plot is opened): UB-23
+            None | Some(Plot::StandBy(..)) => Err(FileError::Exn(
+                "File \"core/cli/outputs.ml\", line 156, characters 12-18: Assertion failed".into(),
+            )),
             Some(Plot::Raw(c, is_tsv)) => {
                 let is_tsv = *is_tsv;
                 c.print(|f| {
@@ -378,7 +390,7 @@ impl Outputs {
         let uuid = self.uuid;
         let (ext, body): (&str, Vec<u8>) = if check_suffix(file, ".dot") {
             let mut f = Formatter::new();
-            print_dot_snapshot(&mut f, colors, uuid, s);
+            print_dot_snapshot(&mut f, colors, Some(uuid), s);
             (".dot", f.take_buffer())
         } else if check_suffix(file, ".json") {
             (".json", ocaml_compat::ostr::into_bytes(write_snapshot(s)))
@@ -406,7 +418,7 @@ impl Outputs {
             ocaml_compat::ostr::into_bytes(write_din(&self.names.din_rules, d, end))
         } else {
             let mut f = Formatter::new();
-            print_dot_din(&mut f, self.uuid, &self.names.din_rules, d);
+            print_dot_din(&mut f, Some(self.uuid), &self.names.din_rules, d);
             f.print_flush();
             f.take_buffer()
         };
@@ -563,12 +575,14 @@ fn print_dot_cc(f: &mut Formatter, colors: &mut Colors, nb_cc: usize, mix: &Conn
 }
 
 /// `Data.print_dot_snapshot ~uuid f s`
-pub fn print_dot_snapshot(f: &mut Formatter, colors: &mut Colors, uuid: i64, s: &Snapshot) {
+pub fn print_dot_snapshot(f: &mut Formatter, colors: &mut Colors, uuid: Option<i64>, s: &Snapshot) {
     f.open_vbox(0);
     f.print_string(format!("// Snapshot [Event: {}]", s.event));
     f.print_cut();
-    f.print_string(format!("// \"uuid\" : \"{uuid}\""));
-    f.print_cut();
+    if let Some(uuid) = uuid {
+        f.print_string(format!("// \"uuid\" : \"{uuid}\""));
+        f.print_cut();
+    }
     f.print_string("digraph G{");
     f.print_cut();
     for (i, (nb, mix)) in s.agents.iter().enumerate() {
@@ -633,10 +647,12 @@ pub fn write_snapshot(s: &Snapshot) -> String {
 // ---------------------------------------------------------------------
 
 /// `Data.print_dot_din ~uuid desc flux`
-pub fn print_dot_din(f: &mut Formatter, uuid: i64, rules: &[String], d: &DinData) {
+pub fn print_dot_din(f: &mut Formatter, uuid: Option<i64>, rules: &[String], d: &DinData) {
     f.open_vbox(0);
-    f.print_string(format!("// \"uuid\" : \"{uuid}\","));
-    f.print_cut();
+    if let Some(uuid) = uuid {
+        f.print_string(format!("// \"uuid\" : \"{uuid}\","));
+        f.print_cut();
+    }
     f.print_string("digraph G{ label=\"Dynamic influence network\" ; labelloc=\"t\" ; ");
     f.print_string("node [shape=box,style=filled,fillcolor=lightskyblue]");
     f.print_cut();

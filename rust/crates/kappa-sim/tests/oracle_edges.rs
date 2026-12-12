@@ -53,7 +53,16 @@ fn edges_fuzz_matches_ocaml() {
         // invalid mutations make OCaml's graph outdated for good: only
         // allow them in the last part of some sequences
         let invalid_from = if g.chance(40) { len * 4 / 5 } else { usize::MAX };
+        let ub19_before = common::UB19_SKIPPED.load(std::sync::atomic::Ordering::Relaxed);
         while rec.ops.len() < len {
+            // a `species` that overflowed (UB-19) was kept out of the oracle
+            // sequence, but it left Rust's cc cache marked (as OCaml's
+            // would be: no `Cache.reset` on the exception): the two graphs
+            // now differ (a later `snapshot` skips the marked nodes in Rust
+            // only), so the sequence ends here
+            if common::UB19_SKIPPED.load(std::sync::atomic::Ordering::Relaxed) != ub19_before {
+                break;
+            }
             match g.below(100) {
                 0..=44 => rec.mutate(&mut g),
                 45..=49 if rec.ops.len() >= invalid_from => rec.invalid(&mut g),
@@ -62,6 +71,9 @@ fn edges_fuzz_matches_ocaml() {
             }
         }
         let req = json!({"cmd": "sitegraph", "sig": sig_text(s), "ccs": ccs, "seed": [k], "ops": rec.ops});
+        if std::env::var("KAPPA_EDGES_DUMP").ok().and_then(|s| s.parse::<usize>().ok()) == Some(k) {
+            eprintln!("{req}");
+        }
         let ans = o.call(&req).unwrap();
         compare(&format!("seq {k}"), &rec.ops, &rec.res, &ans);
         nops += rec.ops.len();

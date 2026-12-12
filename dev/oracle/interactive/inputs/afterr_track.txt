@@ -1,0 +1,3 @@
+$RUN [E] > 100;
+$TRACK |A()| [true];
+$PRINT "z";

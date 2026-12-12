@@ -9,6 +9,10 @@ license.workspace = true
 name = "KaSim"
 path = "src/main.rs"
 
+[[bin]]
+name = "KaSimAgent"
+path = "src/agent_main.rs"
+
 [lib]
 path = "src/lib.rs"
 

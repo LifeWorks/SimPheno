@@ -1,0 +1,8 @@
+%agent: A(x{u p}, y[y.B])
+%agent: B(y[y.A])
+%init: 20000 B()
+%init: 3000 A(x{u})
+%init: 3000 A(x{p})
+%init: 500 A(x{p}, y[1]), B(y[1])
+%mod: [E] = 0 do $SNAPSHOT "raw.ka" [true]; $SNAPSHOT "plain.ka";
+'b' A(y[.]), B(y[.]) -> A(y[1]), B(y[1]) @ 0.001
