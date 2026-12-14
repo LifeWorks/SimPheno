@@ -2,7 +2,13 @@
 
 use std::os::unix::ffi::OsStrExt;
 
+// see `kasim::malloc` (which also configures it)
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
+    // keep `kasim::malloc` (its constructor) linked in
+    std::hint::black_box(&kasim::malloc::INIT);
     let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let bytes: Vec<Vec<u8>> = raw.iter().skip(1).map(|a| a.as_bytes().to_vec()).collect();
     // `Lwt_unix`'s module initialiser opens an eventfd (its notification

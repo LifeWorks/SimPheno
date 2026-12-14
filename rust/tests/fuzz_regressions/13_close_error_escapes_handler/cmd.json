@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "1", "-u", "event", "-l", "100", "-o", "data.svg", "-syntax", "4"], "nofile": 32,
+ "note": "No descriptor left: the $PRINT fails (Sys_error, printed by KaSim's last handler), then that handler's Outputs.close fails opening the SVG plot; the exception escapes the handler: 'Fatal error: exception Sys_error(...)', exit 2, rest of the handler skipped. Rust printed it as a handled exception (exit 3). Fuzz case900755178 (Phase 6c run)."}

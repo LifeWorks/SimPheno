@@ -33,6 +33,7 @@ use kappa_ds::map::Map;
 use kappa_ds::nbr::Nbr;
 use kappa_ds::operator::RevDep;
 use kappa_ds::random_tree::{RandomTree, TreeError};
+use kappa_ds::renaming::Renaming;
 use kappa_ds::set::Set;
 use kappa_ds::val_map::{ValMap, ValMapError};
 use kappa_sitegraph::agent::Agent as SAgent;
@@ -159,7 +160,7 @@ pub struct Picked {
 pub type Instance = (bool, usize, Option<Picked>);
 
 /// the instances of a rule kept without rectangular approximation
-pub type RuleMatchings = Vec<(Matching, Vec<usize>)>;
+pub type RuleMatchings = Injections;
 
 /// `result` (without the state, which [`Graph`] holds)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,7 +176,7 @@ pub enum Outcome {
 pub struct Graph {
     pub outdated: bool,
     /// without rectangular approximation: rule -> instances (OCaml order)
-    pub matchings_of_rule: BTreeMap<usize, Vec<(Matching, Vec<usize>)>>,
+    pub matchings_of_rule: BTreeMap<usize, RuleMatchings>,
     /// rule -> unary instances (OCaml order)
     pub unary_candidates: BTreeMap<usize, Vec<Picked>>,
     /// rule -> graph cc -> number of instances
@@ -305,28 +306,139 @@ fn obs_from_transformation(
     }
 }
 
-/// `instance_to_matching ~debug_mode domain edges instance patterns`
-fn instance_to_matching(
-    dm: bool,
-    domain: &Env,
-    edges: &Edges,
-    instance: &[i64],
-    patterns: &[Id],
-) -> KResult<Option<Matching>> {
-    let mut m = Matching::empty();
-    for (i, &root) in instance.iter().enumerate() {
-        let pat = *get(patterns, i)?;
-        match matching::reconstruct(dm, domain, edges, &m, i, pat, root_of(root)?)? {
-            None => return Ok(None),
-            Some(m2) => m = m2,
-        }
-    }
-    Ok(Some(m))
-}
-
 /// The unary-rate filter of `all_injections`: `None` no filter,
 /// `Some None` not in the same cc, `Some (Some d)` farther than `d`.
 pub type UnaryFilter = Option<Option<i64>>;
+
+/// The result of `all_injections`: OCaml's `(Matching.t * int list) list`
+/// (in OCaml list order) without the matchings.
+///
+/// An injection is stored as one index per CC into that CC's candidate
+/// roots; the renaming of every candidate root that was reconstructed during
+/// the enumeration is kept once, shared by the injections. [`Self::matching`]
+/// rebuilds an injection's matching with the very `disjoint_union`/`add`
+/// steps of `instance_to_matching` on these renamings: it is the value OCaml
+/// stored (same renamings, same tree shapes), obtained without the graph,
+/// which may have changed since (OCaml reads `matchings_of_rule` later). This
+/// keeps the memory at a few bytes per injection where OCaml (and the
+/// previous port) kept ~0.8 kB (millions of injections for rules of several
+/// CCs on big mixtures).
+#[derive(Debug, Clone, Default)]
+pub struct Injections {
+    levels: std::rc::Rc<Vec<Level>>,
+    len: usize,
+    /// `len * levels.len()` indices, injection after injection
+    idx: Vec<u32>,
+}
+
+/// The candidate roots of one CC of `all_injections` (enumeration order) and
+/// their renamings (`None`: not reconstructed).
+#[derive(Debug, Default)]
+struct Level {
+    roots: Vec<usize>,
+    rens: Vec<Option<Renaming>>,
+}
+
+impl Injections {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn entry(&self, k: usize) -> &[u32] {
+        let n = self.levels.len();
+        &self.idx[k * n..(k + 1) * n]
+    }
+
+    /// The `int list` of injection `k` (roots, last CC first).
+    pub fn rev_roots(&self, k: usize) -> Vec<usize> {
+        self.entry(k).iter().zip(self.levels.iter()).rev().map(|(&j, l)| l.roots[j as usize]).collect()
+    }
+
+    /// The `Matching.t` of injection `k` (`instance_to_matching`).
+    pub fn matching(&self, k: usize) -> KResult<Matching> {
+        let lost = || KappaError::internal("all_injections: injection lost", &Loc::dummy());
+        let mut m = Matching::empty();
+        for (i, (&j, l)) in self.entry(k).iter().zip(self.levels.iter()).enumerate() {
+            let ren = l.rens[j as usize].clone().ok_or_else(lost)?;
+            let co = Set::disjoint_union(&ren.image(), &m.co).ok_or_else(lost)?;
+            m = Matching { map: m.map.add(i, ren), co };
+        }
+        Ok(m)
+    }
+
+    /// `List_util.random rs l`: the index drawn.
+    pub fn random(&self, rs: &mut State) -> Result<usize, RandomError> {
+        let i = rs.int(self.len as i64)? as usize;
+        if i < self.len {
+            Ok(i)
+        } else {
+            Err(RandomError::InvalidBound("List.nth"))
+        }
+    }
+
+    /// Keep the injections `keep` says yes to, called in list order.
+    fn retain(&mut self, mut keep: impl FnMut(&Injections, usize) -> KResult<bool>) -> KResult<()> {
+        let mut idx = Vec::new();
+        let mut len = 0;
+        for k in 0..self.len {
+            if keep(self, k)? {
+                idx.extend_from_slice(self.entry(k));
+                len += 1;
+            }
+        }
+        self.idx = idx;
+        self.len = len;
+        Ok(())
+    }
+}
+
+/// The enumeration of `Instances.fold_instances` (first CC outermost, each
+/// CC's roots in `IntCollection.fold` order) fused with
+/// `instance_to_matching`. Reconstruction only depends on the root and
+/// `disjoint_union` on the prefix, so the renaming of a root is
+/// reconstructed once, when the first complete instance using it is checked
+/// (when OCaml first reconstructs it: an error is raised at the same point),
+/// and the codomain of a prefix is computed once for all the instances that
+/// share it. Instances whose matching is `None` are dropped.
+#[allow(clippy::too_many_arguments)]
+fn enumerate_injections(
+    dm: bool,
+    domain: &Env,
+    edges: &Edges,
+    patterns: &[Id],
+    levels: &mut [Level],
+    i: usize,
+    co: &Set<usize>,
+    cur: &mut [u32],
+    out: &mut Vec<u32>,
+    count: &mut usize,
+) -> KResult<()> {
+    let last = i + 1 == levels.len();
+    for k in 0..levels[i].roots.len() {
+        let ren = match &levels[i].rens[k] {
+            Some(r) => r.clone(),
+            None => {
+                let r = matching::reconstruct_renaming(dm, domain, edges, patterns[i], levels[i].roots[k])?;
+                levels[i].rens[k] = Some(r.clone());
+                r
+            }
+        };
+        cur[i] = k as u32;
+        if last {
+            if Set::disjoint_union_is_some(&ren.image(), co) {
+                out.extend_from_slice(cur);
+                *count += 1;
+            }
+        } else if let Some(co2) = Set::disjoint_union(&ren.image(), co) {
+            enumerate_injections(dm, domain, edges, patterns, levels, i + 1, &co2, cur, out, count)?;
+        }
+    }
+    Ok(())
+}
 
 /// `all_injections ~debug_mode ?excp ?unary_rate ?rule_id insts domain edges
 /// patterns`: the list in OCaml order (last enumerated first).
@@ -338,46 +450,47 @@ pub fn all_injections(
     domain: &Env,
     edges: &mut Edges,
     patterns: &[Id],
-) -> KResult<Vec<(Matching, Vec<usize>)>> {
-    let mut out: Vec<(Matching, Vec<usize>)> = {
-        let e: &Edges = edges;
-        instances.fold_instances(excp, patterns, Vec::new(), &mut |instance, mut acc| {
-            if let Some(m) = instance_to_matching(dm, domain, e, instance, patterns)? {
-                let rev_roots = instance.iter().rev().map(|r| root_of(*r)).collect::<KResult<Vec<_>>>()?;
-                acc.push((m, rev_roots));
-            }
-            Ok(acc)
-        })?
-    };
-    out.reverse();
-    match unary_rate {
-        None => Ok(out),
-        Some(None) => {
-            let mut res = Vec::new();
-            for x in out {
-                let keep = match x.1.as_slice() {
-                    [r1, r2] => !edges.in_same_connected_component(*r1, *r2)?,
-                    _ => false,
-                };
-                if keep {
-                    res.push(x);
-                }
-            }
-            Ok(res)
-        }
-        Some(Some(max_distance)) => {
-            let mut res = Vec::new();
-            for x in out {
-                let nodes = matching::elements_with_types(domain, patterns, &x.0)?;
-                let n0 = get(&nodes, 0)?;
-                let n1 = get(&nodes, 1)?;
-                if edges.are_connected(Some(max_distance), n0, n1)?.is_none() {
-                    res.push(x);
-                }
-            }
-            Ok(res)
+) -> KResult<Injections> {
+    let n = patterns.len();
+    let mut levels = Vec::with_capacity(n);
+    for &pat in patterns {
+        let roots: Vec<usize> = match excp {
+            Some((p, r)) if is_equal_canonicals(p, pat) => vec![r],
+            _ => instances.roots.of_pattern(pat).as_slice().iter().rev().map(|r| root_of(*r)).collect::<KResult<_>>()?,
+        };
+        let rens = vec![None; roots.len()];
+        levels.push(Level { roots, rens });
+    }
+    let mut idx = Vec::new();
+    let mut len = 0;
+    if n == 0 {
+        // the one empty instance, whose matching is `Matching.empty`
+        len = 1;
+    } else if levels.iter().all(|l| !l.roots.is_empty()) {
+        let mut cur = vec![0u32; n];
+        enumerate_injections(dm, domain, edges, patterns, &mut levels, 0, &Set::empty(), &mut cur, &mut idx, &mut len)?;
+        // OCaml list order: last enumerated first
+        for k in 0..len / 2 {
+            let (a, b) = idx.split_at_mut((len - 1 - k) * n);
+            a[k * n..(k + 1) * n].swap_with_slice(&mut b[..n]);
         }
     }
+    let mut out = Injections { levels: std::rc::Rc::new(levels), len, idx };
+    match unary_rate {
+        None => {}
+        Some(None) => out.retain(|injs, k| match injs.rev_roots(k).as_slice() {
+            [r1, r2] => Ok(!edges.in_same_connected_component(*r1, *r2)?),
+            _ => Ok(false),
+        })?,
+        Some(Some(max_distance)) => out.retain(|injs, k| {
+            let inj = injs.matching(k)?;
+            let nodes = matching::elements_with_types(domain, patterns, &inj)?;
+            let n0 = get(&nodes, 0)?;
+            let n1 = get(&nodes, 1)?;
+            Ok(edges.are_connected(Some(max_distance), n0, n1)?.is_none())
+        })?,
+    }
+    Ok(out)
 }
 
 impl Graph {
@@ -455,7 +568,7 @@ impl Graph {
         self.journal.fresh = false;
     }
 
-    fn set_matchings_of_rule(&mut self, k: usize, v: Option<Vec<(Matching, Vec<usize>)>>) {
+    fn set_matchings_of_rule(&mut self, k: usize, v: Option<RuleMatchings>) {
         let old = match v {
             Some(v) => self.matchings_of_rule.insert(k, v),
             None => self.matchings_of_rule.remove(&k),
@@ -625,8 +738,8 @@ impl Graph {
             match self.matchings_of_rule.get(&id) {
                 Some(l) if l.is_empty() => return Ok(None),
                 Some(l) => {
-                    let (a, b) = kappa_ds::list_util::random(&mut self.imp.random_state, l).map_err(rand_err)?;
-                    return Ok(Some(Picked { inj: a.clone(), rev_roots: b.clone(), path: None }));
+                    let k = l.random(&mut self.imp.random_state).map_err(rand_err)?;
+                    return Ok(Some(Picked { inj: l.matching(k)?, rev_roots: l.rev_roots(k), path: None }));
                 }
                 None => {}
             }
@@ -854,7 +967,8 @@ impl Graph {
                     &mut self.edges,
                     patterns,
                 )?;
-                for (inj, _) in injs {
+                for k in 0..injs.len() {
+                    let inj = injs.matching(k)?;
                     let f = |p: &Place| p.concretize(dm, &inj, &empty);
                     let tests2 = tests
                         .iter()
@@ -1069,13 +1183,22 @@ impl Graph {
     }
 
     /// `compute_unary_number` + the `store_activity` of `unary_rule_update`
-    fn unary_rule_update(&mut self, env: &Model, counter: &Counter, i: usize, rule: &ElementaryRule, store: &mut Store) -> KResult<()> {
+    /// `changed`: the keys of `changed_connectivity` in `Hashtbl.fold` order.
+    fn unary_rule_update(
+        &mut self,
+        env: &Model,
+        counter: &Counter,
+        i: usize,
+        rule: &ElementaryRule,
+        changed: &[i64],
+        store: &mut Store,
+    ) -> KResult<()> {
         let Some((unrate, _)) = &rule.unary_rate else { return Ok(()) };
         let pat1 = *get(&rule.connected_components, 0)?;
         let pat2 = *get(&rule.connected_components, 1)?;
         let old_pack = self.nb_rectangular_instances_by_cc.get(&i).cloned().unwrap_or_else(ValMap::empty);
         let instances = &self.imp.instances;
-        let new_pack = self.imp.changed_connectivity.fold(old_pack, |cc, (), i_inst| {
+        let new_pack = changed.iter().fold(old_pack, |i_inst, &cc| {
             let new_v = instances.number_of_unary_instances_in_cc((pat1, pat2), cc as usize);
             if new_v == 0 {
                 i_inst.remove(cc)
@@ -1134,8 +1257,10 @@ impl Graph {
         let deps = self.outdated_elements.clone();
         self.update_aux(env, counter, &deps, &mut perts, store)?;
         if !self.imp.changed_connectivity.is_empty() {
+            // the table does not change during the loop: fold it once
+            let changed: Vec<i64> = self.imp.changed_connectivity.iter().map(|(k, ())| k).collect();
             for (i, rule) in env.rules.iter().enumerate() {
-                self.unary_rule_update(env, counter, i, rule, store)?;
+                self.unary_rule_update(env, counter, i, rule, &changed, store)?;
             }
             self.imp.changed_connectivity.reset();
         }
@@ -1356,8 +1481,8 @@ impl Graph {
                     outputs(Data::CounterWarning(crate::data::CounterWarning::NotApply(trace::print_event_kind(ek))));
                     Ok(false)
                 } else {
-                    let (h, _) = kappa_ds::list_util::random(&mut self.imp.random_state, &l).map_err(rand_err)?;
-                    let h = h.clone();
+                    let k = l.random(&mut self.imp.random_state).map_err(rand_err)?;
+                    let h = l.matching(k)?;
                     match self.transform_by_a_rule(dm, outputs, env, counter, ek, None, rule, &h)? {
                         Outcome::Success => Ok(true),
                         Outcome::Blocked => Ok(false),

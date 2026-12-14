@@ -57,40 +57,61 @@ pub enum Item {
 /// compil's lists, in source order.
 pub fn apply(items: Vec<Item>, compil: ParsingCompil) -> ParsingCompil {
     let mut r = compil;
+    // `insert(0, x)` on every list, done as a `push` on the reversed lists
+    macro_rules! flip {
+        () => {
+            r.rules.reverse();
+            r.variables.reverse();
+            r.signatures.reverse();
+            r.tokens.reverse();
+            r.volumes.reverse();
+            r.init.reverse();
+            r.observables.reverse();
+            r.perturbations.reverse();
+            r.configurations.reverse();
+            r.conflicts.reverse();
+            r.sequential_bonds.reverse();
+        };
+    }
+    flip!();
     for it in items.into_iter().rev() {
         match it {
-            Item::Rule(x) => r.rules.insert(0, x),
-            Item::Variable(x) => r.variables.insert(0, x),
+            Item::Rule(x) => r.rules.push(x),
+            Item::Variable(x) => r.variables.push(x),
             Item::Instr(i) => match i {
-                Instruction::Rule(label, guard, rule, _) => r.rules.insert(0, (label, guard, rule)),
-                Instruction::Sig(ag) => r.signatures.insert(0, ag),
-                Instruction::TokenSig(t) => r.tokens.insert(0, t),
-                Instruction::VolSig(a, b, c) => r.volumes.insert(0, (a, b, c)),
-                Instruction::Init(x) => r.init.insert(0, x),
-                Instruction::Declare(v) => r.variables.insert(0, v),
+                Instruction::Rule(label, guard, rule, _) => r.rules.push((label, guard, rule)),
+                Instruction::Sig(ag) => r.signatures.push(ag),
+                Instruction::TokenSig(t) => r.tokens.push(t),
+                Instruction::VolSig(a, b, c) => r.volumes.push((a, b, c)),
+                Instruction::Init(x) => r.init.push(x),
+                Instruction::Declare(v) => r.variables.push(v),
                 Instruction::Obs(v) => {
                     let ((lbl, pos), _) = &v;
-                    r.observables.insert(0, (AlgExpr::AlgVar(lbl.clone()), pos.clone()));
-                    r.variables.insert(0, v);
+                    r.observables.push((AlgExpr::AlgVar(lbl.clone()), pos.clone()));
+                    r.variables.push(v);
                 }
-                Instruction::Plot(e) => r.observables.insert(0, e),
-                Instruction::Pert(p) => r.perturbations.insert(0, p),
-                Instruction::Config(c) => r.configurations.insert(0, c),
+                Instruction::Plot(e) => r.observables.push(e),
+                Instruction::Pert(p) => r.perturbations.push(p),
+                Instruction::Config(c) => r.configurations.push(c),
                 Instruction::GuardParam((n, _), b) => {
                     r.guard_param_values.insert(n, b);
                 }
-                Instruction::Conflict(a, b, c) => r.conflicts.insert(0, (a, b, c)),
-                Instruction::SequentialBond(a, b, c) => r.sequential_bonds.insert(0, (a, b, c)),
+                Instruction::Conflict(a, b, c) => r.conflicts.push((a, b, c)),
+                Instruction::SequentialBond(a, b, c) => r.sequential_bonds.push((a, b, c)),
             },
         }
     }
+    flip!();
     r
 }
 
 /// `KappaParser.start_rule KappaLexer.token lexbuf compil`.
 pub(crate) fn start_rule(lb: &mut LexBuf, env: &mut Env<V>, compil: ParsingCompil) -> Result<ParsingCompil, ParseOutcome> {
     match yyparse_env(&mut Parser3, START_RULE, lb, None, env) {
-        Ok(V::Items(items)) => Ok(apply(items, compil)),
+        Ok(v @ (V::Items(_) | V::RevItems(_))) => match v.items() {
+            Ok(items) => Ok(apply(items, compil)),
+            Err(_) => Err(ParseOutcome::Escaped("BUG start_rule value".into())),
+        },
         Ok(other) => Err(ParseOutcome::Escaped(format!("BUG start_rule value {other:?}"))),
         Err(ParseFailure::Action(Raised::Syntax(m, l)) | ParseFailure::Lex(LexError::Syntax(m, l))) => {
             Err(ParseOutcome::Errors(vec![(m, l)]))
@@ -121,6 +142,12 @@ fn rule_keys() -> &'static [String] {
 
 pub fn rule_key(n: usize) -> Option<&'static str> {
     rule_keys().get(n).map(String::as_str)
+}
+
+/// `x :: rest` on a list kept last element first.
+fn rcons<T>(x: T, mut rest_rev: Vec<T>) -> Vec<T> {
+    rest_rev.push(x);
+    rest_rev
 }
 
 fn cons<T>(x: T, rest: Vec<T>) -> Vec<T> {
@@ -178,20 +205,20 @@ impl Parser3 {
             "start_rule: LABEL rule_expression newline" => {
                 let (g, r) = rule_expr(env.take(2))?;
                 let l = (s!(1), rhs_pos(env, 1));
-                V::Items(cons(Item::Rule((Some(l), g, r)), env.take(3).items()?))
+                V::RevItems(rcons(Item::Rule((Some(l), g, r)), env.take(3).items_rev()?))
             }
             "start_rule: rule_expression newline" => {
                 let (g, r) = rule_expr(env.take(1))?;
-                V::Items(cons(Item::Rule((None, g, r)), env.take(2).items()?))
+                V::RevItems(rcons(Item::Rule((None, g, r)), env.take(2).items_rev()?))
             }
             "start_rule: LABEL EQUAL alg_expr newline" => {
                 let l = (s!(1), rhs_pos(env, 1));
                 let v = env.take(3).alg()?;
-                V::Items(cons(Item::Variable((l, v)), env.take(4).items()?))
+                V::RevItems(rcons(Item::Variable((l, v)), env.take(4).items_rev()?))
             }
             "start_rule: instruction newline" => {
                 let i = env.take(1).instr()?;
-                V::Items(cons(Item::Instr(i), env.take(2).items()?))
+                V::RevItems(rcons(Item::Instr(i), env.take(2).items_rev()?))
             }
             "start_rule: error" => return syntax("Syntax error", add_pos(env)),
 
@@ -606,7 +633,7 @@ impl Parser3 {
             "pattern: OP_PAR pattern CL_PAR" => env.take(2),
             "pattern: agent_expression COMMA pattern" => {
                 let a = env.take(1).agent()?;
-                V::Agents(cons(a, env.take(3).agents()?))
+                V::RevAgents(rcons(a, env.take(3).agents_rev()?))
             }
             "pattern: agent_expression" => V::Agents(vec![env.take(1).agent()?]),
 
@@ -617,7 +644,9 @@ impl Parser3 {
             "non_empty_mixture: ID OP_PAR interface_expression CL_PAR COMMA pattern" => {
                 let n = (s!(1), rhs_pos(env, 1));
                 let a = ParametricAgent::Present(n, env.take(3).iface()?, AgentMod::NoMod);
-                V::Mix(vec![cons(a, env.take(6).agents()?)])
+                let mut l = rcons(a, env.take(6).agents_rev()?);
+                l.reverse();
+                V::Mix(vec![l])
             }
 
             "mod_agent:" => V::AgMod(AgentMod::NoMod),

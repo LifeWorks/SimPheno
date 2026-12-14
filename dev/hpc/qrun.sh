@@ -1,11 +1,12 @@
 #!/bin/bash
 # Run a command as a PBS batch job instead of on the login node.
 #
-#   dev/hpc/qrun.sh [-n NCPUS] [-t WALLTIME] [-m MEM] [-N NAME] [-q QUEUE] [-b] -- CMD [ARGS...]
+#   dev/hpc/qrun.sh [-n NCPUS] [-t WALLTIME] [-m MEM] [-N NAME] [-q QUEUE] [-H HOST] [-b] -- CMD [ARGS...]
 #
 # -n  cores (default 8; one node has 48-64)   -t  walltime (default 04:00:00)
 # -m  memory (default 32gb)                    -N  job name (default kappa)
-# -q  queue (default batch)
+# -q  queue (default batch)                   -H  run on this node (e.g. to avoid a
+#                                                  broken one, or to benchmark on one host)
 # -b  block: wait for the job to finish and exit with the command's status
 #     (qsub -W block=true); without -b, print the job id and return.
 #
@@ -15,7 +16,7 @@
 # /data/fengs/kappa-hpc/logs). Paths given to CMD must be on shared storage
 # (/data or /home), not the login node's /tmp.
 set -eu
-NCPUS=8; WALL=04:00:00; MEM=32gb; NAME=kappa; QUEUE=batch; BLOCK=
+NCPUS=8; WALL=04:00:00; MEM=32gb; NAME=kappa; QUEUE=batch; HOST=; BLOCK=
 while [ $# -gt 0 ]; do
   case $1 in
     -n) NCPUS=$2; shift 2 ;;
@@ -23,6 +24,7 @@ while [ $# -gt 0 ]; do
     -m) MEM=$2; shift 2 ;;
     -N) NAME=$2; shift 2 ;;
     -q) QUEUE=$2; shift 2 ;;
+    -H) HOST=$2; shift 2 ;;
     -b) BLOCK=1; shift ;;
     --) shift; break ;;
     *) echo "qrun.sh: unknown option $1" >&2; exit 2 ;;
@@ -36,7 +38,7 @@ SCRIPT=$(mktemp "$LOGDIR/.job-XXXXXX.sh")
   echo "#!/bin/bash"
   echo "#PBS -N $NAME"
   echo "#PBS -q $QUEUE"
-  echo "#PBS -l select=1:ncpus=$NCPUS:mem=$MEM"
+  echo "#PBS -l select=1:ncpus=$NCPUS:mem=$MEM${HOST:+:host=$HOST}"
   echo "#PBS -l walltime=$WALL"
   echo "#PBS -j oe"
   echo "#PBS -o $LOGDIR/$NAME.pbs.out"

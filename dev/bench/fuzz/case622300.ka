@@ -1,0 +1,17 @@
+%agent: D(l)
+%var: 'v0' [min] (|D(),D()|) (0.0119388)
+%var: 'v1' 0.000701896
+'r0' D(l),D(),D() -> D(l),D() @ 1.45
+'r1' D(l),D(l),D(l) -> D(l),D(l),D(l) @ 1.7
+%obs: 'o0' |D(l?),D(l?)|
+%obs: 'o1' |D(l)|
+%obs: 'o2' 'v0'
+%obs: 'o3' |D(l),D()|
+%plot: 'o2'
+%init: 156 D(l)
+%init: 3 D(l)
+%init: 279 D(l),D(l)
+%init: 0 D()
+%init: 17 D()
+%mod: [E-] > 5000 do $STOP
+%mod: [E] > 20000 do $STOP

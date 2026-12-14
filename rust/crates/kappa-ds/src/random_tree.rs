@@ -12,7 +12,7 @@
 use crate::set::Set;
 use ocaml_compat::lockstep::Hasher;
 use ocaml_compat::random::State;
-use std::collections::HashMap;
+use crate::fxhash::{map_with_capacity, FxHashMap};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TreeError {
@@ -28,8 +28,8 @@ pub enum TreeError {
 
 #[derive(Debug, Clone)]
 pub struct RandomTree {
-    mask: HashMap<i64, usize>,
-    unmask: HashMap<usize, i64>,
+    mask: FxHashMap<i64, usize>,
+    unmask: FxHashMap<usize, i64>,
     new_mask: usize,
     inf_list: Set<i64>,
     size: usize,
@@ -56,8 +56,8 @@ impl RandomTree {
             }
         }
         RandomTree {
-            mask: HashMap::with_capacity(n + 1),
-            unmask: HashMap::with_capacity(n + 1),
+            mask: map_with_capacity(n + 1),
+            unmask: map_with_capacity(n + 1),
             new_mask: 1,
             inf_list: Set::empty(),
             size: n,

@@ -199,7 +199,7 @@ fn compile_package(p: &Package, src: Sources<'_>, compile_mode_on: bool, warning
             warnings.push(kappa_sim::data::render_warning(Some(pos), pr));
         }
     };
-    let mut d = lkappa_compiler::compil_of_ast(&mut warning, p.debug_mode, sv(p.syntax), &p.var_overwrite, &ast)?;
+    let mut d = lkappa_compiler::compil_of_ast(&mut warning, p.debug_mode, sv(p.syntax), &p.var_overwrite, ast)?;
     let mut mixture_read = Vec::new();
     let (overwrite_init, overwrite_t0) = match &p.mixture {
         None => (None, None),

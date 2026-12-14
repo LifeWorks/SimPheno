@@ -1,0 +1,17 @@
+# NAME | DIR | KaSim arguments (see bench.sh). Limits chosen so that OCaml
+# runs ~10-60 s on a compute node.
+big        | examples/large/big      | -syntax 3 big_0.ka big_1.ka big_2.ka -u event -l 200000 -p 1000
+ensemble   | examples/large/ensemble | ensemble.ka init_ensemble.ka obs_pheromone_peak_ensemble2.ka -u event -l 300000 -p 1000
+minikai    | examples/large/minikai  | minikai_counters.ka -u event -l 1000000 -p 1000
+sos        | examples/large/sos      | sos.ka -u event -l 1000000 -p 1000
+toy_Wnt    | examples                | toy_Wnt.ka -u event -l 400000 -p 1000
+n_phos_10  | examples/benchmarks/CMSB2017-KaDe-tool-paper/n_phos_sites | -syntax 3 n_phos_sites_10.ka -u event -l 100000 -p 1000
+n_phos_c10 | examples/benchmarks/CMSB2017-KaDe-tool-paper/n_phos_sites_with_counter | -syntax 3 n_phos_sites_with_counter_10.ka -u event -l 200000 -p 1000
+egfr_net   | examples/benchmarks/CMSB2017-KaDe-tool-paper/BNGL | -syntax 3 egfr_net.ka -u event -l 40000 -p 1000
+egfr_red   | examples/benchmarks/CMSB2017-KaDe-tool-paper/BNGL | -syntax 3 egfr_net_red.ka -u event -l 40000 -p 1000
+repressil  | examples/benchmarks/CMSB2017-KaDe-tool-paper/BNGL | -syntax 3 Repressilator.ka -u event -l 40000 -p 1000
+fceri_fyn  | examples/benchmarks/CMSB2017-KaDe-tool-paper/BNGL/FceriModels | -syntax 3 fceri_fyn_trimer.ka -u event -l 200000 -p 1000
+tgf_21     | examples/benchmarks/TCCB2018-local-traces/TGF/V21 | -syntax 3 NTactivationTGF_21.ka -u event -l 200000 -p 1000
+fz409077   | dev/bench/fuzz | case409077.ka -mode batch -seed 352812649 -u event -l 1 -p 1 -syntax 3
+fz424034   | dev/bench/fuzz | case424034.ka -mode batch -seed 200508674 -u event -l 200 -syntax 4
+fz622300   | dev/bench/fuzz | case622300.ka -mode batch -seed 345566280 -u time -l 0.5 -p 0.5 -var v1 100 -syntax 3

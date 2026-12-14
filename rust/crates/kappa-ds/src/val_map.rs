@@ -16,7 +16,7 @@
 //!   option (PLAN.md §11).
 
 use ocaml_compat::random::{RandomError, State};
-use std::rc::Rc;
+use crate::src_rc::SRc;
 
 #[derive(Debug)]
 struct Node {
@@ -28,7 +28,7 @@ struct Node {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct ValMap(Option<Rc<Node>>);
+pub struct ValMap(Option<SRc<Node>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValMapError {
@@ -94,7 +94,7 @@ impl ValMap {
     }
 
     fn mk(left: ValMap, key: i64, right: ValMap, height: i64, acc: i64) -> Self {
-        ValMap(Some(Rc::new(Node { left, key, right, height, acc })))
+        ValMap(Some(SRc::new(Node { left, key, right, height, acc })))
     }
 
     fn create(l: ValMap, key: i64, acc: i64, r: ValMap) -> Self {

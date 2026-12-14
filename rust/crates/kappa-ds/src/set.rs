@@ -3,26 +3,47 @@
 //! The *shape* of the tree is observable: `random` indexes elements in
 //! post-order (left subtree, right subtree, node), see `find_acc`. So
 //! `balance`, `add`, `remove`, `merge` and `join` follow the OCaml code line by
-//! line, including its physical-equality shortcuts (`o == l` → `Rc::ptr_eq`).
+//! line, including its physical-equality shortcuts (`o == l` → `SRc::ptr_eq`).
 //!
 //! Persistence: OCaml code freely keeps old versions of sets. `Set` is an
 //! `Rc`-shared immutable tree, so `clone` is O(1) and old versions stay valid.
 
 use ocaml_compat::random::State;
 use std::cmp::Ordering;
-use std::rc::Rc;
+use crate::src_rc::SRc;
 
 #[derive(Debug)]
 struct Node<T> {
     left: Set<T>,
     value: T,
     right: Set<T>,
-    height: i64,
-    size: i64,
+    /// height (top 8 bits) and size (low 56 bits): one word, so that a
+    /// node is as small as OCaml's (`Node of {l; v; r; h; s}`)
+    hs: u64,
+}
+
+const SIZE_BITS: u32 = 56;
+
+impl<T> Node<T> {
+    #[inline]
+    fn height(&self) -> i64 {
+        (self.hs >> SIZE_BITS) as i64
+    }
+
+    #[inline]
+    fn size(&self) -> i64 {
+        (self.hs & ((1u64 << SIZE_BITS) - 1)) as i64
+    }
+}
+
+#[inline]
+fn pack_hs(height: i64, size: i64) -> u64 {
+    debug_assert!((0..256).contains(&height) && (0..1i64 << SIZE_BITS).contains(&size));
+    ((height as u64) << SIZE_BITS) | size as u64
 }
 
 #[derive(Debug)]
-pub struct Set<T>(Option<Rc<Node<T>>>);
+pub struct Set<T>(Option<SRc<Node<T>>>);
 
 impl<T> Clone for Set<T> {
     fn clone(&self) -> Self {
@@ -48,7 +69,7 @@ impl<T: Ord + Clone> Eq for Set<T> {}
 fn same<T>(a: &Set<T>, b: &Set<T>) -> bool {
     match (&a.0, &b.0) {
         (None, None) => true,
-        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        (Some(x), Some(y)) => SRc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -63,23 +84,22 @@ impl<T: Ord + Clone> Set<T> {
     }
 
     pub fn height(&self) -> i64 {
-        self.0.as_ref().map_or(0, |n| n.height)
+        self.0.as_ref().map_or(0, |n| n.height())
     }
 
     pub fn size(&self) -> i64 {
-        self.0.as_ref().map_or(0, |n| n.size)
+        self.0.as_ref().map_or(0, |n| n.size())
     }
 
     fn node(left: Set<T>, value: T, right: Set<T>) -> Self {
         let hl = left.height();
         let hr = right.height();
         let size = left.size() + right.size() + 1;
-        Set(Some(Rc::new(Node {
+        Set(Some(SRc::new(Node {
             left,
             value,
             right,
-            height: (if hl > hr { hl } else { hr }) + 1,
-            size,
+            hs: pack_hs((if hl > hr { hl } else { hr }) + 1, size),
         })))
     }
 
@@ -166,10 +186,10 @@ impl<T: Ord + Clone> Set<T> {
             (None, _) => right.add(value),
             (_, None) => left.add(value),
             (Some(l), Some(r)) => {
-                if l.height > r.height + 2 {
+                if l.height() > r.height() + 2 {
                     let right2 = Self::join(&l.right, value, right);
                     Self::balance(l.left.clone(), l.value.clone(), right2)
-                } else if r.height > l.height + 2 {
+                } else if r.height() > l.height() + 2 {
                     let left2 = Self::join(left, value, &r.left);
                     Self::balance(left2, r.value.clone(), r.right.clone())
                 } else {
@@ -272,8 +292,8 @@ impl<T: Ord + Clone> Set<T> {
             (None, _) => s2.clone(),
             (_, None) => s1.clone(),
             (Some(n1), Some(n2)) => {
-                if n1.height > n2.height {
-                    if n2.height == 1 {
+                if n1.height() > n2.height() {
+                    if n2.height() == 1 {
                         s1.add(n2.value.clone())
                     } else {
                         let (l2, _, r2) = s2.split(&n1.value);
@@ -281,7 +301,7 @@ impl<T: Ord + Clone> Set<T> {
                         let r = Self::union(&n1.right, &r2);
                         Self::join(&l, n1.value.clone(), &r)
                     }
-                } else if n1.height == 1 {
+                } else if n1.height() == 1 {
                     s2.add(n1.value.clone())
                 } else {
                     let (l1, _, r1) = s1.split(&n2.value);
@@ -304,8 +324,8 @@ impl<T: Ord + Clone> Set<T> {
             (None, _) => Some(s2.clone()),
             (_, None) => Some(s1.clone()),
             (Some(n1), Some(n2)) => {
-                if n1.height > n2.height {
-                    if n2.height == 1 {
+                if n1.height() > n2.height() {
+                    if n2.height() == 1 {
                         let out = s1.add(n2.value.clone());
                         if same(&out, s1) {
                             None
@@ -319,7 +339,7 @@ impl<T: Ord + Clone> Set<T> {
                             _ => None,
                         }
                     }
-                } else if n1.height == 1 {
+                } else if n1.height() == 1 {
                     let out = s2.add(n1.value.clone());
                     if same(s2, &out) {
                         None
@@ -333,6 +353,25 @@ impl<T: Ord + Clone> Set<T> {
                         _ => None,
                     }
                 }
+            }
+        }
+    }
+
+    /// `disjoint_union s1 s2 <> None`, without building the union when one
+    /// of the sets is a singleton (then `disjoint_union` is an `add`, which
+    /// gives back the same set iff the element is already in).
+    pub fn disjoint_union_is_some(s1: &Set<T>, s2: &Set<T>) -> bool {
+        match (&s1.0, &s2.0) {
+            (None, _) | (_, None) => true,
+            (Some(n1), Some(n2)) => {
+                if n1.height() > n2.height() {
+                    if n2.height() == 1 {
+                        return !s1.mem(&n2.value);
+                    }
+                } else if n1.height() == 1 {
+                    return !s2.mem(&n1.value);
+                }
+                Self::disjoint_union(s1, s2).is_some()
             }
         }
     }
@@ -371,7 +410,7 @@ impl<T: Ord + Clone> Set<T> {
     pub fn shape(&self) -> Vec<(T, i64)> {
         fn go<T: Clone>(s: &Set<T>, out: &mut Vec<(T, i64)>) {
             if let Some(n) = &s.0 {
-                out.push((n.value.clone(), n.height));
+                out.push((n.value.clone(), n.height()));
                 go(&n.left, out);
                 go(&n.right, out);
             }
@@ -435,7 +474,7 @@ impl<T: Ord + Clone> Set<T> {
     /// OCaml `find_acc`: **post-order** index (left, right, node).
     fn find_acc(&self, aim: i64) -> Option<&T> {
         let n = self.0.as_ref()?;
-        if aim >= n.size {
+        if aim >= n.size() {
             return None;
         }
         let acc_l = n.left.size();
@@ -473,10 +512,10 @@ impl<T: Ord + Clone> Set<T> {
                     let (hl, sl) = go(&n.left, lo, Some(&n.value))?;
                     let (hr, sr) = go(&n.right, Some(&n.value), hi)?;
                     let h = hl.max(hr) + 1;
-                    if n.height != h || n.size != sl + sr + 1 || (hl - hr).abs() > 2 {
+                    if n.height() != h || n.size() != sl + sr + 1 || (hl - hr).abs() > 2 {
                         return None;
                     }
-                    Some((h, n.size))
+                    Some((h, n.size()))
                 }
             }
         }

@@ -805,7 +805,7 @@ Gates:
    or that were killed were rerun alone and are identical).
 New upstream bugs: none.
 
-### Phase 6: remaining Tier-A features + hardening — in progress (started 2026-12-10; 6a, 6b done)
+### Phase 6: remaining Tier-A features + hardening — done (2026-12-10 to 2026-12-13; 6a, 6b, 6c)
 `kappy` talks to OCaml `KappaSwitchman`, which spawns the `KaSimAgent`
 binary (`core/agents/KaSimAgent.ml`, `core/api/kasim_mpi.ml`,
 `kappa_facade.ml`): a Rust `KaSimAgent` is what puts kappy on the Rust
@@ -915,9 +915,8 @@ or explained, and the recheck on the final tree gives **10/10 identical** (the R
 - case409077, case424034, case622300: Rust out of memory under the 16 GB
   cap where OCaml was not (case409077: OCaml 11.45 GB / 18.9 s, Rust
   16.43 GB / 41.2 s; case424034: 11.45 vs 16.43 GB, same speed); the
-  outputs are identical with more memory. The driver now reruns Rust
-  once with twice the cap. **Phase 6c item**: Rust needs ~1.45x OCaml's
-  memory on huge instance sets.
+  outputs are identical with more memory. The driver reran Rust once
+  with twice the cap (removed in 6c: Rust now needs 0.27 GB there).
 The long-run shards ran without a stack limit (the driver's `--stack=8M`
 came later): every case with an OCaml timeout or hang (2 245 cases, 5 017
 runs) was rerun on the final tree under an 8 MB stack (`run
@@ -949,3 +948,122 @@ UB-29 (fresh file name searched forever), UB-30 (`assert false` in
 
 Gates (final tree, PBS jobs 308516/308517): clippy clean; `cargo test --release` **all 48 test binaries green** (oracle_edges also alone);
 `integration_compare.sh` **159/159**; lockstep **57/57**.
+
+#### 6c: performance — done (2026-12-11)
+Benchmark: `dev/bench/bench.sh OUTDIR [REPS] [CASES]` (cases in
+`dev/bench/cases.txt`: the four `examples/large` models, the slowest other
+examples by OCaml time, and the three 6b out-of-memory fuzz cases copied to
+`dev/bench/fuzz/`); every case runs with `-seed 1`, the binaries
+interleaved and serial on one whole node; median wall time and peak RSS
+(`/usr/bin/time`); outputs (`data.csv`, stdout, uuids masked) are checked
+equal between the binaries (big's `data.csv` has a CPU-time column, so it
+differs from run to run). Final run: PBS job 308570 (n072, 3 reps);
+"Rust before" = HEAD ad58c5404.
+
+| model | OCaml s | OCaml MB | Rust before s | before MB | Rust after s | after MB | after/OCaml time, mem |
+|---|---|---|---|---|---|---|---|
+| big (200k ev) | 6.60 | 759 | 9.93 | 869 | 3.72 | 407 | 0.56, 0.54 |
+| ensemble (300k) | 40.31 | 165 | 16.70 | 78 | 11.19 | 65 | 0.28, 0.39 |
+| minikai (1M) | 33.32 | 13 | 33.05 | 8 | 21.48 | 7 | 0.64, 0.55 |
+| sos (1M) | 6.27 | 73 | 4.56 | 52 | 3.04 | 30 | 0.48, 0.41 |
+| toy_Wnt (400k) | 16.13 | 86 | 15.05 | 88 | 9.24 | 11 | 0.57, 0.12 |
+| n_phos_sites_10 (100k) | 18.97 | 170 | 19.75 | 281 | 5.98 | 153 | 0.32, 0.90 |
+| n_phos_sites_with_counter_10 (200k) | 14.13 | 19 | 12.27 | 14 | 7.99 | 9 | 0.57, 0.48 |
+| egfr_net (40k) | 13.37 | 707 | 10.26 | 732 | 5.92 | 464 | 0.44, 0.66 |
+| egfr_net_red (40k) | 12.74 | 780 | 9.79 | 928 | 5.76 | 571 | 0.45, 0.73 |
+| Repressilator (40k) | 12.44 | 842 | 11.50 | 1039 | 6.79 | 689 | 0.55, 0.82 |
+| fceri_fyn_trimer (200k) | 8.85 | 32 | 6.64 | 17 | 4.59 | 14 | 0.52, 0.45 |
+| NTactivationTGF_21 (200k) | 12.30 | 54 | 8.27 | 32 | 6.28 | 27 | 0.51, 0.50 |
+| fuzz case409077 | 19.14 | 11182 | 42.35 | 16049 | 0.22 | 264 | 0.01, 0.02 |
+| fuzz case424034 | 27.68 | 11182 | 28.49 | 16049 | 0.22 | 264 | 0.01, 0.02 |
+| fuzz case622300 | 23.49 | 13504 | 51.63 | 19403 | 0.31 | 264 | 0.01, 0.02 |
+
+Rust is now faster than OCaml and uses less peak memory on every case.
+Changes (none changes an RNG draw, an event, a float or a byte of output):
+- **Rule instances** (`rule_interpreter::Injections`): `all_injections`
+  no longer materialises every combination as a full `Matching`; it keeps,
+  per connected component, the roots (in `IntCollection` order) with their
+  renamings memoised, and the list of valid combinations as indices
+  (`u32` per CC), in OCaml's list order. A matching is rebuilt only for the
+  instance actually picked/applied (`random` = `Random.int len` then the
+  `nth`, as `List_util.random`); the unary filters and `store_obs` read
+  them in order. The last level only tests disjointness
+  (`set::disjoint_union_is_some`, singleton fast path). Effect: the fuzz
+  cases 16-19 GB / 28-52 s -> 0.26 GB / 0.3 s (0.18 GB before the
+  allocator change below).
+- **Quadratic list building** (OCaml `x :: l` ported as `insert(0, ..)` /
+  copy-and-prepend): the parser3/parser4 item/agent lists and
+  `Parser3::apply`'s 11 accumulators are built reversed then flipped;
+  `lkappa_compiler`'s `extra_vars`/`cleaned_rules` likewise;
+  `pattern::finalize` no longer clones `Point`s in `insert_navigation`
+  and `saturate` walks slices instead of `remove(0)`+clone. big: parse
+  went from ~47% of the run (memcpy) to a few %; n_phos_sites_10
+  19.7 s -> 7.6 s.
+- **Allocator**: mimalloc (v2) as global allocator of `KaSim`/
+  `KaSimAgent` (`kasim::malloc`), configured from an ELF constructor to
+  commit on demand and return freed memory at once (its defaults cost
+  5-20 MB extra RSS on small models): ~15-30% faster everywhere.
+- **Hashing**: FxHash (`kappa_ds::fxhash`) for the `IntCollection` index
+  and the `RandomTree` mask tables — lookups only, never iterated, so no
+  order can leak.
+- `unary_rule_update`: the `changed_connectivity` table is folded once
+  per update instead of once per rule (egfr: 14% of the time).
+- **Memory layout**: persistent `Set`/`Map`/`ValMap` nodes use a
+  non-weak `SRc` (`kappa_ds::src_rc`) and pack height+size into one word
+  (16 B less per node); `Edges` tables are compact (`Slot {ag, ty: u32,
+  site: u32}` 16 B instead of 32, `u32` states/sorts, boxed slices, the
+  free-id deque taken in place instead of cloned); the compiler moves
+  the AST instead of cloning it (`compil_of_ast` takes it by value,
+  `translate_clte_into_cgte` moves the init mixtures and rules).
+  Repressilator 1039 -> 689 MB, egfr_net_red 928 -> 571, big 869 -> 407,
+  n_phos_sites_10 281 -> 153.
+- **Release profile**: `lto = "fat"`, `codegen-units = 1` (`debug = 1`
+  kept): 9-21% faster (job 308562, same sources with and without).
+The fuzz driver's "Rust rerun with 2x the memory cap" is removed (FUZZ.md);
+OCaml's 4x-time rerun stays. `dev/hpc/qrun.sh` gained `-H HOST` (pin a
+node, e.g. to keep benchmarks on one machine or avoid a broken one).
+
+Gates (final tree, i.e. with the case-13 fix below):
+- PBS job 308590: `integration_compare.sh` **159/159**; lockstep
+  **57/57**; `interactive_compare.sh` **124/124**; `agent_compare.sh`:
+  direct **453/453**, switchman **39/39**, `tests/kappy` OK, malformed
+  **540/540**, AST mutants **4000/4000**; clippy (`--release
+  --all-targets`) **0 warnings**. `cargo test --release`: all 48 test
+  binaries green (job 308601; 308590's run had case 13's `cmd.json` with
+  a wrong `timeout` field). The same gates were green before the fix
+  (job 308568).
+- the three fuzz cases: all outputs identical to OCaml (uuid masked;
+  job 308563).
+- PBS job 308591: `lockstep_examples.sh` (100 000 events, seeds 1–5)
+  **460/460 identical**, 0 diverging (250 skipped: OCaml fails or times
+  out); `examples_compare.sh` (20 000 events, seeds 1–3) **298
+  identical**, 123 skipped, 5 "differ": runs of the two
+  `*_V20_NTactivationTGF_20` models, which used to be skipped (OCaml
+  timeout) and now finish. Only KaStor's progress text on stdout differs
+  (every output file, incl. the stories, is identical): KaStor groups
+  the observables per iteration by CPU time (`utilities_expert.ml`, not
+  `-time-independent`), so OCaml against OCaml differs the same way
+  (job 308584: 6/6 runs differ, stdout only). Not a Rust divergence.
+  Coordinator decision (user, 2026-12-13): `examples_compare.sh` now drops
+  KaStor's progress bar and `\t- ...` progress lines from stdout before
+  comparing; with it the two models are 6/6 identical (job 310058).
+- Coordinator rerun (2026-12-13): gates job 308611 all green (cargo test,
+  integration 159/159, lockstep 57/57, interactive 124/124, agent
+  453/453 + switchman 39/39 + kappy + malformed 540/540 + AST 4000/4000);
+  benchmark job 310055 (n062) reproduces the table above within 2%.
+- Fuzz, first run on the 6c binary (4 PBS jobs × 48 cores, 3 900 s
+  budget each, jobs 308571–308574): **50 670 models** (40 468 generated,
+  10 202 corpus mutants), **106 733 runs identical**, 109.9 M events,
+  1 379 runs skipped, **1 DIFF**: case900755178, a divergence that
+  HEAD ad58c5404 has too (not from 6c): with no descriptor left, the
+  `Sys_error` of `Outputs.close` inside KaSim's last exception handler
+  escapes it in OCaml (`Fatal error: exception Sys_error(...)`, exit 2,
+  rest of the handler skipped); Rust printed it as handled (exit 3).
+  Fixed (`kasim::Ctx::close`); regression case 13; the recheck is
+  identical (job 308598).
+- Fuzz on the final tree (4 PBS jobs × 48 cores, 3 700 s budget each,
+  jobs 308597, 308593–308595, cases from 901 000 000): **46 736 models**
+  (37 439 generated, 9 297 corpus mutants), **98 516 runs identical,
+  0 DIFF**, 107.1 M events, 1 317 runs skipped (OCaml timeouts / hangs /
+  out of memory, as in 6b); 5 runs compared after OCaml's 4x-time
+  rerun; no Rust memory retry exists any more.

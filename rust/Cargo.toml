@@ -14,3 +14,6 @@ panic = "deny"
 
 [profile.release]
 debug = 1
+# Phase 6c: whole-program optimisation, ~9-21% faster simulations
+lto = "fat"
+codegen-units = 1

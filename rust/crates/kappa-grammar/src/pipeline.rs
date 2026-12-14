@@ -138,7 +138,7 @@ fn run(
         warnings.push((f.take_buffer(), pos.clone()));
     };
     let sv = if opts.syntax == Syntax::V4 { SyntaxVersion::V4 } else { SyntaxVersion::V3 };
-    let d = compil_of_ast(&mut warning, opts.debug_mode, sv, &opts.var_overwrite, &ast)?;
+    let d = compil_of_ast(&mut warning, opts.debug_mode, sv, &opts.var_overwrite, ast)?;
     let d = st.ast_compiled.insert(d);
     let mut log = |s: &str| logs.push(s.to_string());
     let (env, has_tracking, init) = eval::compile(

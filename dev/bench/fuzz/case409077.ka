@@ -1,0 +1,28 @@
+%agent: E()
+%token: T_x
+%token: atp
+%var: 'v0' 4.97
+%var: 'v1' 0.0634559
+'r0' E(),E() -> E(),E() @ 0.0621387 {1e12}
+'r1' E(),E(),E() -> E(),E(),E() @ 1e12
+'r2' | 0.152 atp -> E() | 6 T_x @ 0.0
+'r3' E() | 0.97 atp -> E() | 0.896 T_x @ 0.15
+'r4' -> E() | 2.15 atp @ [E]
+'r5' -> E() @ 0.00614014
+'r6' | 6 atp ->  | 2 atp @ [E]
+'r7' E() -> E() | 0.259 atp @ inf
+'r8' E(),E(),E() -> E(),E() @ 16
+'r9' E(),E(),E() -> E(),E(),E(),E() @ 0.0900582
+'r10' -> E() @ 1e12
+'r11' -> E() | 0.0 atp @ 0.553
+-> E() @ 2.87
+E() -> E() | 13 atp @ 0.000292263
+%obs: 'o0' |E(),E()|
+%obs: 'o1' 5
+%init: 2 E(),E(),E()
+%init: 120 E(),E()
+%init: atp <- 0.00106231
+%mod: ([true] || |E(),E()| < 50) do $APPLY (5) E(),E(),E() -> E(),E(),E(),E()
+%mod: ([true] || |atp| = 2) do $SPECIES_OF "sp.txt" E() [true]
+%mod: [E-] > 2000 do $STOP
+%mod: [E] > 20000 do $STOP

@@ -179,15 +179,14 @@ a default system: the batch nodes have no stack limit, and OCaml then
 recurses for hours where it raises `Stack_overflow` elsewhere); runs where OCaml dies with
 "out of memory" are skipped (a 3-agent rule `C(), C(c[#]), C(c[.])` on 385
 `C` with `maxConsecutiveClash` 1 grows by ~0.7 GB/s in OCaml and in Rust; the
-two runtimes word the failure differently). The Rust engine needs about
-1.45x OCaml's memory where a rule has huge instance sets (case409077:
-`$APPLY` of `E(),E(),E() -> ...` on 246 `E`, OCaml 11.4 GB, Rust 16.4 GB;
-case424034: the same peak; a Phase 6c item): when only Rust runs out
-("memory allocation of N bytes failed") while OCaml ended normally, Rust
-is run once more with twice the cap and compared as usual (counted in the
-summary as "Rust rerun with 2x the memory cap"). Likewise an OCaml run
-that stalls while Rust ends is rerun with 4x the time ("OCaml rerun with
-4x the time": big corpus mutants whose initial state takes > 10 s).
+two runtimes word the failure differently). Until Phase 6c the Rust
+engine needed ~1.45x OCaml's memory where a rule has huge instance sets
+(case409077: `$APPLY` of `E(),E(),E() -> ...` on 246 `E`, OCaml 11.4 GB,
+Rust 16.4 GB) and was rerun with twice the cap when only it ran out; since
+6c it stores such instance lists compactly (case409077: 0.26 GB) and the
+retry is gone. An OCaml run that stalls while Rust ends is rerun with 4x
+the time ("OCaml rerun with 4x the time": big corpus mutants whose
+initial state takes > 10 s).
 
 **No KaSim outlives the driver.** Each run is started in its own session
 (process group) under coreutils `timeout -s KILL` (the timeout + 15 s: a
@@ -234,6 +233,7 @@ have ended and Rust must not have either (cases 07, 08), and `nofile`
 | 10 | fuzz (case617325) | `$SPECIES_OF` added at every event: each addition copied the whole tracked list (quadratic, Rust timed out); the lists (`species`, `story_machinery`) are now deques, read in place; species lines in list order |
 | 11 | fuzz (case322474) | an `assert false` of `Edges.remove_internal`: Rust printed a made-up `Assert_failure(edges.ml:375)` instead of OCaml's `File "core/siteGraphs/edges.ml", line 417, characters 14-20: Assertion failed`; every such site of edges, navigation, lKappa, renaming, pattern and pattern_compiler now has OCaml's text (line and column of the `assert`) |
 | 12 | fuzz (case325184) | `$TRACK` added at every event with `-trace`: `store_obs` copied the whole tracked-pattern map at every event (quadratic, Rust timed out); same fix as 10 |
+| 13 | fuzz (6c run, case900755178) | no descriptor left: the `$PRINT` fails (printed by KaSim's last handler), then the handler's `Outputs.close` fails opening the SVG plot; that exception escapes the handler (OCaml runtime: `Fatal error: exception Sys_error(...)`, exit 2, rest of the handler skipped); Rust printed it as handled, exit 3 |
 
 ## Results
 

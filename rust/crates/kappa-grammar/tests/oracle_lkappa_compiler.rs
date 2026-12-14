@@ -55,7 +55,7 @@ fn rust_result(syntax: Syntax, files: &[String], overwrite: &[(String, Nbr)]) ->
         f.print_flush();
         warnings.push(Json::List(vec![Json::String(esc_bytes(&f.take_buffer())), loc_json(pos)]));
     };
-    let r = compil_of_ast(&mut warning, false, sv, overwrite, &compil);
+    let r = compil_of_ast(&mut warning, false, sv, overwrite, compil);
     let r = r.map(|d| d.to_json()).map_err(|e| error_json(&e));
     Some((r, Json::List(warnings)))
 }

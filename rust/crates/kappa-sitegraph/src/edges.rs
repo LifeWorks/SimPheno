@@ -94,15 +94,82 @@ impl Cache {
     }
 }
 
-type Links = DynArray<Vec<Option<Edge>>>;
-type Ccs = DynArray<Option<usize>>;
+/// A site's link (`(Agent.t * int) option`) in two words: `ag == NONE`
+/// is `None`. The tables are kept compact (OCaml's are one word per
+/// slot plus shared blocks): models with millions of agents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Slot {
+    ag: usize,
+    ty: u32,
+    site: u32,
+}
 
-fn neighbours(links: &Links, id: usize) -> &[Option<Edge>] {
+const NONE: usize = usize::MAX;
+const FREE: Slot = Slot { ag: NONE, ty: 0, site: 0 };
+/// `None` in the `u32` tables (internal states, sorts)
+const NONE32: u32 = u32::MAX;
+
+impl Slot {
+    #[inline]
+    fn of(((ag, ty), site): Edge) -> Slot {
+        Slot { ag, ty: ty as u32, site: site as u32 }
+    }
+
+    #[inline]
+    fn edge(self) -> Option<Edge> {
+        if self.ag == NONE {
+            None
+        } else {
+            Some(((self.ag, self.ty as usize), self.site as usize))
+        }
+    }
+
+    /// the agent at the other end
+    #[inline]
+    fn dst(self) -> Option<usize> {
+        if self.ag == NONE {
+            None
+        } else {
+            Some(self.ag)
+        }
+    }
+}
+
+#[inline]
+fn opt32(x: u32) -> Option<usize> {
+    if x == NONE32 {
+        None
+    } else {
+        Some(x as usize)
+    }
+}
+
+/// A type or internal state id as stored (they are small: signature
+/// indices).
+fn to32(x: usize) -> KResult<u32> {
+    u32::try_from(x).ok().filter(|&y| y != NONE32).ok_or_else(oob)
+}
+
+type Links = DynArray<Box<[Slot]>>;
+/// connected component of each agent (`NONE`: none)
+type Ccs = DynArray<usize>;
+
+#[inline]
+fn cc_of(ccs: &Ccs, i: usize) -> Option<usize> {
+    let c = *ccs.get(i);
+    if c == NONE {
+        None
+    } else {
+        Some(c)
+    }
+}
+
+fn neighbours(links: &Links, id: usize) -> &[Slot] {
     links.get(id)
 }
 
 fn glue_connected_component(links: &Links, cache: &mut Cache, ccs: &mut Ccs, node1: usize, node2: usize) {
-    let cc_id_op = *ccs.get(node2);
+    let cc_id_op = cc_of(ccs, node2);
     cache.mark(node1);
     let mut todos: Vec<usize> = vec![node1];
     loop {
@@ -111,8 +178,8 @@ fn glue_connected_component(links: &Links, cache: &mut Cache, ccs: &mut Ccs, nod
         for &id in &todos {
             let l = neighbours(links, id);
             for site in (0..l.len()).rev() {
-                if let Some(((id2, _), _)) = l[site] {
-                    if *ccs.get(id2) == cc_id_op || cache.test(id2) {
+                if let Some(id2) = l[site].dst() {
+                    if cc_of(ccs, id2) == cc_id_op || cache.test(id2) {
                         continue;
                     }
                     cache.mark(id2);
@@ -121,7 +188,7 @@ fn glue_connected_component(links: &Links, cache: &mut Cache, ccs: &mut Ccs, nod
             }
         }
         if next.is_empty() {
-            cache.iteri_reset(|i| ccs.set(i, cc_id_op));
+            cache.iteri_reset(|i| ccs.set(i, cc_id_op.unwrap_or(NONE)));
             return;
         }
         todos = next.into_iter().collect();
@@ -139,7 +206,7 @@ fn inspect_site(
 ) -> bool {
     let l = neighbours(links, id);
     for site in (0..l.len()).rev() {
-        if let Some(((id2, _), _)) = l[site] {
+        if let Some(id2) = l[site].dst() {
             if dst_cache.is_some_and(|dc| dc.test(id2)) {
                 return false;
             }
@@ -160,7 +227,7 @@ fn separate_connected_component(
     node1: usize,
     node2: usize,
 ) -> KResult<Option<(usize, usize)>> {
-    let old_cc_id = ccs.get(node1).ok_or_else(|| assert_failure("edges.ml", 112))?;
+    let old_cc_id = cc_of(ccs, node1).ok_or_else(|| assert_failure("edges.ml", 112))?;
     let (c1, c2) = (&mut caches.0, &mut caches.1);
     c1.mark(node1);
     c2.mark(node2);
@@ -193,14 +260,14 @@ fn separate_connected_component(
                         inspect_site(links, other_cache, None, id, &mut next);
                     }
                     if next.is_empty() {
-                        other_cache.iteri_reset(|i| ccs.set(i, Some(other_orig)));
+                        other_cache.iteri_reset(|i| ccs.set(i, other_orig));
                         return Ok(Some((old_cc_id, other_orig)));
                     }
                     todos = next;
                 }
             } else {
                 other_cache.reset();
-                this_cache.iteri_reset(|i| ccs.set(i, Some(this_orig)));
+                this_cache.iteri_reset(|i| ccs.set(i, this_orig));
                 return Ok(Some((old_cc_id, this_orig)));
             }
         }
@@ -215,8 +282,10 @@ fn separate_connected_component(
 #[derive(Debug, Clone)]
 struct Tables {
     connect: Links,
-    state: DynArray<Vec<Option<usize>>>,
-    sort: DynArray<Option<usize>>,
+    /// internal state of each site (`NONE32`: none)
+    state: DynArray<Box<[u32]>>,
+    /// type of each agent (`NONE32`: no agent)
+    sort: DynArray<u32>,
     connected_component: Option<Ccs>,
     caches: (Cache, Cache),
 }
@@ -274,10 +343,10 @@ impl Edges {
     pub fn empty(with_connected_components: bool) -> Edges {
         Edges {
             tables: Some(Tables {
-                connect: DynArray::make(1, Vec::new()),
-                state: DynArray::make(1, Vec::new()),
-                sort: DynArray::make(1, None),
-                connected_component: if with_connected_components { Some(DynArray::make(1, None)) } else { None },
+                connect: DynArray::make(1, Box::default()),
+                state: DynArray::make(1, Box::default()),
+                sort: DynArray::make(1, NONE32),
+                connected_component: if with_connected_components { Some(DynArray::make(1, NONE)) } else { None },
                 caches: (Cache::create(), Cache::create()),
             }),
             missings: BTreeSet::new(),
@@ -364,25 +433,27 @@ impl Edges {
                 }
             }
             None => {
-                let (new_id, l) = &self.free_id;
-                match l.front() {
-                    Some(&h) => {
-                        let mut t = l.clone();
-                        t.pop_front();
-                        (h, (*new_id, t))
+                // (in place: nothing below can fail)
+                let mut f = std::mem::take(&mut self.free_id);
+                match f.1.pop_front() {
+                    Some(h) => (h, f),
+                    None => {
+                        let h = f.0;
+                        f.0 += 1;
+                        (h, f)
                     }
-                    None => (*new_id, (new_id + 1, VecDeque::new())),
                 }
             }
         };
         for s in 0..ar {
             self.missings.insert((h, s));
         }
-        tables.connect.set(h, vec![None; ar]);
-        tables.state.set(h, vec![None; ar]);
-        tables.sort.set(h, Some(ty));
+        let ty32 = to32(ty)?;
+        tables.connect.set(h, vec![FREE; ar].into_boxed_slice());
+        tables.state.set(h, vec![NONE32; ar].into_boxed_slice());
+        tables.sort.set(h, ty32);
         if let Some(ccs) = &mut tables.connected_component {
-            ccs.set(h, Some(h));
+            ccs.set(h, h);
         }
         self.tables = Some(tables);
         self.free_id = free_id;
@@ -393,7 +464,7 @@ impl Edges {
     pub fn add_free(&mut self, ag: usize, s: usize) -> KResult<()> {
         self.mutate(294, |t| {
             let slot = t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)?;
-            *slot = None;
+            *slot = FREE;
             Ok(())
         })?;
         self.missings.remove(&(ag, s));
@@ -404,7 +475,7 @@ impl Edges {
     pub fn add_internal(&mut self, ag: usize, s: usize, i: usize) -> KResult<()> {
         self.mutate(306, |t| {
             let slot = t.state.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)?;
-            *slot = Some(i);
+            *slot = to32(i)?;
             Ok(())
         })
     }
@@ -413,13 +484,13 @@ impl Edges {
     /// is now merged into cc `i`.
     pub fn add_link(&mut self, (ag, ty): Agent, s: usize, (ag2, ty2): Agent, s2: usize) -> KResult<Option<(usize, usize)>> {
         let out = self.mutate(314, |t| {
-            *t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)? = Some(((ag2, ty2), s2));
-            *t.connect.get_mut(ag2).and_then(|a| a.get_mut(s2)).ok_or_else(oob)? = Some(((ag, ty), s));
+            *t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)? = Slot::of(((ag2, ty2), s2));
+            *t.connect.get_mut(ag2).and_then(|a| a.get_mut(s2)).ok_or_else(oob)? = Slot::of(((ag, ty), s));
             match &mut t.connected_component {
                 None => Ok(None),
                 Some(ccs) => {
-                    let i = ccs.get(ag).ok_or_else(|| assert_failure("edges.ml", 268))?;
-                    let j = ccs.get(ag2).ok_or_else(|| assert_failure("edges.ml", 269))?;
+                    let i = cc_of(ccs, ag).ok_or_else(|| assert_failure("edges.ml", 268))?;
+                    let j = cc_of(ccs, ag2).ok_or_else(|| assert_failure("edges.ml", 269))?;
                     if i == j {
                         Ok(None)
                     } else {
@@ -437,11 +508,11 @@ impl Edges {
     /// `remove_agent ag graph`
     pub fn remove_agent(&mut self, ag: usize) -> KResult<()> {
         self.mutate(350, |t| {
-            t.connect.set(ag, Vec::new());
-            t.state.set(ag, Vec::new());
-            t.sort.set(ag, None);
+            t.connect.set(ag, Box::default());
+            t.state.set(ag, Box::default());
+            t.sort.set(ag, NONE32);
             if let Some(ccs) = &mut t.connected_component {
-                ccs.set(ag, None);
+                ccs.set(ag, NONE);
             }
             Ok(())
         })?;
@@ -453,7 +524,7 @@ impl Edges {
     /// `remove_free ag s graph` (asserts the site is free)
     pub fn remove_free(&mut self, ag: usize, s: usize) -> KResult<()> {
         self.mutate(371, |t| {
-            if t.connect.get(ag).get(s).ok_or_else(oob)?.is_some() {
+            if t.connect.get(ag).get(s).ok_or_else(oob)?.ag != NONE {
                 return Err(edges_assert(374, 13));
             }
             Ok(())
@@ -465,8 +536,8 @@ impl Edges {
     /// `get_internal ag s graph`
     pub fn get_internal(&self, ag: usize, s: usize) -> KResult<usize> {
         let t = self.tables(383)?;
-        match t.state.get(ag).get(s).ok_or_else(oob)? {
-            Some(i) => Ok(*i),
+        match opt32(*t.state.get(ag).get(s).ok_or_else(oob)?) {
+            Some(i) => Ok(i),
             None => Err(KappaError::Failure(format!(
                 "Site {s} of agent {ag} has no internal state in the current graph."
             ))),
@@ -480,8 +551,8 @@ impl Edges {
 
     /// `get_sort ag graph`
     pub fn get_sort(&self, ag: usize) -> KResult<usize> {
-        match self.tables(401)?.sort.get(ag) {
-            Some(ty) => Ok(*ty),
+        match opt32(*self.tables(401)?.sort.get(ag)) {
+            Some(ty) => Ok(ty),
             None => Err(KappaError::Failure(format!("Agent {ag} has no type in the current graph."))),
         }
     }
@@ -490,7 +561,7 @@ impl Edges {
     pub fn remove_internal(&mut self, ag: usize, s: usize) -> KResult<usize> {
         self.mutate(411, |t| {
             let slot = t.state.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)?;
-            let i = slot.take();
+            let i = opt32(std::mem::replace(slot, NONE32));
             i.ok_or_else(|| edges_assert(417, 14))
         })
     }
@@ -499,8 +570,8 @@ impl Edges {
     /// was separated from cc `i`.
     pub fn remove_link(&mut self, ag: usize, s: usize, ag2: usize, s2: usize) -> KResult<Option<(usize, usize)>> {
         let out = self.mutate(428, |t| {
-            *t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)? = None;
-            *t.connect.get_mut(ag2).and_then(|a| a.get_mut(s2)).ok_or_else(oob)? = None;
+            *t.connect.get_mut(ag).and_then(|a| a.get_mut(s)).ok_or_else(oob)? = FREE;
+            *t.connect.get_mut(ag2).and_then(|a| a.get_mut(s2)).ok_or_else(oob)? = FREE;
             match &mut t.connected_component {
                 None => Ok(None),
                 Some(ccs) => separate_connected_component(&t.connect, &mut t.caches, ccs, ag, ag2),
@@ -515,9 +586,9 @@ impl Edges {
     pub fn is_agent(&self, (ag, ty): Agent) -> KResult<bool> {
         let t = self.tables(449)?;
         missings_assert(&self.missings, 451)?;
-        match t.sort.get(ag) {
+        match opt32(*t.sort.get(ag)) {
             Some(ty2) => {
-                if ty != *ty2 {
+                if ty != ty2 {
                     return Err(edges_assert(454, 15));
                 }
                 Ok(true)
@@ -530,7 +601,7 @@ impl Edges {
     pub fn is_agent_id(&self, ag: usize) -> KResult<bool> {
         let t = self.tables(460)?;
         missings_assert(&self.missings, 462)?;
-        Ok(t.sort.get(ag).is_some())
+        Ok(*t.sort.get(ag) != NONE32)
     }
 
     /// `is_free ag s graph`
@@ -538,7 +609,7 @@ impl Edges {
         let t = self.tables(467)?;
         missings_assert(&self.missings, 469)?;
         let a = t.connect.get(ag);
-        Ok(!a.is_empty() && a.get(s).ok_or_else(oob)?.is_none())
+        Ok(!a.is_empty() && a.get(s).ok_or_else(oob)?.ag == NONE)
     }
 
     /// `is_internal i ag s graph`
@@ -546,7 +617,7 @@ impl Edges {
         let t = self.tables(475)?;
         missings_assert(&self.missings, 477)?;
         let a = t.state.get(ag);
-        Ok(!a.is_empty() && *a.get(s).ok_or_else(oob)? == Some(i))
+        Ok(!a.is_empty() && opt32(*a.get(s).ok_or_else(oob)?) == Some(i))
     }
 
     /// `link_exists ag s ag' s' graph`
@@ -555,8 +626,8 @@ impl Edges {
         missings_assert(&self.missings, 489)?;
         let a = t.connect.get(ag);
         Ok(!a.is_empty()
-            && match a.get(s).ok_or_else(oob)? {
-                Some(((ag3, _), s3)) => ag2 == *ag3 && s2 == *s3,
+            && match a.get(s).ok_or_else(oob)?.edge() {
+                Some(((ag3, _), s3)) => ag2 == ag3 && s2 == s3,
                 None => false,
             })
     }
@@ -569,20 +640,20 @@ impl Edges {
         if a.is_empty() {
             return Ok(None);
         }
-        Ok(match a.get(s).ok_or_else(oob)? {
-            Some(((ag2, ty2), s3)) if *ty2 == ty && s2 == *s3 => Some(*ag2),
+        Ok(match a.get(s).ok_or_else(oob)?.edge() {
+            Some(((ag2, ty2), s3)) if ty2 == ty && s2 == s3 => Some(ag2),
             _ => None,
         })
     }
 
     /// `link_destination ag site graph`
     pub fn link_destination(&self, ag: usize, s: usize) -> KResult<Option<Edge>> {
-        Ok(*self.tables(517)?.connect.get(ag).get(s).ok_or_else(oob)?)
+        Ok(self.tables(517)?.connect.get(ag).get(s).ok_or_else(oob)?.edge())
     }
 
     /// `iter_neighbors f ag graph`
     pub fn iter_neighbors(&self, ag: usize, mut f: impl FnMut(Agent)) -> KResult<()> {
-        for x in self.tables(522)?.connect.get(ag).iter().flatten() {
+        for x in self.tables(522)?.connect.get(ag).iter().filter_map(|l| l.edge()) {
             f(x.0);
         }
         Ok(())
@@ -593,8 +664,8 @@ impl Edges {
         let t = self.tables(533)?;
         let mut out = IntCollection::create(0);
         for (id, ty) in t.sort.as_slice().iter().enumerate() {
-            if let Some(ty) = ty {
-                if f((id, *ty))? {
+            if let Some(ty) = opt32(*ty) {
+                if f((id, ty))? {
                     out.add(id as i64);
                 }
             }
@@ -606,7 +677,7 @@ impl Edges {
     pub fn in_same_connected_component(&self, ag: usize, ag2: usize) -> KResult<bool> {
         match &self.tables(547)?.connected_component {
             None => Err(KappaError::internal("in_same_connected_component while not tracking ccs", &Loc::dummy())),
-            Some(ccs) => Ok(ccs.get(ag) == ccs.get(ag2)),
+            Some(ccs) => Ok(cc_of(ccs, ag) == cc_of(ccs, ag2)),
         }
     }
 
@@ -614,19 +685,18 @@ impl Edges {
     pub fn get_connected_component(&self, ag: usize) -> KResult<Option<usize>> {
         match &self.tables(559)?.connected_component {
             None => Err(KappaError::internal("get_connected_component while not tracking ccs", &Loc::dummy())),
-            Some(ccs) => Ok(*ccs.get(ag)),
+            Some(ccs) => Ok(cc_of(ccs, ag)),
         }
     }
 
     /// `species ~debug_mode sigs root graph`
     pub fn species(&mut self, debug_mode: bool, sigs: &Signatures, root: usize) -> KResult<user_graph::ConnectedComponent> {
         let t = self.tables.as_mut().ok_or_else(|| outdated(627))?;
-        let specie = match t.sort.get(root) {
+        let specie = match opt32(*t.sort.get(root)) {
             None => {
                 return Err(KappaError::internal(format!("Sort of node unavailable {root}"), &Loc::dummy()));
             }
             Some(ty) => {
-                let ty = *ty;
                 let cc = one_connected_component(sigs, ty, root, t)?;
                 snapshot::cc_to_user_cc(false, debug_mode, true, sigs, &cc)?
             }
@@ -642,7 +712,7 @@ impl Edges {
         let mut node = 0;
         while node != t.sort.length() {
             if !t.caches.0.test(node) {
-                if let Some(ty) = *t.sort.get(node) {
+                if let Some(ty) = opt32(*t.sort.get(node)) {
                     let out = one_connected_component(sigs, ty, node, t)?;
                     ccs.increment(sigs, out)?;
                 }
@@ -675,21 +745,21 @@ impl Edges {
             None => h.feed_str("OUTDATED"),
             Some(t) => {
                 for (ag, sites) in t.connect.as_slice().iter().enumerate() {
-                    let Some(ty) = t.sort.get(ag) else { continue };
+                    let Some(ty) = opt32(*t.sort.get(ag)) else { continue };
                     h.feed_str("A");
                     h.feed_int(ag as i64);
-                    h.feed_int(*ty as i64);
+                    h.feed_int(ty as i64);
                     let states = t.state.get(ag);
                     for (s, link) in sites.iter().enumerate() {
-                        match states.get(s).copied().flatten() {
+                        match states.get(s).copied().and_then(opt32) {
                             Some(i) => h.feed_int(i as i64),
                             None => h.feed_str("_;"),
                         }
-                        match link {
+                        match link.edge() {
                             None => h.feed_str(".;"),
                             Some(((ag2, _), s2)) => {
-                                h.feed_int(*ag2 as i64);
-                                h.feed_int(*s2 as i64);
+                                h.feed_int(ag2 as i64);
+                                h.feed_int(s2 as i64);
                             }
                         }
                     }
@@ -760,7 +830,7 @@ fn breadth_first_traversal(
         if let Some((ag, path)) = todos.pop_front() {
             let l = neighbours(links, ag.0);
             for site in (0..l.len()).rev() {
-                let Some(y @ (ag2, _)) = l[site] else { continue };
+                let Some(y @ (ag2, _)) = l[site].edge() else { continue };
                 if cache.test(ag2.0) {
                     continue;
                 }
@@ -805,7 +875,7 @@ fn one_connected_component(sigs: &Signatures, ty: usize, node: usize, t: &mut Ta
         if t.caches.0.test(node) {
             continue;
         }
-        if t.sort.get(node).is_none() {
+        if *t.sort.get(node) == NONE32 {
             return Err(KappaError::Failure("Edges.one_connected_component".into()));
         }
         t.caches.0.mark(node);
@@ -813,13 +883,13 @@ fn one_connected_component(sigs: &Signatures, ty: usize, node: usize, t: &mut Ta
         let arity = sigs.arity(ty)?;
         let mut ports = Vec::with_capacity(arity);
         for i in (0..arity).rev() {
-            let link = *t.connect.get(node).get(i).ok_or_else(oob)?;
+            let link = t.connect.get(node).get(i).ok_or_else(oob)?.edge();
             if let Some((p, _)) = link {
                 if !known.mem(&p.0) {
                     todos.push_front(p);
                 }
             }
-            let st = *t.state.get(node).get(i).ok_or_else(oob)?;
+            let st = opt32(*t.state.get(node).get(i).ok_or_else(oob)?);
             ports.push((link, st));
         }
         ports.reverse();

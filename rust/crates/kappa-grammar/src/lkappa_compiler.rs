@@ -1374,12 +1374,13 @@ fn perturbation_of_ast(
 type UnRate = Option<(Annoted<MixExpr>, Option<Annoted<MixExpr>>)>;
 type VarDecls = Vec<(Annoted<String>, Annoted<MixExpr>)>;
 
+/// `acc` is kept in reversed list order (see `AccRules`).
 fn add_un_variable(k_un: &UnRate, mut acc: VarDecls, rate_var: String) -> (VarDecls, UnRate) {
     match k_un {
         None => (acc, None),
         Some((k, dist)) => {
             let k2 = if has_mix(&k.0) {
-                acc.insert(0, ((rate_var.clone(), Loc::dummy()), k.clone()));
+                acc.push(((rate_var.clone(), Loc::dummy()), k.clone()));
                 (AlgExpr::AlgVar(rate_var), Loc::dummy())
             } else {
                 k.clone()
@@ -1391,9 +1392,9 @@ fn add_un_variable(k_un: &UnRate, mut acc: VarDecls, rate_var: String) -> (VarDe
 
 struct AccRules {
     rule_names: (i64, BTreeSet<String>),
-    /// OCaml list order
+    /// reversed OCaml list order (oldest first: OCaml's prepends are pushes)
     extra_vars: Vec<(Annoted<String>, Annoted<MixExpr>)>,
-    /// OCaml list order (most recent first)
+    /// reversed OCaml list order (oldest first)
     cleaned_rules: Vec<(Option<Guard<String>>, RuleInterRep)>,
 }
 
@@ -1409,7 +1410,7 @@ fn name_and_purify_rule(
     let mut extra = acc.extra_vars;
     let k_def = if has_mix(&ast_rule.k_def.0) {
         let rate_var = format!("{rule_label}_rate");
-        extra.insert(0, ((rate_var.clone(), Loc::dummy()), ast_rule.k_def.clone()));
+        extra.push(((rate_var.clone(), Loc::dummy()), ast_rule.k_def.clone()));
         (AlgExpr::AlgVar(rate_var), Loc::dummy())
     } else {
         ast_rule.k_def.clone()
@@ -1422,8 +1423,7 @@ fn name_and_purify_rule(
                 return Err(KappaError::malformed("Rules in edit notation cannot be bidirectional", r_pos));
             }
             let (mixture, created_mix) = annotate_edit_mixture(warning, sv, true, sigs, Some(cm), &e.mix)?;
-            cleaned.insert(
-                0,
+            cleaned.push(
                 (
                     guard.clone(),
                     RuleInterRep {
@@ -1443,8 +1443,7 @@ fn name_and_purify_rule(
         }
         RuleContent::Arrow(a) => {
             let (mixture, created_mix) = annotate_lhs_with_diff(warning, sv, sigs, Some(&mut *cm), &a.lhs, &a.rhs)?;
-            cleaned.insert(
-                0,
+            cleaned.push(
                 (
                     guard.clone(),
                     RuleInterRep {
@@ -1471,13 +1470,12 @@ fn name_and_purify_rule(
                     let (extra, k_def) = if mixed {
                         let rate_var = format!("{}_rate", flip_label(&rule_label));
                         let mut acc_un = acc_un;
-                        acc_un.insert(0, ((rate_var.clone(), Loc::dummy()), k.clone()));
+                        acc_un.push(((rate_var.clone(), Loc::dummy()), k.clone()));
                         (acc_un, (AlgExpr::AlgVar(rate_var), Loc::dummy()))
                     } else {
                         (acc_un, k.clone())
                     };
-                    cleaned.insert(
-                        0,
+                    cleaned.push(
                         (
                             guard.clone(),
                             RuleInterRep {
@@ -1871,24 +1869,30 @@ fn conversion_of(c: &CounterSig) -> KResult<ConversionInfo> {
 }
 
 fn replace_counter_by_invert(conv: &ConvMap, mix: &Mixture) -> KResult<Mixture> {
+    replace_counter_by_invert_owned(conv, mix.clone())
+}
+
+/// [`replace_counter_by_invert`] on a mixture that is not needed afterwards
+/// (moves its agents)
+fn replace_counter_by_invert_owned(conv: &ConvMap, mix: Mixture) -> KResult<Mixture> {
     let empty = BTreeMap::new();
     let mut out = Vec::with_capacity(mix.len());
     for line in mix {
         let mut l2 = Vec::with_capacity(line.len());
         for a in line {
             match a {
-                ParametricAgent::Absent(_) => l2.push(a.clone()),
+                ParametricAgent::Absent(_) => l2.push(a),
                 ParametricAgent::Present(name, sites, m) => {
                     let map = conv.get(&name.0).unwrap_or(&empty);
                     let mut added: Vec<Site<Counter>> = Vec::new(); // prepended
                     let mut mapped = Vec::with_capacity(sites.len());
                     for site in sites {
-                        let Site::Counter(c) = site else {
-                            mapped.push(site.clone());
+                        let Site::Counter(c) = &site else {
+                            mapped.push(site);
                             continue;
                         };
                         let Some(sig2) = map.get(&c.counter_name.0) else {
-                            mapped.push(site.clone());
+                            mapped.push(site);
                             continue;
                         };
                         let ci = conversion_of(sig2)?;
@@ -1906,7 +1910,7 @@ fn replace_counter_by_invert(conv: &ConvMap, mix: &Mixture) -> KResult<Mixture> 
                                         Site::Counter(Counter { counter_name: inv_name, counter_test: None, counter_delta: inv_delta }),
                                     );
                                 }
-                                mapped.push(site.clone());
+                                mapped.push(site);
                             }
                             Some(value) => {
                                 let tloc = c.counter_test.as_ref().map(|t| t.1.clone()).unwrap_or_else(Loc::dummy);
@@ -1923,7 +1927,7 @@ fn replace_counter_by_invert(conv: &ConvMap, mix: &Mixture) -> KResult<Mixture> 
                         }
                     }
                     mapped.extend(added);
-                    l2.push(ParametricAgent::Present(name.clone(), mapped, *m));
+                    l2.push(ParametricAgent::Present(name, mapped, m));
                 }
             }
         }
@@ -1932,18 +1936,18 @@ fn replace_counter_by_invert(conv: &ConvMap, mix: &Mixture) -> KResult<Mixture> 
     Ok(out)
 }
 
-fn add_inverted_counter_to_init_mixture(conv: &ConvMap, mix: &Mixture) -> KResult<Mixture> {
+fn add_inverted_counter_to_init_mixture(conv: &ConvMap, mix: Mixture) -> KResult<Mixture> {
     let empty = BTreeMap::new();
     let mut out = Vec::with_capacity(mix.len());
     for line in mix {
         let mut l2 = Vec::with_capacity(line.len());
         for a in line {
             match a {
-                ParametricAgent::Absent(_) => l2.push(a.clone()),
+                ParametricAgent::Absent(_) => l2.push(a),
                 ParametricAgent::Present(name, sites, m) => {
                     let map = conv.get(&name.0).unwrap_or(&empty);
                     let mut added: Vec<Site<Counter>> = Vec::new();
-                    for site in sites {
+                    for site in &sites {
                         let Site::Counter(c) = site else { continue };
                         let Some(sig) = map.get(&c.counter_name.0) else { continue };
                         let ci = conversion_of(sig)?;
@@ -1973,9 +1977,9 @@ fn add_inverted_counter_to_init_mixture(conv: &ConvMap, mix: &Mixture) -> KResul
                             },
                         }
                     }
-                    let mut s2 = sites.clone();
+                    let mut s2 = sites;
                     s2.extend(added);
-                    l2.push(ParametricAgent::Present(name.clone(), s2, *m));
+                    l2.push(ParametricAgent::Present(name, s2, m));
                 }
             }
         }
@@ -1988,7 +1992,7 @@ fn failure(e: String) -> KappaError {
     KappaError::Failure(e)
 }
 
-fn translate_clte_into_cgte(c: &ParsingCompil) -> KResult<ParsingCompil> {
+fn translate_clte_into_cgte(mut c: ParsingCompil) -> KResult<ParsingCompil> {
     // counters with CLTE tests, per agent
     let mut clte: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     {
@@ -2156,18 +2160,41 @@ fn translate_clte_into_cgte(c: &ParsingCompil) -> KResult<ParsingCompil> {
         let k_op_un = map_un(&r.k_op_un)?;
         Ok(AstRule { rewrite, k_def, k_op, k_un, k_op_un, bidirectional: r.bidirectional })
     };
+    // the rules are moved, not copied (`map_rule` on an owned rule)
+    let map_rule_owned = |r: AstRule| -> KResult<AstRule> {
+        let AstRule { rewrite, k_def, k_op, k_un, k_op_un, bidirectional } = r;
+        let rewrite = match rewrite {
+            RuleContent::Edit(c) => {
+                RuleContent::Edit(EditNotation { mix: replace_counter_by_invert_owned(&conv, c.mix)?, ..c })
+            }
+            RuleContent::Arrow(ArrowNotation { lhs, rm_token, rhs, add_token }) => {
+                let rhs = replace_counter_by_invert_owned(&conv, rhs)?;
+                let lhs = replace_counter_by_invert_owned(&conv, lhs)?;
+                RuleContent::Arrow(ArrowNotation { lhs, rm_token, rhs, add_token })
+            }
+        };
+        let k_def = map_expr(&k_def)?;
+        let k_op = match &k_op {
+            None => None,
+            Some(e) => Some(map_expr(e)?),
+        };
+        let k_un = map_un(&k_un)?;
+        let k_op_un = map_un(&k_op_un)?;
+        Ok(AstRule { rewrite, k_def, k_op, k_un, k_op_un, bidirectional })
+    };
     let mut rules = Vec::with_capacity(c.rules.len());
-    for (n, g, (r, p)) in c.rules.iter().rev() {
-        rules.push((n.clone(), g.clone(), (map_rule(r)?, p.clone())));
+    for (n, g, (r, p)) in std::mem::take(&mut c.rules).into_iter().rev() {
+        rules.push((n, g, (map_rule_owned(r)?, p)));
     }
     rules.reverse();
     let mut init = Vec::with_capacity(c.init.len());
-    for (g, q, k) in &c.init {
+    // the (big) initial mixtures are moved, not copied
+    for (g, q, k) in std::mem::take(&mut c.init) {
         let k2 = match k {
-            InitT::InitTok(_) => k.clone(),
-            InitT::InitMix((m, p)) => InitT::InitMix((add_inverted_counter_to_init_mixture(&conv, m)?, p.clone())),
+            InitT::InitTok(_) => k,
+            InitT::InitMix((m, p)) => InitT::InitMix((add_inverted_counter_to_init_mixture(&conv, m)?, p)),
         };
-        init.push((g.clone(), q.clone(), k2));
+        init.push((g, q, k2));
     }
     let mut variables = Vec::with_capacity(c.variables.len());
     for (a, b) in c.variables.iter().rev() {
@@ -2239,7 +2266,7 @@ fn translate_clte_into_cgte(c: &ParsingCompil) -> KResult<ParsingCompil> {
         perturbations.push(((*a, b2, mods2, d2), ext.clone()));
     }
     perturbations.reverse();
-    Ok(ParsingCompil { signatures, rules, init, variables, observables, perturbations, ..c.clone() })
+    Ok(ParsingCompil { signatures, rules, init, variables, observables, perturbations, ..c })
 }
 
 /// `LKappa_compiler.compil_of_ast ~warning ~debug_mode:false ~syntax_version
@@ -2355,7 +2382,7 @@ pub fn compil_of_ast(
     debug_mode: bool,
     syntax_version: SyntaxVersion,
     var_overwrite: &[(String, Nbr)],
-    ast_compil: &ParsingCompil,
+    ast_compil: ParsingCompil,
 ) -> KResult<AstCompiledData> {
     let sv = syntax_version;
     let ast_compil = translate_clte_into_cgte(ast_compil)?;
@@ -2405,8 +2432,11 @@ pub fn compil_of_ast(
         acc = name_and_purify_rule(warning, sv, &agents_sig, &mut contact_map, acc, r)?;
     }
     let rule_names = acc.rule_names.1;
-    let extra_vars = acc.extra_vars;
-    let cleaned_rules = acc.cleaned_rules;
+    // back to OCaml list order
+    let mut extra_vars = acc.extra_vars;
+    extra_vars.reverse();
+    let mut cleaned_rules = acc.cleaned_rules;
+    cleaned_rules.reverse();
 
     // overwrite_vars
     let mut remaining: Vec<(String, Nbr)> = var_overwrite.to_vec();

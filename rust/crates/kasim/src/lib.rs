@@ -11,6 +11,7 @@ pub mod agent;
 pub mod evaluator;
 pub mod kappa_files;
 pub mod lwt;
+pub mod malloc;
 pub mod outputs;
 pub mod pp_svg;
 pub mod printers;
@@ -96,18 +97,33 @@ impl Ctx {
         }
     }
 
-    /// `Outputs.close ()` in a handler: its own errors escape (exit 3)
-    fn close(&mut self) {
-        if let Err(e) = self.outputs.close(None) {
-            let f: Failure = e.into();
-            if let Failure::Exn(s) = f {
-                with_err(|fm| {
-                    fm.print_string(&s);
-                    fm.print_newline();
-                });
-            }
-        }
+    /// `Outputs.close ()` in a handler. Its own exception (e.g. a
+    /// `Sys_error` closing a plot when no descriptor is left) escapes the
+    /// handler: the rest of the handler is skipped and the OCaml runtime
+    /// ends the program (`at_exit` flushes, then `Fatal error: exception
+    /// ...`, exit 2). `Some(exit code)` in that case.
+    fn close(&mut self) -> Option<i32> {
+        let e = self.outputs.close(None).err()?;
+        let text = match e.into() {
+            Failure::Exn(s) => s,
+            Failure::Kappa(k) => exn_text(&k),
+            _ => return None,
+        };
+        exit_flush();
+        lwt::flush();
+        print_err(format!("Fatal error: exception {text}\n"));
+        Some(2)
     }
+}
+
+/// `Outputs.close ()` in a handler (see [`Ctx::close`]): returns from the
+/// handler with the runtime's exit code if it raised
+macro_rules! close_or_escape {
+    ($ctx:expr) => {
+        if let Some(code) = $ctx.close() {
+            return code;
+        }
+    };
 }
 
 /// `Printexc.to_string` of an exception
@@ -127,13 +143,13 @@ fn exn_text(e: &KappaError) -> String {
 fn handle(ctx: &mut Ctx, f: Failure) -> i32 {
     match f {
         Failure::Kappa(KappaError::MalformedDecl(m, l)) => {
-            ctx.close();
+            close_or_escape!(ctx);
             ctx.remove_trace();
             pp_error(&l, &mut |f| f.print_string(&m));
             2
         }
         Failure::Kappa(KappaError::InternalError(m, l)) => {
-            ctx.close();
+            close_or_escape!(ctx);
             ctx.remove_trace();
             pp_error(&l, &mut |f| {
                 f.print_string("Internal Error (please report):");
@@ -143,7 +159,7 @@ fn handle(ctx: &mut Ctx, f: Failure) -> i32 {
             2
         }
         Failure::Kappa(KappaError::InvalidArgument(m)) => {
-            ctx.close();
+            close_or_escape!(ctx);
             ctx.remove_trace();
             with_err(|f| {
                 f.print_newline();
@@ -160,7 +176,7 @@ fn handle(ctx: &mut Ctx, f: Failure) -> i32 {
                 f.print_string(&s);
                 f.print_newline();
             });
-            ctx.close();
+            close_or_escape!(ctx);
             ctx.remove_trace();
             3
         }
@@ -169,7 +185,7 @@ fn handle(ctx: &mut Ctx, f: Failure) -> i32 {
                 f.print_string(&s);
                 f.print_newline();
             });
-            ctx.close();
+            close_or_escape!(ctx);
             ctx.remove_trace();
             3
         }
@@ -192,7 +208,7 @@ fn handle(ctx: &mut Ctx, f: Failure) -> i32 {
             code
         }
         Failure::Break => {
-            ctx.close();
+            close_or_escape!(ctx);
             ctx.remove_trace();
             with_err(|f| {
                 f.print_newline();

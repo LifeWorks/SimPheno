@@ -18,6 +18,7 @@ path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 kappa-ds = { path = "../kappa-ds" }
 kappa-sitegraph = { path = "../kappa-sitegraph" }
 kappa-terms = { path = "../kappa-terms" }

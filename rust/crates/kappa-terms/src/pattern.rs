@@ -1975,26 +1975,31 @@ fn saturate_one(
     max_l: i64,
     mut level: i64,
     mut acc: (Id, Domain),
-    list: Vec<Prepoint>,
+    list: &[Prepoint],
 ) -> KResult<(Id, Domain)> {
-    let mut list = list;
+    // the OCaml list being consumed: `list` then the refills, read by index
+    let mut refill: Option<Vec<Prepoint>> = None;
+    let mut pos = 0;
     loop {
-        if list.is_empty() {
+        let cur: &[Prepoint] = refill.as_deref().unwrap_or(list);
+        if pos >= cur.len() {
             if level < max_l {
                 level += 1;
-                list = rev_appended(&acc.1.find_default(Map::empty(), &level));
+                refill = Some(rev_appended(&acc.1.find_default(Map::empty(), &level)));
+                pos = 0;
                 continue;
             }
             return Ok(acc);
         }
-        let h = list.remove(0);
+        let h = cur[pos].element.clone();
+        pos += 1;
         let news = match sharing {
             SharingLevel::NoSharing => return Err(af(1815)),
-            SharingLevel::MaxSharing => infs(debug_mode, sigs, &this.element, &h.element)?,
+            SharingLevel::MaxSharing => infs(debug_mode, sigs, &this.element, &h)?,
             SharingLevel::CompatiblePatterns => {
                 let mut v = Vec::new();
-                for r in matchings(debug_mode, sigs, &this.element, &h.element)? {
-                    v.insert(0, intersection(&r, &this.element, &h.element)?);
+                for r in matchings(debug_mode, sigs, &this.element, &h)? {
+                    v.insert(0, intersection(&r, &this.element, &h)?);
                 }
                 v
             }
@@ -2018,10 +2023,9 @@ fn saturate_level(
 ) -> KResult<(Id, Domain)> {
     while level >= 2 {
         if let Some(list) = acc.1.find_option(&level).cloned() {
-            let mut l = rev_appended(&list);
-            while !l.is_empty() {
-                let h = l.remove(0);
-                acc = saturate_one(debug_mode, sharing, sigs, &h, max_l, level, acc, l.clone())?;
+            let l = rev_appended(&list);
+            for k in 0..l.len() {
+                acc = saturate_one(debug_mode, sharing, sigs, &l[k], max_l, level, acc, &l[k + 1..])?;
             }
         }
         level -= 1;
@@ -2129,9 +2133,10 @@ fn insert_navigation(
         if p_id == dst_id {
             return Ok(0);
         }
-        let point = domain.get(p_id).ok_or_else(KappaError::index_out_of_bounds)?.clone();
+        // `sons` is kept last-first while `finalize` runs (see there)
+        let point = domain.get(p_id).ok_or_else(KappaError::index_out_of_bounds)?;
         let mut next = None;
-        for h in &point.sons {
+        for h in point.sons.iter().rev() {
             if let Some(inj_p2dst) = present_in_dst(debug_mode, dst, &inj2dst, &h.next)? {
                 next = Some((Renaming::compose(debug_mode, false, &h.inj, &inj_p2dst)?, h.dst));
                 break;
@@ -2143,12 +2148,13 @@ fn insert_navigation(
                 p_id = d;
             }
             None => {
-                let (inj_e2sup, sup) = merge_compatible(debug_mode, id_by_type, nb_id, &inj2dst, &point.content, dst)?;
+                let content = point.content.clone();
+                let (inj_e2sup, sup) = merge_compatible(debug_mode, id_by_type, nb_id, &inj2dst, &content, dst)?;
                 let Some(inj_sup2dst) = equal(debug_mode, &sup, dst)? else { return Err(af(1706)) };
                 let inj_dst2p = Renaming::compose(debug_mode, false, &inj_e2sup, &inj_sup2dst)?.inverse()?;
-                let nav = build_navigation_between(debug_mode, &inj_dst2p, &point.content, dst)?;
+                let nav = build_navigation_between(debug_mode, &inj_dst2p, &content, dst)?;
                 let len = nav.len();
-                domain[p_id].sons.insert(0, Transition { dst: dst_id, inj: inj_dst2p, next: nav });
+                domain[p_id].sons.push(Transition { dst: dst_id, inj: inj_dst2p, next: nav });
                 return Ok(len);
             }
         }
@@ -2495,6 +2501,10 @@ pub fn finalize(debug_mode: bool, sharing: SharingLevel, env: PreEnv, contact_ma
                 }
             }
         }
+    }
+    // `insert_navigation` prepends to `sons` by pushing: back to list order
+    for p in domain.iter_mut() {
+        p.sons.reverse();
     }
     let level0 = complete_domain.find_default(Map::empty(), &0);
     let mut single_agent_points = vec![None; env.id_by_type.borrow().len()];

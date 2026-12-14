@@ -2,20 +2,20 @@
 //! O(1) uniform random pick. The *positions* in the bag are observable through
 //! `random` and `fold`, so `remove` reproduces OCaml's swap-with-last.
 //! The OCaml `Hashtbl` is only used for lookups (never iterated), so a Rust
-//! `HashMap` is safe here.
+//! `HashMap` (with the deterministic [`crate::fxhash`] hasher) is safe here.
 
 use ocaml_compat::random::{RandomError, State};
-use std::collections::HashMap;
+use crate::fxhash::{map_with_capacity, FxHashMap};
 
 #[derive(Debug, Clone, Default)]
 pub struct IntCollection {
     bag: Vec<i64>,
-    dict: HashMap<i64, usize>,
+    dict: FxHashMap<i64, usize>,
 }
 
 impl IntCollection {
     pub fn create(size_hint: usize) -> Self {
-        IntCollection { bag: Vec::with_capacity(size_hint), dict: HashMap::with_capacity(size_hint) }
+        IntCollection { bag: Vec::with_capacity(size_hint), dict: map_with_capacity(size_hint) }
     }
 
     pub fn is_empty(&self) -> bool {

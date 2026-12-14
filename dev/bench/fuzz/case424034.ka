@@ -1,0 +1,21 @@
+%agent: B(z[z.B])
+%token: t0
+%token: t1
+%token: t2
+%var: 'v0' |B()|
+'r0' B(), B(z[_]) -> B(), B(z[_]) | 9 t0 @ 0.918
+'r1' B(), B() <-> B(), . | 0.0 t1 @ 0.000109179, 0
+'r2' B(), B(), B() -> B(), B(), B() | 10 t0 @ 1e12
+B(z[.]) | 1 t1 -> B(z[.]) | 0.0124798 t0 @ 0.0
+'r4' B(), B(z[.]), B()+, B()+ | 0.00200503 t1, -(15) t0 @ 0.00121123 {1.09}
+%obs: 'o0' |B()|
+%obs: 'o1' |B()|
+%init: 50 B(z[.])
+%init: 8 B(z[.])
+%init: 188 B(z[.])
+%init: 0 t0
+%init: 13.1 t2
+%mod: (|B(z[.]), B()| <> 0 || |B(), B()| <> 2) do $DIN "out_1.dot" "absolute" [true];
+%def: "maxConsecutiveClash" "0"
+%mod: [E-] > 2000 do $STOP;
+%mod: [E] > 5000 do $STOP;

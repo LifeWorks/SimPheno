@@ -237,7 +237,7 @@ impl Facade {
                 let mut warning = |pos: &kappa_ds::loc::Loc, pr: &mut dyn FnMut(&mut Formatter)| {
                     log.push(&kappa_sim::data::render_warning(Some(pos), pr));
                 };
-                lkappa_compiler::compil_of_ast(&mut warning, false, SyntaxVersion::V4, var_overwrite, ast)?
+                lkappa_compiler::compil_of_ast(&mut warning, false, SyntaxVersion::V4, var_overwrite, ast.clone())?
             };
             let lastyield = sys_time();
             let (env, _, init_l) = {

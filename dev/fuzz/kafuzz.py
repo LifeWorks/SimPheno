@@ -1249,7 +1249,6 @@ def diagnose(tpid):
         pass
     return ""
 MEM_CAP = int(float(os.environ.get("KAFUZZ_MEM_GB", "16")) * 2 ** 30)
-RUST_OOM = b"memory allocation of "
 
 
 def ub27_candidate(opts, w):
@@ -1330,13 +1329,9 @@ def compare_run(env, w, opts, timeout=None):
         res["verdict"] = "skip"
         res["reason"] = "OCaml out of memory (%g GB cap)" % (MEM_CAP / 2 ** 30)
         return res
+    # (no memory retry for Rust: since Phase 6c it needs less memory than
+    # OCaml, e.g. case409077: 0.26 GB where OCaml takes 11.4 GB)
     st_r, el_r = run_side(env, w, "rust", opts, max(4 * timeout, 60, 2 * el_o), every)
-    if st_r != st_o and st_o == 0 and RUST_OOM in open(os.path.join(w, "rust.stderr"), "rb").read()[-4000:]:
-        # the Rust engine needs ~1.45x OCaml's memory on models with huge
-        # instance sets (a Phase 6c item; case409077): once more with twice
-        # the cap, so that the outputs are still compared
-        st_r, el_r = run_side(env, w, "rust", opts, max(4 * timeout, 60, 2 * el_o), every, 2 * MEM_CAP)
-        res["rust_mem_retry"] = True
     res["time_rust"] = round(el_r, 3)
     kinds = []
     details = []
@@ -1602,7 +1597,7 @@ def summarise(out, wall=None):
                 skips[run["reason"]] += 1
                 continue
             statuses[str(run["status"])] += 1
-            for flag in ("slow_ocaml", "rust_mem_retry"):
+            for flag in ("slow_ocaml",):
                 if run.get(flag):
                     retried[flag] += 1
             if run.get("error"):
@@ -1625,8 +1620,8 @@ def summarise(out, wall=None):
     L.append("simulated: %d events, %d loop iterations (OCaml lockstep lines)" % (events, iterations))
     L.append("outcomes: " + ", ".join("%s %d" % kv for kv in sorted(outcomes.items())))
     L.append("exit statuses (OCaml): " + ", ".join("%s: %d" % kv for kv in sorted(statuses.items())))
-    L.append("compared after a retry: OCaml rerun with 4x the time (stalled, Rust ended) %d, "
-             "Rust rerun with 2x the memory cap %d" % (retried["slow_ocaml"], retried["rust_mem_retry"]))
+    L.append("compared after a retry: OCaml rerun with 4x the time (stalled, Rust ended) %d"
+             % retried["slow_ocaml"])
     L.append("")
     L.append("divergences (case, run, kinds):")
     for d in diverging:

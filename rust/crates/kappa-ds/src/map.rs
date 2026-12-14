@@ -11,7 +11,7 @@
 
 use crate::set::Set;
 use std::cmp::Ordering;
-use std::rc::Rc;
+use crate::src_rc::SRc;
 
 #[derive(Debug)]
 struct Node<K, V> {
@@ -19,12 +19,33 @@ struct Node<K, V> {
     key: K,
     data: V,
     right: Map<K, V>,
-    height: i64,
-    size: i64,
+    /// height (top 8 bits) and size (low 56 bits): one word, so that a
+    /// node is as small as OCaml's (`Node of {l; v; r; h; s}`)
+    hs: u64,
+}
+
+const SIZE_BITS: u32 = 56;
+
+impl<K, V> Node<K, V> {
+    #[inline]
+    fn height(&self) -> i64 {
+        (self.hs >> SIZE_BITS) as i64
+    }
+
+    #[inline]
+    fn size(&self) -> i64 {
+        (self.hs & ((1u64 << SIZE_BITS) - 1)) as i64
+    }
+}
+
+#[inline]
+fn pack_hs(height: i64, size: i64) -> u64 {
+    debug_assert!((0..256).contains(&height) && (0..1i64 << SIZE_BITS).contains(&size));
+    ((height as u64) << SIZE_BITS) | size as u64
 }
 
 #[derive(Debug)]
-pub struct Map<K, V>(Option<Rc<Node<K, V>>>);
+pub struct Map<K, V>(Option<SRc<Node<K, V>>>);
 
 impl<K, V> Clone for Map<K, V> {
     fn clone(&self) -> Self {
@@ -41,7 +62,7 @@ impl<K, V> Default for Map<K, V> {
 fn same<K, V>(a: &Map<K, V>, b: &Map<K, V>) -> bool {
     match (&a.0, &b.0) {
         (None, None) => true,
-        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        (Some(x), Some(y)) => SRc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -56,24 +77,23 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
     }
 
     pub fn height(&self) -> i64 {
-        self.0.as_ref().map_or(0, |n| n.height)
+        self.0.as_ref().map_or(0, |n| n.height())
     }
 
     pub fn size(&self) -> i64 {
-        self.0.as_ref().map_or(0, |n| n.size)
+        self.0.as_ref().map_or(0, |n| n.size())
     }
 
     fn node(left: Self, key: K, data: V, right: Self) -> Self {
         let hl = left.height();
         let hr = right.height();
         let size = 1 + left.size() + right.size();
-        Map(Some(Rc::new(Node {
+        Map(Some(SRc::new(Node {
             left,
             key,
             data,
             right,
-            height: 1 + if hl > hr { hl } else { hr },
-            size,
+            hs: pack_hs(1 + if hl > hr { hl } else { hr }, size),
         })))
     }
 
@@ -313,7 +333,7 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
             (None, _) => other.clone(),
             (_, None) => self.clone(),
             (Some(n1), Some(n2)) => {
-                if n1.height >= n2.height {
+                if n1.height() >= n2.height() {
                     let (l2, od2, r2) = other.split(&n1.key);
                     Self::join(
                         n1.left.union(&l2),
@@ -497,7 +517,7 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
     pub fn shape(&self) -> Vec<(K, i64)> {
         fn go<K: Clone, V>(m: &Map<K, V>, out: &mut Vec<(K, i64)>) {
             if let Some(n) = &m.0 {
-                out.push((n.key.clone(), n.height));
+                out.push((n.key.clone(), n.height()));
                 go(&n.left, out);
                 go(&n.right, out);
             }
@@ -526,7 +546,7 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
                         return Err(format!("unbalanced: {hl} vs {hr}"));
                     }
                     let h = 1 + hl.max(hr);
-                    if h != n.height || 1 + sl + sr != n.size {
+                    if h != n.height() || 1 + sl + sr != n.size() {
                         return Err("cached height/size wrong".into());
                     }
                     Ok((h, 1 + sl + sr))

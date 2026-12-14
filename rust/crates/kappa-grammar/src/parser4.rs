@@ -122,6 +122,9 @@ pub enum V {
     Cmd(ParsingCommand),
     /// syntax 3: a pattern (agent list)
     Agents(Vec<Agent>),
+    /// syntax 3: a pattern built by the right-recursive rule, *last agent
+    /// first* (an OCaml `x :: l` is a `push`, not a quadratic prepend)
+    RevAgents(Vec<Agent>),
     /// syntax 3: an optional counter test
     CTestO(Option<Annoted<CounterTest>>),
     /// syntax 3: an instruction
@@ -129,6 +132,8 @@ pub enum V {
     /// syntax 3: the `compil -> compil` closures of `start_rule`, as the
     /// items they add, in source order
     Items(Vec<crate::parser3::Item>),
+    /// `Items`, last item first (see `RevAgents`)
+    RevItems(Vec<crate::parser3::Item>),
     /// the `(value, end position, annotations)` triples of the grammar
     T(Box<V>, Pos, Ann),
 }
@@ -188,10 +193,42 @@ ext! {
     alarm: Alarm => Option<Nbr>,
     post: Post => Option<B>,
     pert: Pert => PerturbationBody<Mixture, String, Rule>,
-    agents: Agents => Vec<Agent>,
     ctest_o: CTestO => Option<Annoted<CounterTest>>,
     instr: Instr => ParsingInstruction,
-    items: Items => Vec<crate::parser3::Item>,
+}
+
+/// The accessors of the lists that syntax 3 builds by prepending: `xs` in
+/// list order, `xs_rev` last element first.
+macro_rules! rev_list {
+    ($($name:ident, $rev:ident: $var:ident / $rvar:ident => $t:ty),* $(,)?) => {
+        impl V {
+            $(pub(crate) fn $name(self) -> R<Vec<$t>> {
+                match self {
+                    V::$var(x) => Ok(x),
+                    V::$rvar(mut x) => {
+                        x.reverse();
+                        Ok(x)
+                    }
+                    other => bug(stringify!($var), &other),
+                }
+            }
+            pub(crate) fn $rev(self) -> R<Vec<$t>> {
+                match self {
+                    V::$var(mut x) => {
+                        x.reverse();
+                        Ok(x)
+                    }
+                    V::$rvar(x) => Ok(x),
+                    other => bug(stringify!($var), &other),
+                }
+            })*
+        }
+    };
+}
+
+rev_list! {
+    agents, agents_rev: Agents / RevAgents => Agent,
+    items, items_rev: Items / RevItems => crate::parser3::Item,
 }
 
 impl V {

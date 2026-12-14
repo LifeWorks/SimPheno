@@ -21,7 +21,8 @@
 #         -trace trace.json -d out -syntax 4   (-syntax 3 if OCaml rejects 4)
 # Masked before comparing (nondeterministic in OCaml too): uuid values
 # (`"uuid" : "N"`, `uuid=N`, ...), the durations printed by KaSim
-# (`took Xs`) and KaStor (`time: X`, `Dot generation time: X`).
+# (`took Xs`) and KaStor (`time: X`, `Dot generation time: X`), and
+# KaStor's progress bar and progress lines on stdout (time dependent).
 # Models OCaml fails on with both syntaxes, or that time out, are skipped.
 #
 # One line per (model, seed) in OUTDIR/summary.txt: identical / DIFFERS:
@@ -69,6 +70,13 @@ job() {
     sed -e 's/\(uuid[^0-9-]*\)-\{0,1\}[0-9][0-9]*/\1UUID/g' \
         -e 's/took [0-9.e+-]*s/took Ts/g' -e 's/time: *[0-9.e+-]*/time: T/g' "$1"
   }
+  # KaStor's progress output on stdout depends on CPU time and time
+  # budgets: two OCaml runs of the same model and seed differ there
+  # (NTactivationTGF_20: progress-bar length, where it breaks lines, the
+  # "\t- simplify the trace, N events" counts). On stdout, lines made only
+  # of '#', '_' or blanks and the "\t- ..." progress lines are dropped
+  # before comparing; the story files themselves are compared as is.
+  mask_kastor() { sed -e '/^[#_ ]*$/d' -e '/^\t\{1,\}- /d' "$@"; }
   bad=""
   # file names may contain spaces (e.g. snapshots named after the time)
   while IFS= read -r f; do
@@ -76,7 +84,11 @@ job() {
     case $(basename "$f") in profiling.txt|profiling.html|compression_status.txt) continue ;; esac
     if [ ! -f "$o" ] || [ ! -f "$r" ]; then bad="$bad '$f'(missing)"; continue; fi
     cmp -s "$o" "$r" && continue
-    cmp -s <(mask "$o") <(mask "$r") || bad="$bad '$f'"
+    if [ "$f" = stdout ]; then
+      cmp -s <(mask "$o" | mask_kastor) <(mask "$r" | mask_kastor) || bad="$bad '$f'"
+    else
+      cmp -s <(mask "$o") <(mask "$r") || bad="$bad '$f'"
+    fi
   done < <(printf '%s\n' status stdout stderr; (cd "$w/ocaml" && find out -type f; cd "$w/rust" && find out -type f 2>/dev/null) | sort -u)
   if [ -z "$bad" ]; then
     echo "$key identical (syntax $syn)" > "$res"; rm -rf "$w"

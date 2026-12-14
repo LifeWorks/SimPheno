@@ -1,0 +1,5 @@
+%agent: A()
+%init: 1 A()
+'r' A() -> A() @ 1
+%obs: 'a' |A()|
+%mod: [true] do $PRINT [E] > "f_".[E].".txt"; repeat [true]
