@@ -1067,3 +1067,39 @@ Gates (final tree, i.e. with the case-13 fix below):
   0 DIFF**, 107.1 M events, 1 317 runs skipped (OCaml timeouts / hangs /
   out of memory, as in 6b); 5 runs compared after OCaml's 4x-time
   rerun; no Rust memory retry exists any more.
+
+### Phases 7–10: the remaining tools (user decision 2026-12-14: port them, before fixing upstream bugs)
+Same rules as Tier A: byte-exact against the OCaml binaries, upstream bugs
+reproduced and logged, every earlier gate stays green, heavy runs via PBS
+(`dev/hpc/qrun.sh`), the coordinator commits. Order follows the library
+dependencies (`core/*/dune`): KaStor needs only the shared
+`kappa_kasa_kastor_toolset` (`core/KaSa_rep/more_datastructures`, ~2.8k);
+KaDE needs KaSa's `export`/`type_interface`; the agents need all three.
+
+- **Phase 7, KaStor** (`core/cflow` ~17.8k, `core/agents/KaStor.ml`, the
+  shared toolset): new crates (e.g. `kappa-toolset`, `kappa-cflow`) and a
+  Rust `KaStor` binary; Rust `KaSim` launches the Rust `KaStor`.
+  Gates: oracle dumps + module differential tests for the toolset and
+  cflow data structures; `cflows` and `trace_analysis` integration
+  identical (Rust KaSim + Rust KaStor, and OCaml KaSim traces + Rust
+  KaStor); stories of the example models identical (`examples_compare.sh`
+  with traces); a story fuzz run (random models from `kafuzz.py` with
+  `$TRACK`, every compression level). KaStor's CPU-time-dependent
+  grouping (`utilities_expert.ml`) is ported as is; byte-exact gates use
+  `--time-independent` where OCaml's own output varies.
+- **Phase 8, KaSa** (`core/KaSa_rep` ~62k, `classical_graphs`,
+  `parameters`, `logging`, `profiling`, `error_handlers`): split into
+  sub-phases at the start (frontend/preprocessing, influence map and
+  flow, reachability with its abstract domains, export/sanity tests).
+  Gates: `kasa_preprocessing`, `kasa_filenames`, `influence_map`,
+  `reachability_analysis`, `scc`, `cycle_detection`, `CMSB_paper`
+  integration identical; KaSa on every example model and on random
+  models identical.
+- **Phase 9, KaDE** (`core/odes` ~8.2k, `core/symmetries` ~5.3k): gates
+  `kade` and `symmetries` integration identical; KaDE on the example
+  models and random models, every output backend, identical.
+- **Phase 10, agents** (`KaMoHa`, `KaSaAgent`, `KappaSwitchman`, story
+  requests): `kappy` on an all-Rust stack; `agent_compare.sh` switchman
+  path and `tests/kappy` identical. The JS/GUI front end stays as it is.
+
+#### Phase 7: KaStor — in progress (started 2026-12-14)
