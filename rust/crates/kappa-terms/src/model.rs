@@ -186,6 +186,104 @@ impl Model {
     }
 }
 
+impl Model {
+    /// `Model.of_yojson`. OCaml's order: `filenames`, `domain` (read once
+    /// for the `counters_info` fallback), then the record fields in reverse
+    /// order of the type definition (`counters_info`, `contact_map`, ...,
+    /// `domain` again, `filenames`); `Not_found` anywhere inside becomes
+    /// `Type_error ("Not a correct environment", x)`; other errors (e.g.
+    /// `Failure "tl"` on an empty `filenames`, `Invalid_argument`) escape.
+    pub fn of_yojson(x: &Json) -> kappa_ds::json_read::JResult<Model> {
+        use crate::pattern::depset_of_yojson;
+        use kappa_ds::json_read::{
+            assoc_nf, catch_nf, failure, member, to_array, to_string, type_error, NOT_FOUND,
+        };
+        const MSG: &str = "Not a correct environment";
+        let l = match x {
+            Json::Assoc(l) if l.len() == 13 => l,
+            x => return Err(type_error(MSG, x)),
+        };
+        let nf = || NOT_FOUND.to_string();
+        let r = (|| {
+            let filenames: Vec<String> = to_array(assoc_nf(l, "filenames")?, to_string)?;
+            let names: Vec<Rc<str>> = filenames.iter().map(|s| Rc::from(s.as_str())).collect();
+            let names = &names[..];
+            // `Env::of_yojson` reports a missing "signatures" as a bare "Not_found"
+            let domain =
+                Env::of_yojson(assoc_nf(l, "update")?).map_err(|e| if e == "Not_found" { nf() } else { e })?;
+            let counters_info = match assoc_nf(l, "counters_info")
+                .and_then(|c| crate::counters_info::of_yojson(names, c))
+            {
+                Ok(c) => Rc::new(c),
+                Err(e) if e == NOT_FOUND => Rc::new(domain.counters_info().clone()),
+                Err(e) => return Err(e),
+            };
+            let contact_map = contact_map::of_yojson(assoc_nf(l, "contact_map")?)?;
+            let tokens_reverse_dependencies = to_array(member("tokens_reverse_dependencies", x)?, depset_of_yojson)?;
+            let algs_reverse_dependencies = to_array(member("algs_reverse_dependencies", x)?, depset_of_yojson)?;
+            let dependencies_in_event = depset_of_yojson(member("dependencies_in_event", x)?)?;
+            let dependencies_in_time = depset_of_yojson(member("dependencies_in_time", x)?)?;
+            let interventions =
+                to_array(member("interventions", x)?, |p| primitives::perturbation_of_yojson(names, p))?;
+            let rules = match assoc_nf(l, "elementary_rules")? {
+                Json::List(o) => o.iter().map(|r| primitives::rule_of_yojson(names, r)).collect::<Result<Vec<_>, _>>()?,
+                _ => return Err(nf()),
+            };
+            let ast_rules = match assoc_nf(l, "ast_rules")? {
+                Json::List(o) => o
+                    .iter()
+                    .map(|r| match r {
+                        Json::List(p) => match p.as_slice() {
+                            [Json::Null, r] => {
+                                let (guard, rule) = lkappa::rule_of_json(names, r)?;
+                                Ok((None, guard, (rule, Loc::dummy())))
+                            }
+                            [Json::String(n), r] => {
+                                let (guard, rule) = lkappa::rule_of_json(names, r)?;
+                                Ok((Some((n.clone(), Loc::dummy())), guard, (rule, Loc::dummy())))
+                            }
+                            _ => Err(nf()),
+                        },
+                        _ => Err(nf()),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                Json::Null => Vec::new(),
+                _ => return Err(nf()),
+            };
+            let alg = |y: &Json| primitives::alg_expr_of_yojson(names, y).map(|e| (e, Loc::dummy()));
+            let observables = match assoc_nf(l, "observables")? {
+                Json::List(o) => o.iter().map(alg).collect::<Result<Vec<_>, _>>()?,
+                Json::Null => Vec::new(),
+                _ => return Err(nf()),
+            };
+            let algs = NamedDecls::of_json(assoc_nf(l, "algs")?, alg)?;
+            let tokens = NamedDecls::of_json(assoc_nf(l, "tokens")?, |_| Ok(()))?;
+            // `domain` is read a second time: same result
+            let filenames = match filenames.split_first() {
+                Some((_, tl)) => tl.to_vec(),
+                None => return Err(failure("tl")),
+            };
+            Ok(Model {
+                filenames,
+                domain: Rc::new(domain),
+                tokens,
+                algs,
+                observables,
+                ast_rules,
+                rules,
+                interventions,
+                dependencies_in_time,
+                dependencies_in_event,
+                algs_reverse_dependencies,
+                tokens_reverse_dependencies,
+                contact_map,
+                counters_info,
+            })
+        })();
+        catch_nf(r, MSG, x)
+    }
+}
+
 /// `Array.map (fun (x, y) -> Loc.annot_with_dummy x, y) nd.decls`
 fn dummy_named(nd: &NamedDecls<Annoted<PAlgExpr>>) -> Vec<(Annoted<String>, Annoted<PAlgExpr>)> {
     nd.decls().iter().map(|(n, v)| ((n.clone(), Loc::dummy()), v.clone())).collect()

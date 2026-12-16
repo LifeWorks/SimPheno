@@ -1,0 +1,2 @@
+{"args": ["-mode", "batch", "-seed", "30178645", "-u", "event", "-l", "0", "--compile", "-syntax", "4"],
+ "note": "--compile: the perturbations applied while building the initial state open and close a $DIN flux map; Fluxmap.stop_flux prints the rule names from the environment, so the flux file has \"din_rules\":[\"Interventions\"]; Rust filled the names only outside compile mode and wrote []. Fuzz case976005275 (Phase 7 story fuzz)."}

@@ -48,7 +48,28 @@ pub fn ocaml_quoted(s: &str) -> String {
 /// (an immediate value) as its hash, the other values as `_`
 pub fn type_error(msg: &str, x: &Json) -> String {
     let arg = if matches!(x, Json::Null) { "870828711" } else { "_" };
-    format!("{EXN}Yojson.Basic.Util.Type_error({}, {arg})", ocaml_quoted(msg))
+    let e = format!("{EXN}Yojson.Basic.Util.Type_error({}, {arg})", ocaml_quoted(msg));
+    LAST_TYPE_ERROR.with(|l| *l.borrow_mut() = Some((e.clone(), msg.to_string(), x.clone())));
+    e
+}
+
+thread_local! {
+    /// The last `Type_error` built by [`type_error`]: its error string, its
+    /// message and its value (KaStor prints both: `Json error: "msg" in
+    /// <value>`)
+    static LAST_TYPE_ERROR: std::cell::RefCell<Option<(String, String, Json)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The message and the JSON value of the `Type_error` whose error string
+/// is `e` (`with Type_error (s, x) -> ... s ... x`): the last one built,
+/// when its string is `e`. The readers stop at the first error they build
+/// that is not caught, so the error a caller receives is the last one built.
+pub fn type_error_payload(e: &str) -> Option<(String, Json)> {
+    LAST_TYPE_ERROR.with(|l| match &*l.borrow() {
+        Some((s, m, x)) if s == e => Some((m.clone(), x.clone())),
+        _ => None,
+    })
 }
 
 /// The error is a `Yojson.Basic.Util.Type_error` (`with Type_error _ ->`)

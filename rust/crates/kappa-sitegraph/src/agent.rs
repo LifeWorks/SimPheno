@@ -1,5 +1,7 @@
-//! Port of `Agent` (core/siteGraphs/agent.ml) without the printers:
-//! `t = agent_id * agent_type`.
+//! Port of `Agent` (core/siteGraphs/agent.ml): `t = agent_id * agent_type`,
+//! JSON and the printers (`print`, `print_site`, `print_internal`).
+//! Integers that OCaml may hold negative (read from a malformed trace) are
+//! stored wrapped in `usize` and printed back as `i64`.
 
 use kappa_ds::json::Json;
 use kappa_ds::json_read::{type_error, JResult};
@@ -44,6 +46,58 @@ pub fn of_json(j: &Json) -> JResult<Agent> {
             _ => Err(type_error("Invalid agent", j)),
         },
         x => Err(type_error("Invalid agent", x)),
+    }
+}
+
+/// `Agent.print ?sigs ~with_id f (i, ty)`
+pub fn print(
+    f: &mut ocaml_compat::format::Formatter,
+    sigs: Option<&crate::signature::Signatures>,
+    with_id: bool,
+    (i, ty): &Agent,
+) -> kappa_ds::error::KResult<()> {
+    match sigs {
+        Some(sigs) => {
+            sigs.print_agent(f, *ty)?;
+            if with_id {
+                f.print_string(format!("/*{}*/", *i as i64));
+            }
+        }
+        None => f.print_string(format!("n{}", *i as i64)),
+    }
+    Ok(())
+}
+
+/// `Agent.print_site ?sigs (i, agent) f id`
+pub fn print_site(
+    f: &mut ocaml_compat::format::Formatter,
+    sigs: Option<&crate::signature::Signatures>,
+    (i, agent): &Agent,
+    id: usize,
+) -> kappa_ds::error::KResult<()> {
+    match sigs {
+        Some(sigs) => sigs.print_site(f, *agent, id),
+        None => {
+            f.print_string(format!("n{}s{}", *i as i64, id as i64));
+            Ok(())
+        }
+    }
+}
+
+/// `Agent.print_internal ?sigs (i, agent) site f id`
+pub fn print_internal(
+    f: &mut ocaml_compat::format::Formatter,
+    sigs: Option<&crate::signature::Signatures>,
+    (i, agent): &Agent,
+    site: usize,
+    id: usize,
+) -> kappa_ds::error::KResult<()> {
+    match sigs {
+        Some(sigs) => sigs.print_site_internal_state(f, *agent, site, Some(id)),
+        None => {
+            f.print_string(format!("n{}s{}~{}", *i as i64, site as i64, id as i64));
+            Ok(())
+        }
     }
 }
 

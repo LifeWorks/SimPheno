@@ -813,7 +813,37 @@ class Gen:
                 # deadlocked models with alarms loop forever in simulated time
                 L.append("%%mod: alarm 150 do %s" % ("$STOP" if self.v3 else "$STOP;"))
             self.feat["null_event_guard"] += 1
+        if STORIES:
+            L += self.gen_story_lines()
         self.feat["syntax%d" % self.syntax] += 1
+        return L
+
+    def gen_story_lines(self):
+        """Story mode (KAFUZZ_STORIES=1, Phase 7): track something from the
+        start and ask KaSim for stories, so that KaStor runs on the trace."""
+        r = random.Random("stories-%s" % self.r.random())
+        L = []
+        for _ in range(wchoice(r, [(3, 1), (2, 2), (1, 3)])):
+            if self.track_obs and r.random() < 0.6:
+                eff = "$TRACK '%s' [true]" % r.choice(self.track_obs)
+            else:
+                eff = "$TRACK %s [true]" % self.gen_pattern(simple=True)
+            cond = r.choice(["[true]", "[T] > %s" % r.choice(["0", "0.5", "2"]),
+                             "[E] > %d" % r.choice([0, 10, 50])])
+            L.append("%%mod: %s do %s%s" % (cond, eff, "" if self.v3 else ";"))
+            self.feat["story:track"] += 1
+        modes = [m for m in ["none", "weak", "strong"] if r.random() < 0.6] or [r.choice(["none", "weak", "strong"])]
+        r.shuffle(modes)
+        L.append('%%def: "displayCompression" %s' % " ".join('"%s"' % m for m in modes))
+        for m in modes:
+            self.feat["story:" + m] += 1
+        if r.random() < 0.4:
+            fmt = r.choice(["dot", "html", "json", "true", "no"])
+            L.append('%%def: "dotCflows" "%s"' % fmt)
+            self.feat["story:format:" + fmt] += 1
+        if r.random() < 0.15:
+            L.append('%def: "cflowFileName" "story"')
+            self.feat["story:cflowFileName"] += 1
         return L
 
     def gen_rate(self, slots, unary_ok=True):
@@ -1062,6 +1092,29 @@ def mask(b):
     return b
 
 
+KASTOR_PROGRESS = re.compile(rb"^(?:[#_ ]*|\t+- .*)\n", re.M)
+
+
+STORY_FILE = re.compile(r"(cflow|story)_.*\.(dot|html|json)$")
+
+
+def mask_kastor(b):
+    """KaStor's output on stdout without --time-independent: the grouping
+    of the observables per round depends on CPU time (utilities_expert.ml),
+    in OCaml as in Rust, so the progress bars and the "\t- ..." progress
+    lines are dropped (as examples_compare.sh does), and so is everything
+    KaStor prints (from its "+ Loading trace"): which observable hits a
+    round removes as already visited, hence the rounds and the strong
+    stories, vary between two runs of the OCaml binary itself (case
+    975006446 of the Phase 7 fuzz run: cflow_Strongly_0.json differs
+    between two OCaml runs; identical with --time-independent)."""
+    b = mask(b)
+    i = b.find(b"\n+ Loading trace\n")
+    if i >= 0:
+        b = b[: i + 1] + b"<KaStor output>\n"
+    return KASTOR_PROGRESS.sub(b"", b)
+
+
 class Env:
     def __init__(self, out):
         self.out = os.path.abspath(out)
@@ -1083,6 +1136,10 @@ class Env:
                     os.symlink(os.path.join(self.ocamlbin, f), os.path.join(self.rustbin, f))
             os.unlink(os.path.join(self.rustbin, "KaSim"))
             shutil.copy(os.path.join(rb, "KaSim"), os.path.join(self.rustbin, "KaSim"))
+            # Phase 7: the Rust KaStor too, when there is one (KAFUZZ_OCAML_KASTOR=1: keep OCaml's)
+            if os.path.isfile(os.path.join(rb, "KaStor")) and not os.environ.get("KAFUZZ_OCAML_KASTOR"):
+                os.unlink(os.path.join(self.rustbin, "KaStor"))
+                shutil.copy(os.path.join(rb, "KaStor"), os.path.join(self.rustbin, "KaStor"))
             shutil.copy(os.path.join(rb, "trace-diff"), os.path.join(self.out, ".trace-diff"))
         self.trace_diff = os.path.join(self.out, ".trace-diff")
         self.timeout = float(os.environ.get("KAFUZZ_TIMEOUT", "30"))
@@ -1136,6 +1193,17 @@ def gen_options(r, syntax, model_text):
     if r.random() < 0.03:
         opts += ["-dump-cc", "cc.dot"]
         feat["opt:-dump-cc"] += 1
+    if STORIES:
+        # stories: keep the traces small (strong compression is expensive)
+        # and make KaStor's output deterministic
+        i = opts.index("-l")
+        if opts[i - 1] == "event":
+            opts[i + 1] = str(min(int(opts[i + 1]), r.choice([50, 200, 600])))
+        else:
+            opts[i + 1] = r.choice(["0.05", "0.5", "2"])
+        if r.random() < 0.9:
+            opts += ["--time-independent"]
+            feat["opt:--time-independent"] += 1
     opts += ["-syntax", str(syntax)]
     return opts, feat
 
@@ -1299,6 +1367,21 @@ def compare_run(env, w, opts, timeout=None):
                     res["reason"] = "OCaml and Rust hang: -u time and an alarm (UB-27)"
                 else:
                     res["reason"] = "OCaml and Rust hang or stall (no loop iteration ended in 10 s)"
+            elif st_r == -6 and b"memory allocation of" in open(os.path.join(w, "rust.stderr"), "rb").read()[-4000:]:
+                # Rust aborted on an allocation over the memory cap while
+                # OCaml is stuck in an iteration: a rule with many
+                # connected components whose instances are enumerated
+                # (adjust_rule_instances). OCaml folds over the whole
+                # cartesian product of the roots (CPU, little memory),
+                # Rust prunes it and gets to the next step quickly, where
+                # the list of instances outgrows the cap (case980001579 of
+                # the Phase 7 run: OCaml >20 min at 10 MB in that
+                # iteration; Rust uncapped needs 84 GB, then dies on
+                # Random.int's bound as OCaml would). Both exceed the
+                # limits: not a divergence.
+                LAST_HANG.pop((w, "ocaml"), None)
+                LAST_HANG.pop((w, "rust"), None)
+                res["reason"] = "OCaml hangs, Rust out of memory at the cap (many multi-cc instances)"
             else:
                 # Rust ended: OCaml may only be slow (a big initial state, a
                 # long iteration). Give it 4x the time; a run that still
@@ -1342,11 +1425,21 @@ def compare_run(env, w, opts, timeout=None):
         a = open(os.path.join(w, "ocaml." + s), "rb").read()
         b = open(os.path.join(w, "rust." + s), "rb").read()
         if a != b and mask(a) != mask(b):
-            kinds.append(s)
+            if not (s == "stdout" and "--time-independent" not in opts and mask_kastor(a) == mask_kastor(b)):
+                kinds.append(s)
     fo = tree_files(os.path.join(w, "ocaml"))
     fr = tree_files(os.path.join(w, "rust"))
+    # story files written by (the OCaml) KaStor: cflow_* / story_* (cflowFileName)
+    n_st = sum(1 for f in fo if STORY_FILE.match(os.path.basename(f)))
+    if n_st:
+        res["story_files"] = n_st
+    # without --time-independent the stories depend on CPU time, in OCaml
+    # too (see mask_kastor): not compared
+    time_dep = "--time-independent" not in opts
     for f in sorted(fo | fr):
         if os.path.basename(f) in SKIP_FILES:
+            continue
+        if time_dep and STORY_FILE.match(os.path.basename(f)):
             continue
         if f not in fo or f not in fr:
             kinds.append("missing:" + f)
@@ -1404,6 +1497,8 @@ def make_case(case, corpus):
 
 
 CORPUS_RATIO = 0.2
+# story mode (Phase 7): env KAFUZZ_STORIES=1 or `run --stories`
+STORIES = bool(os.environ.get("KAFUZZ_STORIES"))
 
 
 def run_case(env, case, corpus, keep_all=False):
@@ -1688,10 +1783,16 @@ def cmd_run(args):
     ap.add_argument("--cases", type=int, default=None, help="stop after this many cases")
     ap.add_argument("--corpus-ratio", type=float, default=0.2)
     ap.add_argument("--no-minimise", action="store_true")
+    ap.add_argument("--stories", action="store_true",
+                    help="story mode: $TRACK + displayCompression in every generated model, --time-independent")
     ap.add_argument("--work", default=None, help="per-case work dirs (default OUT/work)")
     ap.add_argument("--case-list", default=None,
                     help="file of case numbers to (re)run instead of the range from --seed0")
     a = ap.parse_args(args)
+    global STORIES
+    if a.stories:
+        STORIES = True
+        os.environ["KAFUZZ_STORIES"] = "1"
     if a.work:
         os.environ["KAFUZZ_WORK"] = a.work
     global CORPUS_RATIO

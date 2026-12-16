@@ -39,6 +39,24 @@ impl<T> SRc<T> {
     }
 }
 
+impl<T> SRc<T> {
+    /// The value if this is the only reference (`Rc::try_unwrap`), else
+    /// the pointer back.
+    #[inline]
+    pub fn try_unwrap(this: Self) -> Result<T, Self> {
+        if this.inner().count.get() == 1 {
+            let p = this.ptr.as_ptr();
+            std::mem::forget(this);
+            // SAFETY: last reference (count 1, forgotten above); the
+            // pointer comes from `Box::leak`
+            let b = unsafe { Box::from_raw(p) };
+            Ok(b.value)
+        } else {
+            Err(this)
+        }
+    }
+}
+
 impl<T> Clone for SRc<T> {
     #[inline]
     fn clone(&self) -> Self {

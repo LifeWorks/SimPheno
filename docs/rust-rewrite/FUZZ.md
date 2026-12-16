@@ -234,6 +234,72 @@ have ended and Rust must not have either (cases 07, 08), and `nofile`
 | 11 | fuzz (case322474) | an `assert false` of `Edges.remove_internal`: Rust printed a made-up `Assert_failure(edges.ml:375)` instead of OCaml's `File "core/siteGraphs/edges.ml", line 417, characters 14-20: Assertion failed`; every such site of edges, navigation, lKappa, renaming, pattern and pattern_compiler now has OCaml's text (line and column of the `assert`) |
 | 12 | fuzz (case325184) | `$TRACK` added at every event with `-trace`: `store_obs` copied the whole tracked-pattern map at every event (quadratic, Rust timed out); same fix as 10 |
 | 13 | fuzz (6c run, case900755178) | no descriptor left: the `$PRINT` fails (printed by KaSim's last handler), then the handler's `Outputs.close` fails opening the SVG plot; that exception escapes the handler (OCaml runtime: `Fatal error: exception Sys_error(...)`, exit 2, rest of the handler skipped); Rust printed it as handled, exit 3 |
+| 14 | fuzz (Phase 7 story run, case976005275) | `--compile` with a `$DIN` opened and closed by the perturbations applied while building the initial state: `Fluxmap.stop_flux` prints the rule names from the environment (`"din_rules":["Interventions"]`); Rust filled them only outside compile mode and wrote `[]` |
+
+## Story mode (Phase 7)
+
+`KAFUZZ_STORIES=1` (or `run --stories`; `nightly.sh` passes the
+environment through) fuzzes KaStor through KaSim: every generated model
+gets 1-3 `%mod: <cond> do $TRACK <obs or pattern> [true]` lines (`[true]`,
+`[T] > x` or `[E] > n` conditions), a `%def: "displayCompression"` with a
+random non-empty subset of `none`/`weak`/`strong` in random order, in 40%
+of the models a `%def: "dotCflows"` (`dot`, `html`, `json`, `true`, `no`)
+and in 15% `%def: "cflowFileName" "story"`. The event limit is capped at
+50, 200 or 600 (time limits at 0.05-2), since strong compression is
+expensive, and 90% of the runs pass `--time-independent` (KaSim hands it
+on to KaStor). Corpus mutants are run as usual.
+
+The Rust side uses the Rust `KaStor` when `RUSTBIN` has one (KaSim starts
+the `KaStor` of its own directory); `KAFUZZ_OCAML_KASTOR=1` keeps OCaml's.
+Compared as above, plus: KaStor's stories (`cflow_*` / `story_*` files in
+every format) are files of the output directory; KaStor's lockstep header
+(the OCaml KaStor links `Lockstep`, so it appends `{"start":[args]}` to
+`$KAPPA_LOCKSTEP`; the Rust KaStor does the same) is compared with the
+temporary trace name masked. Without `--time-independent`, KaStor groups
+the observables per round by CPU time (`utilities_expert.ml`), so its
+output varies between two runs of the OCaml binary itself: which
+observable hits a round removes as already visited, hence the rounds
+printed on stdout and the strongly compressed stories (case975006446 of
+the Phase 7 run: `cflow_Strongly_0.json` differs between two OCaml runs
+on the same node, job 311774; identical with `--time-independent`).
+Such runs (10% of story runs) therefore compare only KaSim's part: stdout
+up to KaStor's `+ Loading trace` line (and without the progress lines),
+stderr, status and the non-story files; the story files are not compared.
+With `--time-independent` everything is compared byte for byte.
+`profiling.html` and `compression_status.txt` hold timings and are not
+compared (the KaStor differential test, `rust/crates/kastor/tests/
+compare_ocaml.rs`, compares them with the timings masked).
+
+A run where OCaml hangs (no loop iteration ends in 10 s) while Rust
+aborts on an allocation over the memory cap (`memory allocation of N
+bytes failed`, SIGABRT) is skipped as "OCaml hangs, Rust out of memory at
+the cap (many multi-cc instances)": a rule with many connected
+components whose instances are enumerated (`adjust_rule_instances`);
+OCaml folds over the whole cartesian product of the roots (CPU, little
+memory), Rust prunes it, gets past that iteration in seconds and then
+needs more than the cap for the list of instances (case980001579: OCaml
+spent more than 20 minutes at 10 MB in that iteration; Rust without a
+cap takes 84 GB and ends with `Runtime error Random.int`, the bound OCaml
+would hit too).
+
+### Story mode results (Phase 7, 2026-12-15)
+
+- Run A (jobs 311694–311697, 4 × 16 cores, 3 700 s each, cases from
+  973 000 000): 44 448 models (35 442 generated, 9 006 corpus mutants),
+  93 066 runs identical (83 774 with `--time-independent`; 9 452 runs
+  wrote stories, 946 204 story files compared), 65.6 M events,
+  1 979 runs skipped, 3 diverging runs: case976005275 (KaSim, `--compile`
+  with a `$DIN`: fixed, regression 14) and case975006446 (no
+  `--time-independent`: OCaml's own stories vary, see above; the
+  comparison was changed). Recheck of both: identical (jobs 311775,
+  311777). Merged: `/data/fengs/kappa-hpc/runs/7/final/fuzz/all`.
+- Run B on the fixed binaries and script (jobs 311808–311811, 4 × 7
+  cores, 2 400 s, cases from 977 000 000): 12 561 models, 26 179 runs
+  identical (23 518 with `--time-independent`; 2 798 runs with stories,
+  89 184 story files), 571 skipped, 2 diverging runs, both
+  case980001579 (OCaml hangs, Rust out of memory at the cap, see above;
+  recheck: skipped, job 311866). Merged:
+  `/data/fengs/kappa-hpc/runs/7/final/fuzzB/merged`.
 
 ## Results
 

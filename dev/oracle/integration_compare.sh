@@ -9,7 +9,7 @@
 # RUSTBIN:  directory containing the Rust KaSim (rust/target/release).
 # KINDS default to the Tier-A ones: simulation compiler boolean_parameters.
 # Env: JOBS (parallel tests, default 8), TIMEOUT (seconds per README run,
-# default 1800).
+# default 1800), RUST_TOOLS (see below).
 #
 # Each README runs as tests/integration/Makefile runs it (cwd = a scratch copy
 # of the test directory, stdout > output/LOG, stderr > output/error.log),
@@ -43,8 +43,18 @@ export OUTDIR ROOT TIMEOUT
 rm -rf "$OUTDIR/.bin-rust" "$OUTDIR/.bin-ocaml" "$OUTDIR/.bin" "$OUTDIR/ocaml" "$OUTDIR/rust" "$OUTDIR/results"
 mkdir -p "$OUTDIR/.bin-rust" "$OUTDIR/.bin-ocaml" "$OUTDIR/results"
 for f in "$OCAMLBIN"/*; do ln -s "$f" "$OUTDIR/.bin-rust/"; ln -s "$f" "$OUTDIR/.bin-ocaml/"; done
-rm -f "$OUTDIR/.bin-rust/KaSim"
-cp "$RUSTBIN/KaSim" "$OUTDIR/.bin-rust/KaSim"
+# RUST_TOOLS (default: KaSim, plus KaStor when RUSTBIN has one) are the Rust
+# binaries copied into the "rust" side; e.g. RUST_TOOLS=KaStor compares
+# OCaml KaSim + Rust KaStor (stories from OCaml-written traces) with OCaml.
+if [ -z "${RUST_TOOLS:-}" ]; then
+  RUST_TOOLS=KaSim
+  [ -x "$RUSTBIN/KaStor" ] && RUST_TOOLS="KaSim KaStor"
+fi
+for t in $RUST_TOOLS; do
+  rm -f "$OUTDIR/.bin-rust/$t"
+  cp "$RUSTBIN/$t" "$OUTDIR/.bin-rust/$t"
+done
+echo "rust side: $RUST_TOOLS from $RUSTBIN" >&2
 export BIN="$OUTDIR/.bin/"
 
 tests=""

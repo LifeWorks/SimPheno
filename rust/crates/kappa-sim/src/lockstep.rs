@@ -63,6 +63,24 @@ pub fn ocaml_quote(s: &[u8]) -> String {
     o
 }
 
+/// `strerror` of an I/O error (the text of OCaml's `Sys_error`)
+fn strerror(e: &std::io::Error) -> Vec<u8> {
+    match e.raw_os_error() {
+        Some(code) => {
+            // SAFETY: strerror returns a pointer to a NUL-terminated string
+            // (read at once, single-threaded at program start)
+            let p = unsafe { libc::strerror(code) };
+            if p.is_null() {
+                e.to_string().into_bytes()
+            } else {
+                // SAFETY: non-null C string from strerror
+                unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes().to_vec()
+            }
+        }
+        None => e.to_string().into_bytes(),
+    }
+}
+
 /// Open the trace named by `KAPPA_LOCKSTEP` (append mode) and write the
 /// header line. `args` is argv without the program path.
 /// `Err` reproduces OCaml's `Failure` on a bad `KAPPA_LOCKSTEP_EVERY`.
@@ -76,7 +94,12 @@ pub fn init(args: &[Vec<u8>]) -> Result<(), String> {
         .create(true)
         .append(true)
         .open(&path)
-        .map_err(|e| format!("Sys_error(\"{}: {e}\")", ocaml_compat::ostr::of_os(&path)))?;
+        .map_err(|e| {
+            let mut m = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();
+            m.extend_from_slice(b": ");
+            m.extend_from_slice(&strerror(&e));
+            format!("Sys_error({})", ocaml_quote(&m))
+        })?;
     let header = format!(
         "{{\"start\":[{}]}}\n",
         args.iter().map(|a| ocaml_quote(a)).collect::<Vec<_>>().join(",")

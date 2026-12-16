@@ -219,6 +219,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "kappa-cflow"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-sitegraph",
+ "kappa-terms",
+ "kappa-toolset",
+ "kappa-trace",
+ "ocaml-compat",
+ "oracle-client",
+ "proptest",
+ "serde_json",
+]
+
+[[package]]
 name = "kappa-ds"
 version = "0.1.0"
 dependencies = [
@@ -235,6 +253,29 @@ dependencies = [
  "kappa-ds",
  "kappa-sitegraph",
  "kappa-terms",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
+name = "kappa-logging"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "libc",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
+name = "kappa-params"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-logging",
+ "libc",
  "ocaml-compat",
  "oracle-client",
  "serde_json",
@@ -276,6 +317,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "kappa-toolset"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-logging",
+ "kappa-params",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
+name = "kappa-trace"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-sitegraph",
+ "kappa-terms",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
 name = "kasim"
 version = "0.1.0"
 dependencies = [
@@ -290,6 +355,24 @@ dependencies = [
  "oracle-client",
  "serde_json",
  "trace-diff",
+]
+
+[[package]]
+name = "kastor"
+version = "0.1.0"
+dependencies = [
+ "kappa-cflow",
+ "kappa-ds",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-sim",
+ "kappa-terms",
+ "kappa-trace",
+ "libc",
+ "mimalloc",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
 ]
 
 [[package]]

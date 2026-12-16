@@ -419,8 +419,11 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
         check_not_exists(ctx, &m)?;
         check_not_exists(ctx, &plot_file)?;
     }
+    // `Fluxmap.stop_flux` prints the rule names from the environment,
+    // also in compile mode (the perturbations applied while building the
+    // initial state may open and close a flux map)
+    ctx.outputs.names.din_rules = printers::ast_rule_names(&c.env)?;
     if !a.compile_mode {
-        ctx.outputs.names.din_rules = printers::ast_rule_names(&c.env)?;
         let pr = printers::print_ast_rule(&c.env, debug_mode);
         let acts = c
             .conf

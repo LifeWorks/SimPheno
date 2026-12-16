@@ -84,6 +84,10 @@ pub struct Formatter {
     ellipsis: Vec<u8>,
     queue: VecDeque<QElem>,
     out: Vec<u8>,
+    /// Length of `out` at the last `pp_out_flush` (`print_flush`,
+    /// `print_newline`, `@?`, `@.`) since the buffer was last taken: where
+    /// an OCaml formatter on a channel flushes the channel.
+    flush_mark: Option<usize>,
 }
 
 fn known(size: i64) -> bool {
@@ -120,6 +124,7 @@ impl Formatter {
             ellipsis: b".".to_vec(),
             queue,
             out: Vec::new(),
+            flush_mark: None,
         };
         f.initialize_scan_stack();
         f.scan_stack.push(ScanElem { left_total: 1, elem: sys });
@@ -133,7 +138,15 @@ impl Formatter {
 
     /// Take the output so far, leaving the buffer empty.
     pub fn take_buffer(&mut self) -> Vec<u8> {
+        self.flush_mark = None;
         std::mem::take(&mut self.out)
+    }
+
+    /// Take the output so far together with the position (in it) of the
+    /// last flush (`pp_out_flush`) since the previous take, if any: a
+    /// formatter on an OCaml channel flushes the channel there.
+    pub fn take_buffer_and_flush_mark(&mut self) -> (Vec<u8>, Option<usize>) {
+        (std::mem::take(&mut self.out), self.flush_mark.take())
     }
 
     // ---- low level output ----
@@ -457,10 +470,12 @@ impl Formatter {
     /// `pp_print_newline`: flush and output a newline.
     pub fn print_newline(&mut self) {
         self.flush_queue(true);
+        self.flush_mark = Some(self.out.len());
     }
     /// `pp_print_flush`
     pub fn print_flush(&mut self) {
         self.flush_queue(false);
+        self.flush_mark = Some(self.out.len());
     }
 
     pub fn force_newline(&mut self) {

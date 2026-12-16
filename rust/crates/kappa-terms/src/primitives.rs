@@ -434,3 +434,323 @@ pub fn map_expr_perturbation(f_alg: &mut MapAlg, f_bool: &mut MapBool, x: &Pertu
     let precondition = f_bool(&x.precondition)?;
     Ok(Perturbation { alarm: x.alarm, precondition, effect, repeat, needs_backtrack: x.needs_backtrack })
 }
+
+// ---------------------------------------------------------------------------
+// Readers (`rule_of_yojson`, `modification_of_yojson`,
+// `perturbation_of_yojson`), for `Model.of_yojson`. Evaluation order as in
+// OCaml: record fields in reverse order of the type definition, the
+// components of a tuple or a constructor right to left, `List.map` first to
+// last, `JsonUtil.to_list` last to first. Integers are taken as they are
+// (negative ones wrapped in `usize`).
+// ---------------------------------------------------------------------------
+
+use kappa_ds::json_read::{
+    assoc_nf, catch_nf, member, to_array, to_int, to_list, to_option, to_string as json_to_string,
+};
+
+/// `Pattern.id_of_yojson` (any integer)
+fn id_of(j: &Json) -> JResult<Id> {
+    match j {
+        Json::Int(i) => Ok(*i as usize),
+        x => Err(type_error("Not a pattern id", x)),
+    }
+}
+
+/// `JsonUtil.to_list (JsonUtil.to_array Pattern.id_of_yojson)`
+fn mix_of(j: &Json) -> JResult<Vec<Vec<Id>>> {
+    to_list(j, |x| to_array(x, id_of))
+}
+
+/// `JsonUtil.to_int ?error_msg:None`
+fn var_of(j: &Json) -> JResult<usize> {
+    to_int(j).map(|i| i as usize)
+}
+
+/// `Primitives.alg_expr_of_yojson ~filenames`
+pub fn alg_expr_of_yojson(filenames: &[Rc<str>], j: &Json) -> JResult<PAlgExpr> {
+    crate::alg_expr::e_of_yojson(filenames, &mix_of, &var_of, j)
+}
+
+/// `Loc.annoted_of_yojson ~filenames (alg_expr_of_yojson ~filenames)`
+pub fn annoted_alg_expr_of_yojson(filenames: &[Rc<str>], j: &Json) -> JResult<Annoted<PAlgExpr>> {
+    annoted_e_of_yojson(filenames, &mix_of, &var_of, j)
+}
+
+/// `Loc.annoted_of_yojson ~filenames (bool_expr_of_yojson ~filenames)`
+pub fn annoted_bool_expr_of_yojson(filenames: &[Rc<str>], j: &Json) -> JResult<Annoted<PBoolExpr>> {
+    crate::alg_expr::annoted_bool_of_yojson(filenames, &mix_of, &var_of, j)
+}
+
+/// `print_t_expr_of_yojson ~filenames`
+pub fn print_t_expr_of_yojson(filenames: &[Rc<str>], j: &Json) -> JResult<PPrintExpr> {
+    print_expr_of_yojson(filenames, &mix_of, &var_of, j)
+}
+
+impl Transformation<Place> {
+    /// `Transformation.of_yojson`
+    pub fn of_yojson(j: &Json) -> JResult<Self> {
+        if let Json::Assoc(l) = j {
+            if let [(k, v)] = l.as_slice() {
+                match (k.as_str(), v) {
+                    ("Agent", a) => return Ok(Transformation::Agent(Place::of_yojson(a)?)),
+                    (k, Json::List(p)) => match (k, p.as_slice()) {
+                        ("Freed", [a, Json::Int(s)]) => {
+                            return Ok(Transformation::Freed((Place::of_yojson(a)?, *s as usize)))
+                        }
+                        ("Linked", [a, Json::Int(s), b, Json::Int(t)]) => {
+                            let b = Place::of_yojson(b)?;
+                            return Ok(Transformation::Linked((Place::of_yojson(a)?, *s as usize), (b, *t as usize)));
+                        }
+                        ("NegativeWhatEver", [a, Json::Int(s)]) => {
+                            return Ok(Transformation::NegativeWhatEver((Place::of_yojson(a)?, *s as usize)))
+                        }
+                        ("PositiveInternalized", [a, Json::Int(s), Json::Int(i)]) => {
+                            return Ok(Transformation::PositiveInternalized(
+                                Place::of_yojson(a)?,
+                                *s as usize,
+                                *i as usize,
+                            ))
+                        }
+                        ("NegativeInternalized", [a, Json::Int(s)]) => {
+                            return Ok(Transformation::NegativeInternalized((Place::of_yojson(a)?, *s as usize)))
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+        Err(type_error("Invalid agent", j))
+    }
+}
+
+/// `Primitives.rule_of_yojson ~filenames`
+pub fn rule_of_yojson(filenames: &[Rc<str>], r: &Json) -> JResult<ElementaryRule> {
+    const MSG: &str = "Not a correct elementary rule";
+    let Json::Assoc(l) = r else { return Err(type_error(MSG, r)) };
+    let res = (|| {
+        let instantiations =
+            crate::instantiation::event_of_json(&Place::of_yojson, assoc_nf(l, "instantiations")?)?;
+        let syntactic_rule = to_int(assoc_nf(l, "syntactic_rule")?)? as usize;
+        let delta_tokens = to_list(member("delta_tokens", r)?, |x| {
+            // `JsonUtil.to_pair ~lab1:"val" ~lab2:"tok"`
+            const PMSG: &str = "Not a correct `pair`: couldn't import from json.";
+            match x {
+                Json::Assoc(p) if p.len() == 2 => catch_nf(
+                    (|| {
+                        let t = var_of(assoc_nf(p, "tok")?)?;
+                        let v = annoted_alg_expr_of_yojson(filenames, assoc_nf(p, "val")?)?;
+                        Ok((v, t))
+                    })(),
+                    PMSG,
+                    x,
+                ),
+                x => Err(type_error(PMSG, x)),
+            }
+        })?;
+        let inserted = to_list(member("inserted", r)?, Transformation::of_yojson)?;
+        let removed = to_list(member("removed", r)?, Transformation::of_yojson)?;
+        let connected_components = to_array(member("connected_components", r)?, id_of)?;
+        let unary_rate = to_option(member("unary_rate", r)?, |x| {
+            kappa_ds::json_read::to_pair(
+                x,
+                |a| annoted_alg_expr_of_yojson(filenames, a),
+                |b| to_option(b, |b| alg_expr_of_yojson(filenames, b)),
+            )
+        })?;
+        let rate = annoted_alg_expr_of_yojson(filenames, assoc_nf(l, "rate")?)?;
+        Ok(ElementaryRule {
+            rate,
+            unary_rate,
+            connected_components,
+            removed,
+            inserted,
+            delta_tokens,
+            syntactic_rule,
+            instantiations,
+        })
+    })();
+    catch_nf(res, MSG, r)
+}
+
+/// `[(k1, v1); ...]` is a permutation of the keys of `spec` (distinct);
+/// the values in `spec` order
+fn perm<'a, const N: usize>(l: &'a [(String, Json)], spec: [&str; N]) -> Option<[&'a Json; N]> {
+    if l.len() != N {
+        return None;
+    }
+    let mut out: [Option<&Json>; N] = [None; N];
+    for (k, v) in l {
+        let i = spec.iter().position(|s| s == k)?;
+        if out[i].is_some() {
+            return None;
+        }
+        out[i] = Some(v);
+    }
+    let mut r: [&Json; N] = [&Json::Null; N];
+    for (o, x) in r.iter_mut().zip(out) {
+        *o = x?;
+    }
+    Some(r)
+}
+
+fn is_str(j: &Json, s: &str) -> bool {
+    matches!(j, Json::String(t) if t == s)
+}
+
+/// `Primitives.modification_of_yojson ~filenames` (OCaml lists every
+/// permutation of the fields of each case; the cases are tried in order)
+pub fn modification_of_yojson(filenames: &[Rc<str>], j: &Json) -> JResult<Modification> {
+    let pexprs = |l: &[Json]| l.iter().map(|x| print_t_expr_of_yojson(filenames, x)).collect::<JResult<Vec<_>>>();
+    let pattern = |x: &Json| to_array(member("pattern", x)?, id_of);
+    let tests = |x: &Json| {
+        to_list(member("tests", x)?, |y| to_list(y, |t| crate::instantiation::test_of_json(&Place::of_yojson, t)))
+    };
+    let name = |x: &Json| to_option(member("name", x)?, json_to_string);
+    if let Json::Assoc(l) = j {
+        let act = |v: &Json, s: &str| is_str(v, s);
+        // PRINT, file a list
+        if let Some([a, Json::List(f), Json::List(t)]) = perm(l, ["action", "file", "text"]) {
+            if act(a, "PRINT") {
+                let t = pexprs(t)?;
+                return Ok(Modification::Print(pexprs(f)?, t));
+            }
+        }
+        if let Some([a, Json::Null, Json::List(t)]) = perm(l, ["action", "file", "text"]) {
+            if act(a, "PRINT") {
+                return Ok(Modification::Print(Vec::new(), pexprs(t)?));
+            }
+        }
+        if let Some([a, Json::List(t)]) = perm(l, ["action", "text"]) {
+            if act(a, "PRINT") {
+                return Ok(Modification::Print(Vec::new(), pexprs(t)?));
+            }
+        }
+        if let Some([a, Json::List(f), kind]) = perm(l, ["action", "file", "kind"]) {
+            if act(a, "DIN") {
+                let f = pexprs(f)?;
+                return Ok(Modification::Din(DinKind::of_yojson(kind)?, f));
+            }
+        }
+        if let Some([a, Json::Int(v), e]) = perm(l, ["action", "var", "value"]) {
+            if act(a, "UPDATE") {
+                return Ok(Modification::Update(*v as usize, annoted_alg_expr_of_yojson(filenames, e)?));
+            }
+        }
+        if let Some([a, n, r]) = perm(l, ["action", "repeats", "rule"]) {
+            if act(a, "ITER") {
+                let r = rule_of_yojson(filenames, r)?;
+                return Ok(Modification::IterRule(annoted_alg_expr_of_yojson(filenames, n)?, Box::new(r)));
+            }
+        }
+        if let Some([a]) = perm(l, ["action"]) {
+            if act(a, "PLOTNOW") {
+                return Ok(Modification::PlotEntry);
+            }
+        }
+        if let Some([a, Json::List(f)]) = perm(l, ["action", "file"]) {
+            if act(a, "DINOFF") {
+                return Ok(Modification::DinOff(pexprs(f)?));
+            }
+        }
+        if let Some([a, Json::Null]) = perm(l, ["action", "file"]) {
+            if act(a, "DINOFF") {
+                return Ok(Modification::DinOff(Vec::new()));
+            }
+        }
+        if let Some([a]) = perm(l, ["action"]) {
+            if act(a, "DINOFF") {
+                return Ok(Modification::DinOff(Vec::new()));
+            }
+        }
+        if let Some([a, Json::List(f)]) = perm(l, ["action", "file"]) {
+            if act(a, "SNAPSHOT") {
+                return Ok(Modification::Snapshot(false, pexprs(f)?));
+            }
+        }
+        if let Some([a, Json::Bool(raw), Json::List(f)]) = perm(l, ["action", "raw", "file"]) {
+            if act(a, "SNAPSHOT") {
+                return Ok(Modification::Snapshot(*raw, pexprs(f)?));
+            }
+        }
+        if let Some([a, Json::Bool(raw), Json::Null]) = perm(l, ["action", "raw", "file"]) {
+            if act(a, "SNAPSHOT") {
+                return Ok(Modification::Snapshot(*raw, Vec::new()));
+            }
+        }
+        if let Some([a, Json::Bool(raw)]) = perm(l, ["action", "raw"]) {
+            if act(a, "SNAPSHOT") {
+                return Ok(Modification::Snapshot(*raw, Vec::new()));
+            }
+        }
+        if let Some([a, Json::Null]) = perm(l, ["action", "file"]) {
+            if act(a, "SNAPSHOT") {
+                return Ok(Modification::Snapshot(false, Vec::new()));
+            }
+        }
+        if let Some([a]) = perm(l, ["action"]) {
+            if act(a, "SNAPSHOT") {
+                return Ok(Modification::Snapshot(false, Vec::new()));
+            }
+        }
+        if let Some([a, Json::List(f)]) = perm(l, ["action", "file"]) {
+            if act(a, "STOP") {
+                return Ok(Modification::Stop(pexprs(f)?));
+            }
+        }
+        if let Some([a, Json::Null]) = perm(l, ["action", "file"]) {
+            if act(a, "STOP") {
+                return Ok(Modification::Stop(Vec::new()));
+            }
+        }
+        if let Some([a]) = perm(l, ["action"]) {
+            if act(a, "STOP") {
+                return Ok(Modification::Stop(Vec::new()));
+            }
+        }
+        let action = member("action", j)?;
+        if act(action, "CFLOW") {
+            let t = tests(j)?;
+            let p = pattern(j)?;
+            return Ok(Modification::Cflow(name(j)?, p, t));
+        }
+        if act(action, "CFLOWOFF") {
+            let p = pattern(j)?;
+            return Ok(Modification::CflowOff(name(j)?, p));
+        }
+        if let Some([a, p]) = perm(l, ["action", "file"]) {
+            if act(a, "SPECIES_OFF") {
+                return Ok(Modification::SpeciesOff(to_list(p, |x| print_t_expr_of_yojson(filenames, x))?));
+            }
+        }
+        if act(action, "SPECIES") {
+            let t = tests(j)?;
+            let p = pattern(j)?;
+            let f = to_list(member("file", j)?, |x| print_t_expr_of_yojson(filenames, x))?;
+            return Ok(Modification::Species(f, p, t));
+        }
+    }
+    Err(type_error("Invalid modification", j))
+}
+
+/// `Primitives.perturbation_of_yojson ~filenames`
+pub fn perturbation_of_yojson(filenames: &[Rc<str>], j: &Json) -> JResult<Perturbation> {
+    const MSG: &str = "Invalid perturbation";
+    match j {
+        Json::Assoc(l) if l.len() == 5 => {
+            let r = (|| {
+                let needs_backtrack = match assoc_nf(l, "needs_backtrack")? {
+                    Json::Bool(b) => *b,
+                    x => return Err(type_error("Incorrect bool", x)),
+                };
+                let repeat = annoted_bool_expr_of_yojson(filenames, assoc_nf(l, "repeat")?)?;
+                let effect = to_list(assoc_nf(l, "effect")?, |x| modification_of_yojson(filenames, x))?;
+                let precondition = annoted_bool_expr_of_yojson(filenames, assoc_nf(l, "condition")?)?;
+                let alarm = to_option(assoc_nf(l, "alarm")?, Nbr::of_yojson)?;
+                Ok(Perturbation { alarm, precondition, effect, repeat, needs_backtrack })
+            })();
+            catch_nf(r, MSG, j)
+        }
+        x => Err(type_error(MSG, x)),
+    }
+}

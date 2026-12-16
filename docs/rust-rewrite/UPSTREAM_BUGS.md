@@ -64,6 +64,55 @@ input, a latent bug, or a performance issue.
 | UB-28 | Low | `Nbr.maybe_iteri` | `$ADD` of an infinite quantity never ends (allocates until killed) |
 | UB-29 | Low | `Kappa_files.aux_open_out_fresh` | A fresh output file name is searched forever when `open` fails for another reason than an existing file (e.g. no file descriptor left) |
 | UB-30 | Low | `Edges.remove_internal` | A valid rule rewriting an internal state dies on `assert false` (edges.ml line 417); cause not isolated |
+| UB-31 | Low | `Pattern.raw_find_ty` (via `Model.of_yojson`) | A garbled environment in a trace makes KaStor die on `assert (i >= 0)` (core/term/pattern.ml line 104) instead of a JSON error |
+| UB-32 | Low | `Model.of_yojson` | Bad model JSON escapes as `Failure "tl"` (empty `filenames`), `Malformed_Decl` (duplicate `algs`/`tokens` names) or `Invalid_argument "index out of bounds"` (ids out of range, in the printers) instead of `Type_error` |
+| UB-33 | Low | `Trace.fold_trace` | A valid trace whose top-level fields are in another order is rejected ("trace lacks the field ... (at the right place)") |
+| UB-34 | Low | `StoryProfiling.close_event` | The "Interrupted" cell of an interrupted task is printed on the main logger, not on the profiler |
+| UB-35 | Low (latent) | `Circular_buffers.clean` | After `clean`, iterating the buffer yields default values |
+| UB-36 | Low | `StoryProfiling.int_of_json` | Error message says "Not a correct float" for an int field |
+| UB-37 | Low (latent) | `Exception_without_parameter.exn_to_json` | The `Unix.Unix_error` branch is unreachable (the `UnixLabels.Unix_error` branch, the same exception, matches first), so it is always encoded as `UnixLabels.Unix_error` |
+| UB-38 | Low | `Exception_without_parameter.stringlist_of_exception` | `Scanf.Scan_failure` is printed as `Scanf.Scan.failure(` |
+| UB-39 | Low | `Graph_json.linestyle_of_json` | Error message says "Not a correct headkind" for a line style |
+| UB-40 | Low | `Graph_loggers.print_edge` (DOT) | An edge with both a label and a line style prints `label="x"style="dotted"` (no separator); dot may reject it |
+| UB-41 | Low (latent) | `Int_storage.Int_storage_imperatif.expand_and_copy` | Growing copies only `dimension` slots (slot `dimension` is lost); shrinking leaves the array one slot short and a later access raises `Invalid_argument "index out of bounds"` |
+| UB-42 | Low (latent) | `Int_storage.Int_storage_imperatif.fold2`/`fold2_common` | Only indices up to the smaller of the two sizes are visited |
+| UB-43 | Low (latent) | `Int_storage.Quick_key_list.free` | Freeing leaves the key in `keys`: later folds log spurious errors and setting it again duplicates the key |
+| UB-44 | Low (latent) | `Int_storage.Quick_key_list.fold_with_interruption` | Each step uses the initial `error`: errors logged by earlier steps are dropped |
+| UB-45 | Low (latent) | `Int_storage.Quick_key_list` iteration | `for_all`/`fold_with_interruption` visit newest first, `iter`/`fold` oldest first |
+| UB-46 | Low (latent) | `SetMap.Map.remove_with_logs` | Removing a missing key raises `Failure "Try to remove an association that is not defined in Map.remove"` (the `failwith` meant as a logged error is evaluated eagerly) |
+| UB-47 | Low (latent) | `SetMap.Set.diff_with_logs` | Computes `minus`, not the symmetric difference its name suggests |
+| UB-48 | Low (latent) | `SetMap.Map.map2_with_logs` | The `h` branch uses `errors` instead of `error`, dropping the errors of the right subtree |
+| UB-49 | Low (latent) | `Map_wrapper.Proj2.proj2`/`proj2_monadic` | Two keys projecting to the same pair log "Attempt to add an association over a former one" (`MC.add` instead of an overwrite/merge) |
+| UB-50 | Low (latent) | `Dictionary.unsafe_allocate` | Does not reset `is_stabilized`, so a stabilized dictionary misses new entries in `translate`/`iter` |
+| UB-51 | Low (latent) | `Misc_sa.inter_list` | Returns the intersection in reverse order |
+| UB-52 | Low (latent) | `Working_list.pop` | With empty in/out lists and a non-empty pool it would loop forever (state not reachable through the API) |
+| UB-53 | Low | `Blackboard_generation.add_step_strong` (created agents) | After a step that creates agents while an opening fictitious event exists, `pre_fictitious_list` is reset to `[]`, losing this step's and earlier steps' mutexes (so `finalize` adds no closing events for them) |
+| UB-54 | Low | `Blackboard_generation.add_step_strong` (step ids) | After the created-agents block the step id is rebound to `nsid + 1`, so later `Lock_side_effect` labels of the step and the counter `add_step` returns jump |
+| UB-55 | Low | `Blackboard_generation.add_step_strong` (substitutions) | Each substitution event restarts from the fictitious list read before the created-agents block: only the last substitution's mutexes survive |
+| UB-56 | Low | `Blackboard_generation.add_step_strong` (side effects) | Each ambiguous side-effect `Lock_side_effect` predicate is consed twice onto the fictitious list, so `finalize` adds two closing events to its column |
+| UB-57 | Low | `Blackboard_generation.add_step_strong` (creations) | A step creating agents records no creation action when the opening fictitious event is first allocated by a substitution side effect |
+| UB-58 | Low | `Blackboard_generation.finalize` | Event levels are computed only when there are fictitious wires: with an empty `pre_fictitious_list` every event keeps level `Highest` whatever the heuristic |
+| UB-59 | Low | `Blackboard.import` | `n_unresolved_events_by_level` counts events 1..n_events instead of 0..n_events-1 (event 0 never counted, the dummy slot counted) |
+| UB-60 | Low (latent) | `Blackboard.print_blackboard` | Errors logged while printing older stack levels are discarded (`let _ = List.fold_left ...`) |
+| UB-61 | Low | `Dag.aux_outer` (story table) | A story is merged with one whose prehash is strictly longer without comparing canonical forms (empty suffix against `Outer_leave(_::_, id')`) |
+| UB-62 | Low | `Dag.aux_outer` (`To_inner`) | With `t::q` the existing outer map is dropped and replaced by a single binding, added twice |
+| UB-63 | Low | `Causal.depth_and_size_of_event` | Returns the depth of the last event (in key order) instead of the maximum depth; that value is the depth column of `*_Summary.dat` |
+| UB-64 | Low | `Dag.graph_of_grid` | The dummy-graph branch returns without the `close_event` of the `Graph_conversion` profiling event |
+| UB-65 | Low | `Causal.fold_over_causal_past_of_obs` | Opens the `Build_configuration` profiling event twice (nested) |
+| UB-66 | Low (latent) | `Graph_closure` statistics | The statistics print is guarded by `config.max_index > 300` while every config sets `max_index = 300`: dead code |
+| UB-67 | Low | `Pseudo_inverse.cut` (shared predicate map) | Only the columns of agents created in the trace are recycled in the handler's shared `steps_by_column`: entries of earlier stories leak into later `cut` calls |
+| UB-68 | Low | `Kappa_instantiation.convert_init` | `split_init` fails with `Failure "Problematic initial event"` whenever an `Init` step contains any `Bind`/`Remove` and at least one `Create` (the test runs over the whole remaining action list) |
+| UB-69 | Low (maybe intended) | `Po_cut.cut_step` | `keep`/`keep2` test against the predicates seen *before* the step's own creations are removed (closure capture; the later `let seen` shadows it) |
+| UB-70 | Low (latent) | `Generic_branch_and_cut_solver.iter` (all-stories mode) | When all stories per observable are requested, every compression writes `FAIL_<n_story>_<n_branch>.sxw` to the output directory (leftover debug `export_blackboard_to_xls`); unreachable while `Compression_main.get_all_stories = false` |
+| UB-71 | Low | `Generic_branch_and_cut_solver.compress` | `Priority.n_branch := 1 + (!Priority.n_branch + 1)` increments the branch counter by 2 (`next_choice` adds 1); only the xls dump file names depend on it |
+| UB-72 | Low | `Propagation_heuristics` error messages | "Compression mode has to been selected" (exception text says "has not been selected"); `"An empty wire has been selected" ^ string_of_int n` has no separator before the number |
+| UB-73 | Low (latent) | `Propagation_heuristics.next_choice` / solver `iter` | The profiling info returned by the unresolved-event search (`next_choice`) and by `next_choice` (in `iter`) is dropped; harmless while nothing updates it there |
+| UB-74 | Low (latent) | `Propagation_heuristics` debug traces | Unreachable debug texts are wrong: down-case 5 says "a test but no action" although there is an action; up-case 11 prints `preview_predicate_value` instead of the value used |
+| UB-75 | Low | `Utilities.lift_to_care_about_ambiguities` | Every `Neutral` stage marks the trace as ambiguous (`handle_ambiguities effect true`), so the next stage that needs an unambiguous trace runs the alpha-conversion again (extra work, extra "- alpha-conversion" log line per iteration) |
+| UB-76 | Low (latent) | `Utilities.transform_trace_gen` / `make_unambiguous` | `trace == trace'` compares a freshly built record physically: always false, the "unchanged" branches are dead |
+| UB-77 | Low | `KaStor -format` | A bad value raises `ExceptionDefn.Malformed_Decl` out of `Arg.parse`: `Fatal error: exception Kappa_data_structures.ExceptionDefn.Malformed_Decl(_)` (exit 2) instead of a usage error; the message is never shown; the option's doc says "Print stories in html format" |
+| UB-78 | Low | `KaStor` / `Agent_args` texts | "Deals only with 1 file" is printed without a newline; "failed to parse delimeter" / "delimeter has multiple characters"; "Disable the use of time is story heuritics" |
+| UB-79 | Low | `Kastor_mpi.on_message` `CONFIG` | A level missing from a `CONFIG` message falls back to the command-line value, not to the current configuration (`{"strong":true}` after `{"none":true}` drops `none`) |
 
 ---
 
@@ -597,6 +646,349 @@ input, a latent bug, or a performance issue.
   print a made-up `Assert_failure(edges.ml:375)` here and at other
   `assert` sites: all of them now give OCaml's `File ..., line L,
   characters C-C+6` text.) Pinned by `fuzz_regressions.rs` case 11.
+
+## UB-31: `Pattern.raw_find_ty` (via `Model.of_yojson`) (Low)
+
+- **Symptom:** A garbled environment in a trace makes KaStor die on `assert (i >= 0)` (core/term/pattern.ml line 104) instead of a JSON error.
+- **OCaml:** `Model.of_yojson` -> `Pattern.Env.of_yojson` rebuilds `nodes_by_type` with `raw_find_ty`, which asserts `i >= 0`; a negative agent type in a garbled trace raises `Assert_failure` (KaStor: `Fatal error: exception Assert_failure(...)`, exit 2).
+- **Rust:** Rust reproduces the same `Assert_failure` text. Pinned by `rust/crates/kappa-trace/tests/oracle_trace.rs (`malformed_traces`)` (Phase 7 differential test).
+- **Fix:** Report a JSON type error.
+
+## UB-32: `Model.of_yojson` (Low)
+
+- **Symptom:** Bad model JSON escapes as `Failure "tl"` (empty `filenames`), `Malformed_Decl` (duplicate `algs`/`tokens` names) or `Invalid_argument "index out of bounds"` (ids out of range, in the printers) instead of `Type_error`.
+- **OCaml:** core/term/model.ml line 391ff: only some malformed inputs become `Yojson.Basic.Util.Type_error`, which KaStor prints as `Json error: ...`; the others crash KaStor with `Fatal error: exception ...` (exit 2).
+- **Rust:** Same exceptions and texts. Pinned by `rust/crates/kappa-trace/tests/oracle_trace.rs (`models_roundtrip`, `malformed_traces`)` (Phase 7 differential test).
+- **Fix:** Map every decoding failure to `Type_error`; validate ids.
+
+## UB-33: `Trace.fold_trace` (Low)
+
+- **Symptom:** A valid trace whose top-level fields are in another order is rejected ("trace lacks the field ... (at the right place)").
+- **OCaml:** core/simulation/trace.ml `fold_trace`/`read_trace_headers` read `uuid`, `dict`, `model`, `trace` positionally.
+- **Rust:** Same positional checks and messages. Pinned by `rust/crates/kappa-trace/tests/oracle_trace.rs` (Phase 7 differential test).
+- **Fix:** Accept any field order.
+
+## UB-34: `StoryProfiling.close_event` (Low)
+
+- **Symptom:** The "Interrupted" cell of an interrupted task is printed on the main logger, not on the profiler.
+- **OCaml:** core/profiling/storyProfiling.ml, `close_event`, interrupted-task branch (~lines 400-410) uses `Remanent_parameters.get_logger` where the other cells use `get_profiler`.
+- **Rust:** Same logger. Pinned by `rust/crates/kappa-params/tests/oracle_params.rs` (Phase 7 differential test).
+- **Fix:** Use the profiler.
+
+## UB-35: `Circular_buffers.clean` (Low (latent))
+
+- **Symptom:** After `clean`, iterating the buffer yields default values.
+- **OCaml:** core/dataStructures/circular_buffers.ml `clean` resets the slots but not `start`/`final`.
+- **Rust:** Same. Pinned by `rust/crates/kappa-logging/tests/oracle_loggers.rs` (Phase 7 differential test).
+- **Fix:** Reset `start`/`final`.
+
+## UB-36: `StoryProfiling.int_of_json` (Low)
+
+- **Symptom:** Error message says "Not a correct float" for an int field.
+- **OCaml:** core/profiling/storyProfiling.ml `int_of_json`.
+- **Rust:** Same text. Pinned by `rust/crates/kappa-params/tests/oracle_params.rs` (Phase 7 differential test).
+- **Fix:** Fix the message.
+
+## UB-37: `Exception_without_parameter.exn_to_json` (Low (latent))
+
+- **Symptom:** The `Unix.Unix_error` branch is unreachable (the `UnixLabels.Unix_error` branch, the same exception, matches first), so it is always encoded as `UnixLabels.Unix_error`.
+- **OCaml:** core/parameters/exception_without_parameter.ml `exn_to_json`.
+- **Rust:** Same encoding. Pinned by `rust/crates/kappa-params/tests/oracle_params.rs` (Phase 7 differential test).
+- **Fix:** Drop the dead branch / pick one key.
+
+## UB-38: `Exception_without_parameter.stringlist_of_exception` (Low)
+
+- **Symptom:** `Scanf.Scan_failure` is printed as `Scanf.Scan.failure(`.
+- **OCaml:** core/parameters/exception_without_parameter.ml `stringlist_of_exception` (typo).
+- **Rust:** Same text. Pinned by `rust/crates/kappa-params/tests/oracle_params.rs` (Phase 7 differential test).
+- **Fix:** Fix the typo.
+
+## UB-39: `Graph_json.linestyle_of_json` (Low)
+
+- **Symptom:** Error message says "Not a correct headkind" for a line style.
+- **OCaml:** core/classical_graphs/graph_json.ml `linestyle_of_json`.
+- **Rust:** Same text. Pinned by `rust/crates/kappa-logging/tests/oracle_graph.rs` (Phase 7 differential test).
+- **Fix:** Fix the message.
+
+## UB-40: `Graph_loggers.print_edge` (DOT) (Low)
+
+- **Symptom:** An edge with both a label and a line style prints `label="x"style="dotted"` (no separator); dot may reject it.
+- **OCaml:** core/classical_graphs/graph_loggers.ml `print_edge`, DOT branch.
+- **Rust:** Same bytes. Pinned by `rust/crates/kappa-logging/tests/oracle_graph.rs` (Phase 7 differential test).
+- **Fix:** Print `, ` between attributes.
+
+## UB-41: `Int_storage.Int_storage_imperatif.expand_and_copy` (Low (latent))
+
+- **Symptom:** Growing copies only `dimension` slots (slot `dimension` is lost); shrinking leaves the array one slot short and a later access raises `Invalid_argument "index out of bounds"`.
+- **OCaml:** core/KaSa_rep/more_datastructures/int_storage.ml ~lines 114-122.
+- **Rust:** Same: the shrunk array keeps `size` but has `size` slots, and every later access to slot `size` (get/set/free/unsafe_get of that key, key_list, iter, fold, for_all, fold_with_interruption, fold2, print, free_all) raises `Invalid_argument "index out of bounds"` (`Err`) after the callbacks of the earlier slots; a negative size raises `Invalid_argument "Array.sub"` at the call. All `Storage` operations return `Result<_, Exn>` for this. Pinned by `rust/crates/kappa-toolset/tests/oracle_storage.rs` (Phase 7 differential test, which also covers `Array.make` raising `Invalid_argument "Array.make"` / `Out_of_memory` for huge sizes).
+- **Fix:** Copy `min old new + 1` slots.
+
+## UB-42: `Int_storage.Int_storage_imperatif.fold2`/`fold2_common` (Low (latent))
+
+- **Symptom:** Only indices up to the smaller of the two sizes are visited.
+- **OCaml:** core/KaSa_rep/more_datastructures/int_storage.ml.
+- **Rust:** Same. Pinned by `rust/crates/kappa-toolset/tests/oracle_storage.rs` (Phase 7 differential test).
+- **Fix:** Visit both ranges.
+
+## UB-43: `Int_storage.Quick_key_list.free` (Low (latent))
+
+- **Symptom:** Freeing leaves the key in `keys`: later folds log spurious errors and setting it again duplicates the key.
+- **OCaml:** core/KaSa_rep/more_datastructures/int_storage.ml `Quick_key_list.free`.
+- **Rust:** Same. Pinned by `rust/crates/kappa-toolset/tests/oracle_storage.rs` (Phase 7 differential test).
+- **Fix:** Remove the key.
+
+## UB-44: `Int_storage.Quick_key_list.fold_with_interruption` (Low (latent))
+
+- **Symptom:** Each step uses the initial `error`: errors logged by earlier steps are dropped.
+- **OCaml:** core/KaSa_rep/more_datastructures/int_storage.ml ~lines 722-733.
+- **Rust:** Same. Pinned by `rust/crates/kappa-toolset/tests/oracle_storage.rs` (Phase 7 differential test).
+- **Fix:** Thread the error.
+
+## UB-45: `Int_storage.Quick_key_list` iteration (Low (latent))
+
+- **Symptom:** `for_all`/`fold_with_interruption` visit newest first, `iter`/`fold` oldest first.
+- **OCaml:** core/KaSa_rep/more_datastructures/int_storage.ml.
+- **Rust:** Same orders. Pinned by `rust/crates/kappa-toolset/tests/oracle_storage.rs` (Phase 7 differential test).
+- **Fix:** Use one order.
+
+## UB-46: `SetMap.Map.remove_with_logs` (Low (latent))
+
+- **Symptom:** Removing a missing key raises `Failure "Try to remove an association that is not defined in Map.remove"` (the `failwith` meant as a logged error is evaluated eagerly).
+- **OCaml:** core/dataStructures/setMap.ml ~lines 994-1003 (used by `Map_wrapper.Map.remove`).
+- **Rust:** Same exception (`Result`). Pinned by `rust/crates/kappa-toolset/tests/oracle_setmap.rs` (Phase 7 differential test).
+- **Fix:** Log instead of raising.
+
+## UB-47: `SetMap.Set.diff_with_logs` (Low (latent))
+
+- **Symptom:** Computes `minus`, not the symmetric difference its name suggests.
+- **OCaml:** core/dataStructures/setMap.ml `diff_with_logs`.
+- **Rust:** Same. Pinned by `rust/crates/kappa-toolset/tests/oracle_setmap.rs` (Phase 7 differential test).
+- **Fix:** Decide the intended semantics.
+
+## UB-48: `SetMap.Map.map2_with_logs` (Low (latent))
+
+- **Symptom:** The `h` branch uses `errors` instead of `error`, dropping the errors of the right subtree.
+- **OCaml:** core/dataStructures/setMap.ml `map2_with_logs`.
+- **Rust:** Same. Pinned by `rust/crates/kappa-toolset/tests/oracle_setmap.rs` (Phase 7 differential test).
+- **Fix:** Thread `error`.
+
+## UB-49: `Map_wrapper.Proj2.proj2`/`proj2_monadic` (Low (latent))
+
+- **Symptom:** Two keys projecting to the same pair log "Attempt to add an association over a former one" (`MC.add` instead of an overwrite/merge).
+- **OCaml:** core/KaSa_rep/more_datastructures/map_wrapper.ml.
+- **Rust:** Same. Pinned by `rust/crates/kappa-toolset/tests/oracle_setmap.rs` (Phase 7 differential test).
+- **Fix:** Merge instead of add.
+
+## UB-50: `Dictionary.unsafe_allocate` (Low (latent))
+
+- **Symptom:** Does not reset `is_stabilized`, so a stabilized dictionary misses new entries in `translate`/`iter`.
+- **OCaml:** core/KaSa_rep/more_datastructures/dictionary.ml.
+- **Rust:** Same. Pinned by `rust/crates/kappa-toolset/tests/oracle_misc.rs` (Phase 7 differential test).
+- **Fix:** Reset the flag.
+
+## UB-51: `Misc_sa.inter_list` (Low (latent))
+
+- **Symptom:** Returns the intersection in reverse order.
+- **OCaml:** core/KaSa_rep/more_datastructures/misc_sa.ml.
+- **Rust:** Same order. Pinned by `rust/crates/kappa-toolset/tests/oracle_misc.rs` (Phase 7 differential test).
+- **Fix:** Reverse the accumulator.
+
+## UB-52: `Working_list.pop` (Low (latent))
+
+- **Symptom:** With empty in/out lists and a non-empty pool it would loop forever (state not reachable through the API).
+- **OCaml:** core/KaSa_rep/more_datastructures/working_list.ml `pop`.
+- **Rust:** Same code path. Pinned by `rust/crates/kappa-toolset/tests/oracle_misc.rs` (Phase 7 differential test).
+- **Fix:** Return `None`/fail.
+
+## UB-53: `Blackboard_generation.add_step_strong` (created agents) (Low)
+
+- **Symptom:** After a step that creates agents while an opening fictitious event exists, `pre_fictitious_list` is reset to `[]`, losing this step's and earlier steps' mutexes (so `finalize` adds no closing events for them).
+- **OCaml:** core/cflow/blackboard_generation.ml lines 2122 and 2316 (`let fictitious_list = [] in` ... `pre_fictitious_list = fictitious_list`) in the created-agents block (2111-2323). The created actions are also recorded at the opening fictitious event, whose `pre_event` is never set (possibly intended).
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-54: `Blackboard_generation.add_step_strong` (step ids) (Low)
+
+- **Symptom:** After the created-agents block the step id is rebound to `nsid + 1`, so later `Lock_side_effect` labels of the step and the counter `add_step` returns jump.
+- **OCaml:** core/cflow/blackboard_generation.ml lines 2117-2118, 2284, 2322 (used at 2397, 2918, 3046/3087).
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-55: `Blackboard_generation.add_step_strong` (substitutions) (Low)
+
+- **Symptom:** Each substitution event restarts from the fictitious list read before the created-agents block: only the last substitution's mutexes survive.
+- **OCaml:** core/cflow/blackboard_generation.ml line 2076 (read), 2460-2467 (fold start), 2631 (write).
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-56: `Blackboard_generation.add_step_strong` (side effects) (Low)
+
+- **Symptom:** Each ambiguous side-effect `Lock_side_effect` predicate is consed twice onto the fictitious list, so `finalize` adds two closing events to its column.
+- **OCaml:** core/cflow/blackboard_generation.ml lines 2406 and 2456.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-57: `Blackboard_generation.add_step_strong` (creations) (Low)
+
+- **Symptom:** A step creating agents records no creation action when the opening fictitious event is first allocated by a substitution side effect.
+- **OCaml:** core/cflow/blackboard_generation.ml lines 2870-2873 together with 2111-2113 and 2408.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-58: `Blackboard_generation.finalize` (Low)
+
+- **Symptom:** Event levels are computed only when there are fictitious wires: with an empty `pre_fictitious_list` every event keeps level `Highest` whatever the heuristic.
+- **OCaml:** core/cflow/blackboard_generation.ml line 3334 (`| [] -> ...`); the level loop (3373-3381) is in the other branch.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-59: `Blackboard.import` (Low)
+
+- **Symptom:** `n_unresolved_events_by_level` counts events 1..n_events instead of 0..n_events-1 (event 0 never counted, the dummy slot counted).
+- **OCaml:** core/cflow/blackboard.ml lines 985-1002.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-60: `Blackboard.print_blackboard` (Low (latent))
+
+- **Symptom:** Errors logged while printing older stack levels are discarded (`let _ = List.fold_left ...`).
+- **OCaml:** core/cflow/blackboard.ml lines 774-786.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_blackboard.rs (`blackboard_vs_ocaml`, PBS 311052)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-61: `Dag.aux_outer` (story table) (Low)
+
+- **Symptom:** A story is merged with one whose prehash is strictly longer without comparing canonical forms (empty suffix against `Outer_leave(_::_, id')`).
+- **OCaml:** core/cflow/dag.ml lines ~976-978.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_causal.rs (`stories_match`, PBS 311063)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-62: `Dag.aux_outer` (`To_inner`) (Low)
+
+- **Symptom:** With `t::q` the existing outer map is dropped and replaced by a single binding, added twice.
+- **OCaml:** core/cflow/dag.ml lines 1023-1032.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_causal.rs (`stories_match`, PBS 311063)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-63: `Causal.depth_and_size_of_event` (Low)
+
+- **Symptom:** Returns the depth of the last event (in key order) instead of the maximum depth; that value is the depth column of `*_Summary.dat`.
+- **OCaml:** core/cflow/causal.ml lines 486-497 (the fold result keeps the last `d`).
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_causal.rs (`stories_match`, PBS 311063)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-64: `Dag.graph_of_grid` (Low)
+
+- **Symptom:** The dummy-graph branch returns without the `close_event` of the `Graph_conversion` profiling event.
+- **OCaml:** core/cflow/dag.ml lines 292-293.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_causal.rs (`stories_match`, PBS 311063)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-65: `Causal.fold_over_causal_past_of_obs` (Low)
+
+- **Symptom:** Opens the `Build_configuration` profiling event twice (nested).
+- **OCaml:** core/cflow/causal.ml `fold_over_causal_past_of_obs`.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_causal.rs (`stories_match`, PBS 311063)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-66: `Graph_closure` statistics (Low (latent))
+
+- **Symptom:** The statistics print is guarded by `config.max_index > 300` while every config sets `max_index = 300`: dead code.
+- **OCaml:** core/cflow/graph_closure.ml.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_causal.rs (`stories_match`, PBS 311063)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-67: `Pseudo_inverse.cut` (shared predicate map) (Low)
+
+- **Symptom:** Only the columns of agents created in the trace are recycled in the handler's shared `steps_by_column`: entries of earlier stories leak into later `cut` calls.
+- **OCaml:** core/cflow/pseudo_inverse.ml ~line 600 (end of `cut`).
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_cflow.rs (PBS 310263/311051/311054)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-68: `Kappa_instantiation.convert_init` (Low)
+
+- **Symptom:** `split_init` fails with `Failure "Problematic initial event"` whenever an `Init` step contains any `Bind`/`Remove` and at least one `Create` (the test runs over the whole remaining action list).
+- **OCaml:** core/cflow/kappa_instantiation.ml line 247.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_cflow.rs (PBS 310263/311051/311054)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-69: `Po_cut.cut_step` (Low (maybe intended))
+
+- **Symptom:** `keep`/`keep2` test against the predicates seen *before* the step's own creations are removed (closure capture; the later `let seen` shadows it).
+- **OCaml:** core/cflow/po_cut.ml lines 132-151.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_cflow.rs (PBS 310263/311051/311054)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-70: `Generic_branch_and_cut_solver.iter` (all-stories mode) (Low (latent))
+
+- **Symptom:** When all stories per observable are requested, every compression writes `FAIL_<n_story>_<n_branch>.sxw` to the output directory (leftover debug `export_blackboard_to_xls`); unreachable while `Compression_main.get_all_stories = false`.
+- **OCaml:** core/cflow/generic_branch_and_cut_solver.ml lines 206-216; switch at core/cflow/compression_main.ml line 39.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_heuristics.rs (PBS 311088/311093)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-71: `Generic_branch_and_cut_solver.compress` (Low)
+
+- **Symptom:** `Priority.n_branch := 1 + (!Priority.n_branch + 1)` increments the branch counter by 2 (`next_choice` adds 1); only the xls dump file names depend on it.
+- **OCaml:** core/cflow/generic_branch_and_cut_solver.ml line 386; core/cflow/propagation_heuristics.ml line 211.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_heuristics.rs (PBS 311088/311093)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-72: `Propagation_heuristics` error messages (Low)
+
+- **Symptom:** "Compression mode has to been selected" (exception text says "has not been selected"); `"An empty wire has been selected" ^ string_of_int n` has no separator before the number.
+- **OCaml:** core/cflow/propagation_heuristics.ml lines 228 and 308.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_heuristics.rs (PBS 311088/311093)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-73: `Propagation_heuristics.next_choice` / solver `iter` (Low (latent))
+
+- **Symptom:** The profiling info returned by the unresolved-event search (`next_choice`) and by `next_choice` (in `iter`) is dropped; harmless while nothing updates it there.
+- **OCaml:** core/cflow/propagation_heuristics.ml line 300; core/cflow/generic_branch_and_cut_solver.ml line 226.
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_heuristics.rs (PBS 311088/311093)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-74: `Propagation_heuristics` debug traces (Low (latent))
+
+- **Symptom:** Unreachable debug texts are wrong: down-case 5 says "a test but no action" although there is an action; up-case 11 prints `preview_predicate_value` instead of the value used.
+- **OCaml:** core/cflow/propagation_heuristics.ml (down case 5, up case 11).
+- **Rust:** reproduced exactly (kappa-cflow). Pinned by `rust/crates/kappa-cflow/tests/oracle_heuristics.rs (PBS 311088/311093)`.
+- **Fix:** to be decided after the rewrite.
+
+## UB-75: `Utilities.lift_to_care_about_ambiguities` (Low)
+
+- **Symptom:** after every stage, the ambiguity flag of the trace is set to `handle_ambiguities effect true`, which is `true` for `Neutral` stages too (intended: keep the flag the trace had). `cut` and `remove_pseudo_inverse_events` therefore mark an unambiguous trace as ambiguous, and the next `fill_siphon` (which requires the absence of ambiguity) reruns `make_unambiguous`: the "\t\t\t\t- alpha-conversion" line printed at the start of every simplification iteration after the first, and the work, are redundant.
+- **OCaml:** core/cflow/utilities.ml line 278 (`set_ambiguity_level trace (handle_ambiguities effect true)`).
+- **Rust:** reproduced exactly (`kappa_cflow::utilities::lift_to_care_about_ambiguities`). Pinned by every KaStor comparison (`rust/crates/kastor/tests/compare_ocaml.rs`, stdout of `traces_match`).
+- **Fix:** `handle_ambiguities effect (may_initial_sites_be_ambiguous trace)`; changes KaStor's stdout (fewer alpha-conversion lines), not the stories.
+
+## UB-76: `Utilities.transform_trace_gen` / `make_unambiguous` (Low (latent))
+
+- **Symptom:** `if trace == trace' then trace else set_ambiguity_level trace' ...` (and `if trace' == trace` in `make_unambiguous`) compare a record built just before (`trace_of_pretrace pretrace'`) physically with the input: never equal, so the first branches are dead. Harmless: both branches give the same value.
+- **OCaml:** core/cflow/utilities.ml lines 151 and 243.
+- **Rust:** the live branch only (documented in `kappa_cflow::utilities`).
+- **Fix:** drop the tests.
+
+## UB-77: `KaStor -format` (Low)
+
+- **Symptom:** `KaStor -format foo` raises `ExceptionDefn.Malformed_Decl ("Value foo should be either ...")` from inside `Arg.parse`, which only catches `Arg.Bad`/`Arg.Help`: the program dies with `Fatal error: exception Kappa_data_structures.ExceptionDefn.Malformed_Decl(_)` (exit 2), the helpful message is lost and no usage is printed. The option's documentation says "Print stories in html format" although it selects dot/html/json.
+- **OCaml:** core/agents/KaStor.ml lines 26-38.
+- **Rust:** reproduced exactly (`kastor::parse`). Pinned by `cli_match` in `rust/crates/kastor/tests/compare_ocaml.rs`.
+- **Fix:** raise `Arg.Bad` with the message; fix the doc string.
+
+## UB-78: `KaStor` / `Agent_args` texts (Low)
+
+- **Symptom:** a second file argument prints "Deals only with 1 file" on stderr without a newline before `exit 2`; `--delimiter` errors say "delimeter"; the `--time-independent` doc reads "Disable the use of time is story heuritics (for test suite)".
+- **OCaml:** core/agents/KaStor.ml lines 41 and 75; core/cli/agent_args.ml lines 26 and 31.
+- **Rust:** reproduced exactly (`kastor`). Pinned by `cli_match` in `rust/crates/kastor/tests/compare_ocaml.rs`.
+- **Fix:** `Format.eprintf "Deals only with 1 file@."`, spelling.
+
+## UB-79: `Kastor_mpi.on_message` `CONFIG` (Low)
+
+- **Symptom:** the levels absent from a `["CONFIG", {...}]` message default to the `~none ~weak ~strong` given when the handler was made (the command line), not to the configuration currently in force: `{"none":true}` then `{"strong":true}` gives strong only, unless `--none` was on the command line. A non-boolean value (`{"none":1}`) raises `Type_error`, printed on stderr, and the configuration is unchanged.
+- **OCaml:** core/cflow/kastor_mpi.ml lines 20-44.
+- **Rust:** reproduced exactly (`kappa_cflow::kastor_mpi`). Pinned by `agent_match` in `rust/crates/kastor/tests/compare_ocaml.rs`.
+- **Fix:** keep the current levels in the reference and default to them (if partial updates are intended).
 
 ### Not bugs (recorded so they are not "fixed" by mistake)
 

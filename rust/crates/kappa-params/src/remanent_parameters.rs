@@ -1,0 +1,646 @@
+//! Port of core/parameters/remanent_parameters.ml (the parts used by
+//! core/cflow, core/KaSa_rep/more_datastructures, core/error_handlers,
+//! core/profiling and KaStor; laid out so that Phase 8 adds the KaSa
+//! getters: symbol tables, influence/contact-map files, ...).
+//!
+//! Faithfulness points:
+//! * [`get_parameters`] evaluates like OCaml: first the channels of the
+//!   `called_from` mode (`KaSim`: the tasks profiling file
+//!   `profiling.html`, opened once per process by `open_tasks_profiling`'s
+//!   cache; `KaSa`: `output/profiling.html`, `Server`: none), then the
+//!   record fields right to left in declaration order: the marshalisable
+//!   part (where an invalid `Config` string prints on `stderr` and raises
+//!   `Exit`, or `Failure` for the syntax version), ..., the `profiler`
+//!   (`HTML_Tabular` on the channel: its preamble is printed then), then
+//!   `logger_err`, `logger` (`TXT` on `std_formatter`), `logger_backdoor`.
+//! * `dummy_parameters ~called_from` caches its value per closure; here
+//!   per [`DummyParameters`] value.
+//! * Every `open_logger_from_channel` makes a new formatter on the channel.
+
+use crate::config::{self, Config};
+use crate::exception_without_parameter::Errors;
+use crate::kappa_files;
+use crate::plist::PList;
+use crate::remanent_parameters_sig::*;
+use kappa_logging::channel::{self, Fmt, OpenFlags, OutChannel};
+use kappa_logging::exn::Exn;
+use kappa_logging::loggers::{self, Encoding, Logger};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn eprint(s: &str) {
+    ocaml_compat::stdio::print_err(s);
+}
+
+/// `add_extension_if_not_already_mentioned a ext`
+pub fn add_extension_if_not_already_mentioned(a: &str, ext: &str) -> String {
+    if a.len() < ext.len() || a.ends_with(ext) {
+        a.to_string()
+    } else {
+        format!("{a}{ext}")
+    }
+}
+
+fn check_dir(d: &str) {
+    match std::fs::metadata(ocaml_compat::ostr::path(d)) {
+        Ok(m) => {
+            if !m.is_dir() {
+                Fmt::Err.printf("'%s' is not a directory@.", &mut [ocaml_compat::format::Arg::s(d)]);
+                channel::exit(1)
+            }
+        }
+        Err(_) => kappa_files::mk_dir_r(d),
+    }
+}
+
+/// `Remanent_parameters.open_out a ext` (adds `ext` if needed; exits 1 if
+/// the directory is a file)
+pub fn open_out(a: &str, ext: &str) -> Result<OutChannel, Exn> {
+    let a = add_extension_if_not_already_mentioned(a, ext);
+    check_dir(&crate::filename::dirname(&a));
+    OutChannel::open_out(&a)
+}
+
+/// `Remanent_parameters.open_append a ext`
+pub fn open_append(a: &str, ext: &str) -> Result<OutChannel, Exn> {
+    let a2 = add_extension_if_not_already_mentioned(a, ext);
+    check_dir(&crate::filename::dirname(&a2));
+    match OutChannel::open_out_gen(OpenFlags { append: true, ..Default::default() }, 511, &a2) {
+        Ok(c) => Ok(c),
+        Err(_) => open_out(&a2, ext),
+    }
+}
+
+/// `ext_format`
+pub fn ext_format(x: GraphFormat) -> &'static str {
+    match x {
+        GraphFormat::Dot => ".dot",
+        GraphFormat::Html => ".html",
+        GraphFormat::Dim => ".dim.json",
+        GraphFormat::Gephi => ".gexf",
+    }
+}
+
+fn fetch_level_gen(s: &str, r: &str) -> Result<AccuracyLevel, Exn> {
+    match r.to_ascii_lowercase().as_str() {
+        "mute" | "none" => Ok(AccuracyLevel::None),
+        "low" => Ok(AccuracyLevel::Low),
+        "medium" => Ok(AccuracyLevel::Medium),
+        "high" => Ok(AccuracyLevel::High),
+        "complete" | "full" => Ok(AccuracyLevel::Full),
+        x => {
+            eprint(&format!("{s}: {x} is not a valid level !!!"));
+            Err(Exn::Exit)
+        }
+    }
+}
+
+/// `fetch_graph_format`
+pub fn fetch_graph_format(f: &str) -> Result<GraphFormat, Exn> {
+    match f.to_ascii_lowercase().as_str() {
+        "dot" => Ok(GraphFormat::Dot),
+        "html" => Ok(GraphFormat::Html),
+        "dim" => Ok(GraphFormat::Dim),
+        "gephi" => Ok(GraphFormat::Gephi),
+        x => {
+            eprint(&format!("{x} is not a valid graph format !!!"));
+            Err(Exn::Exit)
+        }
+    }
+}
+
+/// `fetch_accuracy_level`
+pub fn fetch_accuracy_level(r: &str) -> Result<AccuracyLevel, Exn> {
+    fetch_level_gen("an accuracy", r)
+}
+
+/// `fetch_verbosity_level`
+pub fn fetch_verbosity_level(r: &str) -> Result<AccuracyLevel, Exn> {
+    fetch_level_gen("a verbosity", r)
+}
+
+/// `fetch_rate_convention`
+pub fn fetch_rate_convention(f: &str) -> Result<RateConvention, Exn> {
+    match f.to_ascii_lowercase().as_str() {
+        "kasim" => Ok(RateConvention::NoCorrection),
+        "divide_by_nbr_of_autos_in_lhs" => Ok(RateConvention::DivideByNbrOfAutosInLhs),
+        "biochemist" => Ok(RateConvention::Biochemist),
+        x => {
+            eprint(&format!("{x} is not a valid rate convention !!!"));
+            Err(Exn::Exit)
+        }
+    }
+}
+
+/// `get_syntax_version ()`
+pub fn get_syntax_version_config(c: &Config) -> Result<SyntaxVersion, Exn> {
+    match c.syntax_version.as_str() {
+        "4" | "v4" | "V4" => Ok(SyntaxVersion::V4),
+        "3" | "v3" | "V3" => Ok(SyntaxVersion::V3),
+        _ => Err(Exn::Failure("Syntax version should be either V3 or V4".into())),
+    }
+}
+
+fn dir_slash(d: &str) -> String {
+    if d.is_empty() {
+        String::new()
+    } else {
+        format!("{d}/")
+    }
+}
+
+/// `get_influence_map ()` (fields right to left: only `im_format` can fail)
+fn get_influence_map_of_config(c: &Config) -> Result<InfluenceMapOutput, Exn> {
+    let mut make_labels_compatible = std::collections::BTreeMap::new();
+    for (a, l) in &c.make_labels_compatible_with_dot {
+        make_labels_compatible.insert(*a, l.clone());
+    }
+    Ok(InfluenceMapOutput {
+        im_format: fetch_graph_format(&c.influence_map_format)?,
+        im_file: if c.influence_map_file.is_empty() { None } else { Some(c.influence_map_file.clone()) },
+        im_directory: Some(dir_slash(&c.output_im_directory)),
+        rule_shape: c.rule_shape,
+        rule_color: c.rule_color,
+        variable_shape: c.variable_shape,
+        variable_color: c.variable_color,
+        wake_up_color: c.wake_up_color,
+        inhibition_color: c.inhibition_color,
+        wake_up_arrow: c.wake_up_arrow,
+        inhibition_arrow: c.inhibition_arrow,
+        prompt_full_var_def: c.prompt_full_var_def,
+        prompt_full_rule_def: c.prompt_full_rule_def,
+        make_labels_compatible,
+    })
+}
+
+fn get_contact_map_of_config(c: &Config) -> Result<ContactMapOutput, Exn> {
+    Ok(ContactMapOutput {
+        cm_format: fetch_graph_format(&c.contact_map_format)?,
+        cm_file: if c.contact_map_file.is_empty() { None } else { Some(c.contact_map_file.clone()) },
+        cm_directory: Some(dir_slash(&c.output_cm_directory)),
+        pure_contact: c.pure_contact,
+        binding_site_shape: c.binding_site_shape,
+        binding_site_color: c.binding_site_color,
+        internal_site_shape: c.internal_site_shape,
+        internal_site_color: c.internal_site_color,
+        counter_site_shape: c.counter_site_shape,
+        counter_site_color: c.counter_site_color,
+        agent_shape_array: c.agent_shape_array.clone(),
+        agent_color_array: c.agent_color_array.clone(),
+        agent_shape_def: c.agent_shape_def,
+        agent_color_def: c.agent_color_def,
+        link_color: c.link_color,
+        influence_color: c.influence_color,
+        influence_arrow: c.influence_arrow,
+    })
+}
+
+fn reachability_map_0(c: &Config) -> ReachabilityMapOutput {
+    ReachabilityMapOutput {
+        dump_reachability_analysis_result: false,
+        dump_reachability_analysis_iteration: false,
+        dump_reachability_analysis_diff: false,
+        dump_reachability_analysis_wl: false,
+        dump_reachability_analysis_covering_classes: false,
+        dump_reachability_analysis_static: false,
+        dump_reachability_analysis_dynamic: false,
+        hide_one_d_relations_from_cartesian_decomposition: false,
+        compute_local_traces: false,
+        compute_separating_transitions: false,
+        show_rule_names_in_local_traces: false,
+        use_macrotransitions_in_local_traces: false,
+        ignore_trivial_losanges: false,
+        add_singular_macrostates: false,
+        add_singular_microstates: false,
+        smash_relations: false,
+        hide_reverse_rule_without_label_from_dead_rules: true,
+        use_natural_language: ReachabilityOutput::Kappa,
+        format_for_local_traces: GraphFormat::Dot,
+        trace_prefix: "Agent_trace_".into(),
+        trace_directory: dir_slash(&c.output_local_trace_directory),
+    }
+}
+
+fn get_reachability_map_of_config(c: &Config) -> Result<ReachabilityMapOutput, Exn> {
+    let level = fetch_verbosity_level(&c.verbosity_level_for_reachability_analysis)?;
+    let mut r = reachability_map_0(c);
+    if level >= AccuracyLevel::Low {
+        r.dump_reachability_analysis_result = true;
+    }
+    if level >= AccuracyLevel::Medium {
+        r.dump_reachability_analysis_iteration = true;
+    }
+    if level >= AccuracyLevel::High {
+        r.dump_reachability_analysis_diff = true;
+    }
+    if level >= AccuracyLevel::Full {
+        r.dump_reachability_analysis_wl = true;
+    }
+    // add_debugging_parameters_to_reachability_map: record fields right
+    // to left; only format_for_local_traces can fail
+    let trace_directory = dir_slash(&c.output_local_trace_directory);
+    let trace_prefix = c.local_trace_prefix.clone();
+    let format_for_local_traces = fetch_graph_format(&c.local_trace_format)?;
+    r.hide_reverse_rule_without_label_from_dead_rules = c.hide_reverse_rule_without_label_from_dead_rules;
+    r.hide_one_d_relations_from_cartesian_decomposition = c.hide_one_d_relations_from_cartesian_decomposition;
+    r.smash_relations = c.smash_relations;
+    r.use_natural_language = match c.use_natural_language.as_str() {
+        "raw" | "RAW" | "Raw" => ReachabilityOutput::Raw,
+        "English" | "ENGLISH" | "english" => ReachabilityOutput::NaturalLanguage,
+        _ => ReachabilityOutput::Kappa,
+    };
+    r.compute_local_traces = c.compute_local_traces;
+    r.compute_separating_transitions = c.compute_separating_transitions;
+    r.ignore_trivial_losanges = c.do_not_compress_trivial_losanges;
+    r.add_singular_macrostates = c.add_singular_macrostates;
+    r.add_singular_microstates = c.add_singular_microstates;
+    r.show_rule_names_in_local_traces = c.show_rule_names_in_local_traces;
+    r.use_macrotransitions_in_local_traces = c.use_macrotransitions_in_local_traces;
+    r.format_for_local_traces = format_for_local_traces;
+    r.trace_prefix = trace_prefix;
+    r.trace_directory = trace_directory;
+    if c.trace {
+        r.dump_reachability_analysis_covering_classes = c.dump_reachability_analysis_covering_classes;
+        r.dump_reachability_analysis_static = c.dump_reachability_analysis_static;
+        r.dump_reachability_analysis_dynamic = c.dump_reachability_analysis_dynamic;
+    }
+    Ok(r)
+}
+
+fn get_reachability_parameters(c: &Config) -> ReachabilityParameters {
+    ReachabilityParameters {
+        views: c.with_views_analysis,
+        site_across_bonds: c.with_site_across_bonds_analysis,
+        parallel_bonds: c.with_parallel_bonds_analysis,
+        counters: c.with_counters_analysis,
+        dynamic_contact_map: !matches!(c.with_dynamic_contact_map.to_ascii_lowercase().as_str(), "static"),
+        counter_domain: match c.counter_analysis_domain.to_ascii_lowercase().as_str() {
+            "octagon" | "oct" | "octo" => CountersDomain::Octagons,
+            "abstract-multiset" | "am" | "abstract_multiset" => CountersDomain::AbstractMultiset,
+            "non-relational" | "nr" | "non-rel" | "non_rel" | "non_relational" => CountersDomain::NonRelational,
+            _ => CountersDomain::Mi,
+        },
+    }
+}
+
+thread_local! {
+    static TASKS_PROFILING: RefCell<Option<OutChannel>> = const { RefCell::new(None) };
+}
+
+/// `open_tasks_profiling ()`: `Kappa_files.open_tasks_profiling`, cached
+/// for the whole process
+pub fn open_tasks_profiling() -> Result<OutChannel, Exn> {
+    if let Some(c) = TASKS_PROFILING.with(|c| c.borrow().clone()) {
+        return Ok(c);
+    }
+    let c = kappa_files::open_tasks_profiling()?;
+    TASKS_PROFILING.with(|t| *t.borrow_mut() = Some(c.clone()));
+    Ok(c)
+}
+
+/// Tests: forget the cached tasks-profiling channel
+pub fn reset_tasks_profiling_cache() {
+    TASKS_PROFILING.with(|t| *t.borrow_mut() = None);
+}
+
+fn fetch_backdoors(c: &Config) -> Backdoors {
+    Backdoors {
+        backdoor_nbr_of_scc: c.backdoor_nbr_of_scc,
+        backdoor_average_size_of_scc: c.backdoor_average_size_of_scc,
+        backdoor_nbr_of_constraints: c.backdoor_nbr_of_constraints,
+        backdoor_nbr_of_nr_constraints: c.backdoor_nbr_of_nr_constraints,
+        backdoor_nbr_of_influences: c.backdoor_nbr_of_influences,
+        backdoor_nbr_of_dead_rules: c.backdoor_nbr_of_dead_rules,
+        backdoor_nbr_of_rules: c.backdoor_nbr_of_rules,
+        backdoor_nbr_of_non_weakly_reversible_transitions: c.backdoor_nbr_of_non_weakly_reversible_transitions,
+        backdoor_nbr_of_rules_with_non_weakly_reversible_transitions: c
+            .backdoor_nbr_of_rules_with_non_weakly_reversible_transitions,
+        backdoor_timing: c.backdoor_timing,
+        backdoor_file: c.backdoor_file.clone(),
+        backdoor_directory: c.backdoor_directory.clone(),
+    }
+}
+
+fn argv() -> Rc<[String]> {
+    std::env::args_os().map(|a| ocaml_compat::ostr::of_os(&a)).collect()
+}
+
+/// `get_parameters ?html_mode ~called_from ()` (`html_mode` defaults to
+/// true)
+pub fn get_parameters(html_mode: Option<bool>, called_from: CalledFrom) -> Result<Parameters, Exn> {
+    let html_mode = html_mode.unwrap_or(true);
+    let c = config::get();
+    // channel, channel_err, channel_backdoor, command
+    let (channel, channel_err, channel_backdoor, command): (Option<OutChannel>, Option<Fmt>, Option<OutChannel>, Rc<[String]>) =
+        match called_from {
+            CalledFrom::Server => {
+                (None, None, None, Rc::from(vec!["KaSa".to_string(), "(Interractive mode)".to_string()]))
+            }
+            CalledFrom::Internalised => (Some(OutChannel::stdout()), Some(Fmt::Err), Some(OutChannel::stdout()), argv()),
+            CalledFrom::KaSim => (Some(open_tasks_profiling()?), None, None, argv()),
+            CalledFrom::KaSa => {
+                // the tuple is evaluated right to left: backdoor first
+                let backdoor = if c.backdoor_nbr_of_rules
+                    || c.backdoor_nbr_of_scc
+                    || c.backdoor_average_size_of_scc
+                    || c.backdoor_nbr_of_dead_rules
+                    || c.backdoor_nbr_of_non_weakly_reversible_transitions
+                    || c.backdoor_nbr_of_rules_with_non_weakly_reversible_transitions
+                    || c.backdoor_nbr_of_constraints
+                    || c.backdoor_nbr_of_nr_constraints
+                    || c.backdoor_timing
+                    || c.backdoor_nbr_of_influences
+                {
+                    match (c.backdoor_directory.as_str(), c.backdoor_file.as_str()) {
+                        (_, "") => Some(OutChannel::stdout()),
+                        ("", a) => Some(open_append(a, ".tex")?),
+                        (a, b) => Some(open_append(&format!("{a}/{b}"), ".tex")?),
+                    }
+                } else {
+                    None
+                };
+                let ch = match c.output_directory.as_str() {
+                    "" => open_out("profiling", ".html")?,
+                    a => open_out(&format!("{a}/profiling"), ".html")?,
+                };
+                (Some(ch), Some(Fmt::Err), backdoor, argv())
+            }
+        };
+    // marshalisable_parameters: fields right to left
+    let backdoors = Rc::new(fetch_backdoors(&c));
+    let view_accuracy_level = fetch_accuracy_level(&c.view_accuracy_level)?;
+    let scc_accuracy_level = fetch_accuracy_level(&c.scc_accuracy_level)?;
+    let contact_map_accuracy_level = fetch_accuracy_level(&c.contact_map_accuracy_level)?;
+    let influence_map_accuracy_level = match c.influence_map_accuracy_level.to_ascii_lowercase().as_str() {
+        "indirect" => AccuracyLevel::Low,
+        "direct" => AccuracyLevel::Medium,
+        "realisable" | "realizable" => AccuracyLevel::High,
+        _ => fetch_accuracy_level(&c.influence_map_accuracy_level)?,
+    };
+    let reachability_map_output = Rc::new(get_reachability_map_of_config(&c)?);
+    let reachability_analysis_parameters = Rc::new(get_reachability_parameters(&c));
+    let contact_map_output = Rc::new(get_contact_map_of_config(&c)?);
+    let influence_map_output = Rc::new(get_influence_map_of_config(&c)?);
+    // symbols = get_symbols () (Phase 8) checks the syntax version here
+    get_syntax_version_config(&c)?;
+    let rate_convention = fetch_rate_convention(&c.rate_convention)?;
+    let syntax_version = get_syntax_version_config(&c)?;
+    let marshalisable_parameters = Rc::new(MarshalisableParameters {
+        syntax_version,
+        unsafe_: c.unsafe_,
+        trace: c.trace,
+        do_contact_map: c.do_contact_map,
+        do_scc: c.do_scc,
+        do_influence_map: c.do_influence_map,
+        do_ode_flow_of_information: c.do_ode_flow_of_information,
+        do_stochastic_flow_of_information: c.do_stochastic_flow_of_information,
+        do_site_dependencies: c.do_site_dependencies,
+        do_symmetries_analysis: c.do_symmetries,
+        rate_convention,
+        dump_site_dependencies: c.dump_site_dependencies,
+        do_reachability_analysis: c.do_reachability_analysis,
+        called_from,
+        dump_error_as_soon_as_they_occur: c.dump_error_as_soon_as_they_occur,
+        file: c.file.clone(),
+        prefix: String::new(),
+        call_stack: PList::new(),
+        link_mode: c.link_mode,
+        influence_map_output,
+        contact_map_output,
+        reachability_analysis_parameters,
+        reachability_map_output,
+        influence_map_accuracy_level,
+        contact_map_accuracy_level,
+        scc_accuracy_level,
+        view_accuracy_level,
+        command_line: command,
+        html_mode,
+        empty_hashtbl_size: 1,
+        backdoors,
+    });
+    // the other fields, right to left
+    let compression_status = loggers::dummy_txt_logger();
+    let profiler = match &channel {
+        None => loggers::dummy_txt_logger(),
+        Some(a) => loggers::open_logger_from_channel(Some(Encoding::HtmlTabular), a),
+    };
+    let logger_err = match &channel_err {
+        None => loggers::dummy_txt_logger(),
+        Some(f) => loggers::open_logger_from_formatter(None, f),
+    };
+    let logger = match &channel {
+        None => loggers::dummy_txt_logger(),
+        Some(_) => loggers::open_logger_from_formatter(None, &config::formatter()),
+    };
+    let logger_backdoor = match &channel_backdoor {
+        None => loggers::dummy_txt_logger(),
+        Some(ch) => loggers::open_logger_from_channel(None, ch),
+    };
+    Ok(Parameters {
+        logger_backdoor,
+        logger,
+        logger_err,
+        profiler,
+        compression_status,
+        print_efficiency: c.print_efficiency,
+        save_error_list: Rc::new(|_| ()),
+        save_progress_bar: Rc::new(|_| ()),
+        reset_progress_bar: Rc::new(|| ()),
+        save_current_phase_title: Rc::new(|_| ()),
+        reset_current_phase_title: Rc::new(|| ()),
+        marshalisable_parameters,
+    })
+}
+
+/// `dummy_parameters ~called_from`: a closure computing `get_parameters`
+/// once
+#[derive(Debug)]
+pub struct DummyParameters {
+    called_from: CalledFrom,
+    cache: RefCell<Option<Parameters>>,
+}
+
+/// `dummy_parameters ~called_from`
+pub fn dummy_parameters(called_from: CalledFrom) -> DummyParameters {
+    DummyParameters { called_from, cache: RefCell::new(None) }
+}
+
+impl DummyParameters {
+    /// Apply the closure (`dummy_parameters ~called_from ()`)
+    pub fn get(&self) -> Result<Parameters, Exn> {
+        if let Some(p) = self.cache.borrow().clone() {
+            return Ok(p);
+        }
+        let p = get_parameters(None, self.called_from)?;
+        *self.cache.borrow_mut() = Some(p.clone());
+        Ok(p)
+    }
+}
+
+// ---- getters ----
+
+pub fn get_marshalisable(p: &Parameters) -> &MarshalisableParameters {
+    &p.marshalisable_parameters
+}
+pub fn get_logger(p: &Parameters) -> &Logger {
+    &p.logger
+}
+pub fn get_logger_err(p: &Parameters) -> &Logger {
+    &p.logger_err
+}
+pub fn get_logger_backdoor(p: &Parameters) -> &Logger {
+    &p.logger_backdoor
+}
+pub fn get_profiler(p: &Parameters) -> &Logger {
+    &p.profiler
+}
+pub fn get_compression_status_logger(p: &Parameters) -> &Logger {
+    &p.compression_status
+}
+/// `get_log` (`!Config.log` = `stdout`)
+pub fn get_log(_p: &Parameters) -> OutChannel {
+    config::log()
+}
+pub fn get_prefix(p: &Parameters) -> &str {
+    &p.marshalisable_parameters.prefix
+}
+pub fn get_call_stack(p: &Parameters) -> &PList<String> {
+    &p.marshalisable_parameters.call_stack
+}
+pub fn get_trace(p: &Parameters) -> bool {
+    p.marshalisable_parameters.trace
+}
+pub fn get_unsafe(p: &Parameters) -> bool {
+    p.marshalisable_parameters.unsafe_
+}
+pub fn get_dump_error_as_soon_as_they_occur(p: &Parameters) -> bool {
+    p.marshalisable_parameters.dump_error_as_soon_as_they_occur
+}
+pub fn get_link_mode(p: &Parameters) -> LinkMode {
+    p.marshalisable_parameters.link_mode
+}
+pub fn get_called_from(p: &Parameters) -> CalledFrom {
+    p.marshalisable_parameters.called_from
+}
+pub fn get_syntax_version(p: &Parameters) -> SyntaxVersion {
+    p.marshalisable_parameters.syntax_version
+}
+pub fn get_file(p: &Parameters) -> Option<&str> {
+    p.marshalisable_parameters.file.as_deref()
+}
+pub fn get_command_line(p: &Parameters) -> &[String] {
+    &p.marshalisable_parameters.command_line
+}
+pub fn get_empty_hashtbl_size(p: &Parameters) -> i64 {
+    p.marshalisable_parameters.empty_hashtbl_size
+}
+pub fn get_html_mode(p: &Parameters) -> bool {
+    p.marshalisable_parameters.html_mode
+}
+pub fn get_print_efficiency(p: &Parameters) -> bool {
+    p.print_efficiency
+}
+pub fn get_influence_map(p: &Parameters) -> &InfluenceMapOutput {
+    &p.marshalisable_parameters.influence_map_output
+}
+pub fn get_contact_map(p: &Parameters) -> &ContactMapOutput {
+    &p.marshalisable_parameters.contact_map_output
+}
+pub fn get_reachability_map(p: &Parameters) -> &ReachabilityMapOutput {
+    &p.marshalisable_parameters.reachability_map_output
+}
+pub fn get_reachability_analysis_parameters(p: &Parameters) -> &ReachabilityParameters {
+    &p.marshalisable_parameters.reachability_analysis_parameters
+}
+pub fn get_backdoors(p: &Parameters) -> &Backdoors {
+    &p.marshalisable_parameters.backdoors
+}
+/// `get_make_labels_compatible_with_dot`
+pub fn get_make_labels_compatible_with_dot(p: &Parameters) -> &std::collections::BTreeMap<u8, Vec<u8>> {
+    &get_influence_map(p).make_labels_compatible
+}
+pub fn get_compute_local_traces(p: &Parameters) -> bool {
+    get_reachability_map(p).compute_local_traces
+}
+/// `get_do_reachability_analysis`
+pub fn get_do_reachability_analysis(p: &Parameters) -> bool {
+    p.marshalisable_parameters.do_reachability_analysis || get_compute_local_traces(p)
+}
+
+// ---- setters (new records, as OCaml's `{ p with ... }`) ----
+
+fn upgrade(p: &Parameters, f: impl FnOnce(&mut MarshalisableParameters)) -> Parameters {
+    let mut m = (*p.marshalisable_parameters).clone();
+    f(&mut m);
+    Parameters { marshalisable_parameters: Rc::new(m), ..p.clone() }
+}
+
+/// `set_prefix`
+pub fn set_prefix(p: &Parameters, prefix: &str) -> Parameters {
+    upgrade(p, |m| m.prefix = prefix.to_string())
+}
+
+/// `set_call_stack`
+pub fn set_call_stack(p: &Parameters, call_stack: PList<String>) -> Parameters {
+    upgrade(p, |m| m.call_stack = call_stack)
+}
+
+/// `set_trace`
+pub fn set_trace(p: &Parameters, b: bool) -> Parameters {
+    upgrade(p, |m| m.trace = b)
+}
+
+/// `update_prefix parameters suffix`
+pub fn update_prefix(p: &Parameters, suffix: &str) -> Parameters {
+    let s = format!("{}{suffix}", get_prefix(p));
+    set_prefix(p, &s)
+}
+
+/// `update_call_stack parameters bool name`
+pub fn update_call_stack(p: &Parameters, b: bool, name: Option<&str>) -> Parameters {
+    let rep_bool = get_trace(p) || b;
+    match (name, get_trace(p) == b) {
+        (None, true) => p.clone(),
+        (None, false) => set_trace(p, rep_bool),
+        (Some(x), true) => set_call_stack(p, get_call_stack(p).cons(x.to_string())),
+        (Some(x), false) => {
+            let p2 = set_trace(p, rep_bool);
+            set_call_stack(&p2, get_call_stack(p).cons(x.to_string()))
+        }
+    }
+}
+
+/// `set_print_efficiency`
+pub fn set_print_efficiency(p: &Parameters, b: bool) -> Parameters {
+    Parameters { print_efficiency: b, ..p.clone() }
+}
+
+/// `set_logger`
+pub fn set_logger(p: &Parameters, logger: Logger) -> Parameters {
+    Parameters { logger, ..p.clone() }
+}
+
+/// `save_error_list parameter error`
+pub fn save_error_list(p: &Parameters, error: &Errors) {
+    (p.save_error_list)(error)
+}
+
+/// `save_progress_bar parameter bar`
+pub fn save_progress_bar(p: &Parameters, bar: ProgressBar) {
+    (p.save_progress_bar)(bar)
+}
+
+/// `reset_progress_bar parameter ()`
+pub fn reset_progress_bar(p: &Parameters) {
+    (p.reset_progress_bar)()
+}
+
+/// `save_current_phase_title parameter s`
+pub fn save_current_phase_title(p: &Parameters, s: &str) {
+    (p.save_current_phase_title)(s)
+}
+
+/// `reset_current_phase_title parameter ()`
+pub fn reset_current_phase_title(p: &Parameters) {
+    (p.reset_current_phase_title)()
+}

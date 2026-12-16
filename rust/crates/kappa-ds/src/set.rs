@@ -155,6 +155,36 @@ impl<T: Ord + Clone> Set<T> {
     }
 
     /// `add x s` returns `s` itself (same Rc) iff `x` is already in `s`.
+    /// `add x set` on a set the caller owns: the same result (and shape)
+    /// as [`Set::add`] (the set itself when `x` is already there, as
+    /// OCaml's physical-equality shortcut gives), but the nodes of the
+    /// path that nobody else references are reused instead of copied
+    pub fn add_owned(self, x: T) -> Self {
+        if self.mem(&x) {
+            return self;
+        }
+        self.add_absent(x)
+    }
+
+    /// [`Set::add_owned`] of an element not in the set: every node of the
+    /// path changes, so no shortcut applies
+    fn add_absent(self, x: T) -> Self {
+        match self.0 {
+            None => Self::singleton(x),
+            Some(rc) => match SRc::try_unwrap(rc) {
+                Err(rc) => Set(Some(rc)).add(x),
+                Ok(n) => {
+                    let Node { left, value, right, hs: _ } = n;
+                    if x < value {
+                        Self::balance(left.add_absent(x), value, right)
+                    } else {
+                        Self::balance(left, value, right.add_absent(x))
+                    }
+                }
+            },
+        }
+    }
+
     pub fn add(&self, x: T) -> Self {
         match &self.0 {
             None => Self::singleton(x),
@@ -523,6 +553,26 @@ impl<T: Ord + Clone> Set<T> {
     }
 }
 
+/// Structural access for the `SetMap` `*_with_logs` functions (ported in
+/// `kappa-toolset::map_wrapper`, Phase 7): they follow the OCaml code on
+/// the tree itself.
+impl<T: Ord + Clone> Set<T> {
+    /// `Private.Node (left, value, right, _, _)`: the root, if any
+    pub fn view(&self) -> Option<(&Set<T>, &T, &Set<T>)> {
+        self.0.as_deref().map(|n| (&n.left, &n.value, &n.right))
+    }
+
+    /// `Private.node left value right` (no balancing)
+    pub fn make_node(left: Set<T>, value: T, right: Set<T>) -> Self {
+        Self::node(left, value, right)
+    }
+
+    /// OCaml `balance`
+    pub fn make_balance(left: Set<T>, value: T, right: Set<T>) -> Self {
+        Self::balance(left, value, right)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,6 +590,29 @@ mod tests {
     }
 
     proptest! {
+        /// `add_owned` = `add` (elements, shape, the same set when present)
+        /// on sets built by unions/removals (whose subtrees may be
+        /// unbalanced), shared or not
+        #[test]
+        fn add_owned_is_add(a in proptest::collection::vec(0i64..80, 0..60),
+                            b in proptest::collection::vec(0i64..80, 0..60),
+                            rm in proptest::collection::vec(0i64..80, 0..20),
+                            adds in proptest::collection::vec((0i64..80, any::<bool>()), 0..60)) {
+            let sa = a.iter().fold(Set::empty(), |s, x| s.add(*x));
+            let sb = b.iter().fold(Set::empty(), |s, x| s.add(*x));
+            let mut s = rm.iter().fold(Set::union(&sa, &sb), |s, x| s.remove(x));
+            for (x, share) in adds {
+                let expected = s.add(x);
+                let held = if share { Some(s.clone()) } else { None };
+                let before = held.as_ref().map(|h| h.shape());
+                s = s.add_owned(x);
+                prop_assert_eq!(s.shape(), expected.shape());
+                if let Some(h) = held {
+                    prop_assert_eq!(Some(h.shape()), before);
+                }
+            }
+        }
+
         #[test]
         fn behaves_like_btreeset(ops in proptest::collection::vec(op(), 0..300)) {
             let mut s = Set::empty();

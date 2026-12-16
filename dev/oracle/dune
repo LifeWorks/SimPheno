@@ -2,6 +2,72 @@
 ; Reads one JSON request per line on stdin, writes one JSON response per line.
 (executable
  (name kappa_oracle)
+ (modules kappa_oracle)
  (libraries yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_grammar)
  (flags
   (:standard -w @a-40-42 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_grammar)))
+
+; Phase 7: KaStor pipeline stages (oracle_kastor.ml header).
+(executable
+ (name oracle_kastor)
+ (modules oracle_kastor)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_cli kappa_logging kappa_parameters kappa_errors kappa_profiling kappa_kasa_kastor_toolset kappa_classical_graphs kappa_cflow)
+ (flags
+  (:standard -w @a-40-42-70 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_profiling -open Kappa_kasa_kastor_toolset -open Kappa_cflow)))
+
+; Phase 7: Trace readers/printers and Model.of_yojson (oracle_trace.ml header).
+(executable
+ (name oracle_trace)
+ (modules oracle_trace)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_grammar)
+ (flags
+  (:standard -w @a-40-42-70 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_grammar)))
+
+; Phase 7 infra: Loggers, Exception, Remanent_parameters, StoryProfiling,
+; Graph_loggers (oracle_infra.ml header).
+(executable
+ (name oracle_infra)
+ (modules oracle_infra)
+ (libraries unix yojson kappa-library.generic kappa_cli kappa_logging kappa_parameters kappa_errors kappa_profiling kappa_classical_graphs)
+ (flags
+  (:standard -w @a-3-4-40-41-42-44-45-70 -open Kappa_data_structures -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_profiling -open Kappa_classical_graphs)))
+
+; Phase 7 toolset: core/KaSa_rep/more_datastructures (oracle_toolset.ml header).
+(executable
+ (name oracle_toolset)
+ (modules oracle_toolset)
+ (libraries unix yojson kappa-library.generic kappa_cli kappa_logging kappa_parameters kappa_errors kappa_kasa_kastor_toolset)
+ (flags
+  (:standard -w @a-40-42-70 -open Kappa_data_structures -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_kasa_kastor_toolset)))
+
+; Phase 7 (cflow1): cflow_handler, kappa_instantiation, causal grid, po_cut, pseudo_inverse (oracle_cflow1.ml header).
+(executable
+ (name oracle_cflow1)
+ (modules oracle_cflow1)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_grammar kappa_cli kappa_logging kappa_parameters kappa_errors kappa_profiling kappa_kasa_kastor_toolset kappa_classical_graphs kappa_cflow)
+ (flags
+  (:standard -w @a-40-42-70 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_grammar -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_profiling -open Kappa_kasa_kastor_toolset -open Kappa_cflow)))
+
+; Phase 7 causal: Graph_closure, Causal, Dag (oracle_causal.ml header).
+(executable
+ (name oracle_causal)
+ (modules oracle_causal)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_cli kappa_logging kappa_parameters kappa_errors kappa_profiling kappa_kasa_kastor_toolset kappa_classical_graphs kappa_cflow)
+ (flags
+  (:standard -w @a-40-42-70 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_profiling -open Kappa_kasa_kastor_toolset -open Kappa_cflow)))
+
+; Phase 7 (blackboard): Blackboard_generation (PB) and Blackboard (B) (oracle_blackboard.ml header).
+(executable
+ (name oracle_blackboard)
+ (modules oracle_blackboard)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_grammar kappa_cli kappa_logging kappa_parameters kappa_errors kappa_profiling kappa_kasa_kastor_toolset kappa_classical_graphs kappa_cflow)
+ (flags
+  (:standard -w @a-40-42-70 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_grammar -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_profiling -open Kappa_kasa_kastor_toolset -open Kappa_cflow)))
+
+; Phase 7: propagation heuristics + branch-and-cut solver (oracle_heuristics.ml header).
+(executable
+ (name oracle_heuristics)
+ (modules oracle_heuristics)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_cli kappa_logging kappa_parameters kappa_errors kappa_profiling kappa_kasa_kastor_toolset kappa_classical_graphs kappa_cflow)
+ (flags
+  (:standard -w @a-40-42-70 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_profiling -open Kappa_kasa_kastor_toolset -open Kappa_cflow)))

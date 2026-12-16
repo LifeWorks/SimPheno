@@ -41,8 +41,17 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 rm -rf "$OUTDIR/.bin-rust" "$OUTDIR/results" "$OUTDIR/runs"
 mkdir -p "$OUTDIR/.bin-rust" "$OUTDIR/results" "$OUTDIR/runs"
 for f in "$OCAMLBIN"/*; do ln -s "$f" "$OUTDIR/.bin-rust/"; done
-rm -f "$OUTDIR/.bin-rust/KaSim"
-cp "$RUSTBIN/KaSim" "$OUTDIR/.bin-rust/KaSim"
+# RUST_TOOLS: Rust binaries used on the "rust" side (default KaSim, plus
+# KaStor when RUSTBIN has one; RUST_TOOLS=KaStor: OCaml KaSim + Rust KaStor)
+if [ -z "${RUST_TOOLS:-}" ]; then
+  RUST_TOOLS=KaSim
+  [ -x "$RUSTBIN/KaStor" ] && RUST_TOOLS="KaSim KaStor"
+fi
+for t in $RUST_TOOLS; do
+  rm -f "$OUTDIR/.bin-rust/$t"
+  cp "$RUSTBIN/$t" "$OUTDIR/.bin-rust/$t"
+done
+echo "rust side: $RUST_TOOLS from $RUSTBIN" >&2
 export OUTDIR OCAMLBIN EVENTS TIMEOUT ROOT
 
 job() {

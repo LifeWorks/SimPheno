@@ -1,0 +1,3 @@
+%init: 129 E(l{on}[.], b[.])
+%mod: |E(l{on}, b[.])| > 5 do $DIN "dir/x.html" "probability" [true]; repeat [true]
+%mod: [true] do $DIN "dir/x.html" [false]; $PLOTENTRY; repeat [not] ([E] = 0)

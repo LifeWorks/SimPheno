@@ -1,0 +1,32 @@
+[package]
+name = "kastor"
+description = "The KaStor command line (core/agents/KaStor.ml): stories from KaSim traces, Phase 7"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "KaStor"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
+kappa-ds = { path = "../kappa-ds" }
+kappa-terms = { path = "../kappa-terms" }
+kappa-trace = { path = "../kappa-trace" }
+kappa-logging = { path = "../kappa-logging" }
+kappa-params = { path = "../kappa-params" }
+kappa-cflow = { path = "../kappa-cflow" }
+kappa-sim = { path = "../kappa-sim" }
+ocaml-compat = { path = "../ocaml-compat" }
+
+[dev-dependencies]
+serde_json = "1"
+oracle-client = { path = "../oracle-client" }
+
+[lints]
+workspace = true

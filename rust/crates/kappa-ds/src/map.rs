@@ -185,6 +185,27 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
         }
     }
 
+    /// `add key data map` on a map the caller owns: the same result (and
+    /// shape) as [`Map::add`], but the nodes of the path that nobody else
+    /// references are reused instead of copied (for maps updated linearly,
+    /// where OCaml's allocation is cheap and Rust's is not)
+    pub fn add_owned(self, key: K, data: V) -> Self {
+        match self.0 {
+            None => Self::node(Self::empty(), key, data, Self::empty()),
+            Some(rc) => match SRc::try_unwrap(rc) {
+                Err(rc) => Map(Some(rc)).add(key, data),
+                Ok(n) => {
+                    let Node { left, key: k, data: d, right, hs: _ } = n;
+                    match key.cmp(&k) {
+                        Ordering::Equal => Self::node(left, k, data, right),
+                        Ordering::Less => Self::balance(left.add_owned(key, data), k, d, right),
+                        Ordering::Greater => Self::balance(left, k, d, right.add_owned(key, data)),
+                    }
+                }
+            },
+        }
+    }
+
     /// OCaml `extract_min_binding map key data map'` where the tree being
     /// dismantled is `Node(map, key, data, map')`.
     fn extract_min_binding(map: &Self, key: K, data: V, map2: Self) -> ((K, V), Self) {
@@ -564,6 +585,32 @@ impl<K: Ord + Clone, V: Clone + PartialEq> PartialEq for Map<K, V> {
     }
 }
 
+/// Structural access for the `SetMap` `*_with_logs` functions (ported in
+/// `kappa-toolset::map_wrapper`, Phase 7): they follow the OCaml code on
+/// the tree itself.
+impl<K: Ord + Clone, V: Clone> Map<K, V> {
+    /// `Private.Node (left, key, data, right, _, _)`: the root, if any
+    #[allow(clippy::type_complexity)]
+    pub fn view(&self) -> Option<(&Map<K, V>, &K, &V, &Map<K, V>)> {
+        self.0.as_deref().map(|n| (&n.left, &n.key, &n.data, &n.right))
+    }
+
+    /// `Private.node left key data right` (no balancing)
+    pub fn make_node(left: Self, key: K, data: V, right: Self) -> Self {
+        Self::node(left, key, data, right)
+    }
+
+    /// OCaml `balance`
+    pub fn make_balance(left: Self, key: K, data: V, right: Self) -> Self {
+        Self::balance(left, key, data, right)
+    }
+
+    /// Physical equality (`==`)
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        same(self, other)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,6 +681,28 @@ mod tests {
             let mut rs = b.clone();
             for (k, v) in &a { let w = b.get(k).map_or(*v, |y| v * 10 + y); rs.insert(*k, w); }
             prop_assert_eq!(s.bindings(), rs.into_iter().collect::<Vec<_>>());
+        }
+    }
+
+    proptest! {
+        /// `add_owned` = `add` (bindings and shape), whether or not the
+        /// nodes are shared, and the shared version is not modified
+        #[test]
+        fn add_owned_is_add(ops in prop::collection::vec((0i64..64, any::<i64>(), any::<bool>()), 0..300)) {
+            let mut m: Map<i64, i64> = Map::empty();
+            let mut keep = Vec::new();
+            for (k, v, share) in ops {
+                let expected = m.add(k, v);
+                let before = (m.bindings(), m.shape());
+                let held = if share { Some(m.clone()) } else { None };
+                m = m.add_owned(k, v);
+                prop_assert_eq!(m.bindings(), expected.bindings());
+                prop_assert_eq!(m.shape(), expected.shape());
+                if let Some(h) = held {
+                    prop_assert_eq!((h.bindings(), h.shape()), before);
+                    keep.push(h);
+                }
+            }
         }
     }
 

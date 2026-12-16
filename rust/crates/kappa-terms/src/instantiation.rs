@@ -317,3 +317,307 @@ pub fn event_to_json<A>(f: &impl Fn(&A) -> Json, e: &Event<A>) -> Json {
         Json::List(e.connectivity_tests.iter().map(|t| test_to_json(f, t)).collect()),
     ])
 }
+
+// ---------------------------------------------------------------------------
+// JSON readers (`*_of_json f`): OCaml evaluates the components of a
+// constructor or a tuple and the fields of a record right to left, and
+// `List.map` from the first element to the last; the first error met is
+// OCaml's. Integers are taken as they are (OCaml accepts negative ones; they
+// are stored wrapped in `usize`).
+// ---------------------------------------------------------------------------
+
+use kappa_ds::json_read::{type_error, JResult, NOT_FOUND};
+
+/// `binding_type_of_json`
+pub fn binding_type_of_json(j: &Json) -> JResult<BindingType> {
+    if let Json::List(l) = j {
+        if let [Json::Int(ty), Json::Int(s)] = l.as_slice() {
+            return Ok((*ty as usize, *s as usize));
+        }
+    }
+    Err(type_error("Not a binding_type", j))
+}
+
+/// `quark_of_json f`
+pub fn quark_of_json<A>(f: &dyn Fn(&Json) -> JResult<A>, j: &Json) -> JResult<Site<A>> {
+    if let Json::List(l) = j {
+        if let [ag, Json::Int(s)] = l.as_slice() {
+            return Ok((f(ag)?, *s as usize));
+        }
+    }
+    Err(type_error("Incorrect quark", j))
+}
+
+/// `test_of_json f`
+pub fn test_of_json<A>(f: &dyn Fn(&Json) -> JResult<A>, j: &Json) -> JResult<Test<A>> {
+    if let Json::List(l) = j {
+        match l.as_slice() {
+            [Json::Int(0), a] => return Ok(Test::IsHere(f(a)?)),
+            [Json::Int(1), s, Json::Int(i)] => return Ok(Test::HasInternal(quark_of_json(f, s)?, *i as usize)),
+            [Json::Int(2), s] => return Ok(Test::IsFree(quark_of_json(f, s)?)),
+            [Json::Int(3), s] => return Ok(Test::IsBound(quark_of_json(f, s)?)),
+            [Json::Int(4), s, b] => {
+                let b = binding_type_of_json(b)?;
+                return Ok(Test::HasBindingType(quark_of_json(f, s)?, b));
+            }
+            [Json::Int(5), s1, s2] => {
+                let s2 = quark_of_json(f, s2)?;
+                return Ok(Test::IsBoundTo(quark_of_json(f, s1)?, s2));
+            }
+            _ => {}
+        }
+    }
+    Err(type_error("Wrong test", j))
+}
+
+/// `action_of_json f`
+pub fn action_of_json<A>(f: &dyn Fn(&Json) -> JResult<A>, j: &Json) -> JResult<Action<A>> {
+    if let Json::List(l) = j {
+        match l.as_slice() {
+            [Json::Int(0), ag, Json::List(info)] => {
+                let info = info
+                    .iter()
+                    .map(|x| match x {
+                        Json::List(p) => match p.as_slice() {
+                            [Json::Int(s)] => Ok((*s as usize, None)),
+                            [Json::Int(s), Json::Int(i)] => Ok((*s as usize, Some(*i as usize))),
+                            _ => Err(type_error("Invalid action info", x)),
+                        },
+                        _ => Err(type_error("Invalid action info", x)),
+                    })
+                    .collect::<JResult<Vec<_>>>()?;
+                return Ok(Action::Create(f(ag)?, info));
+            }
+            [Json::Int(1), s, Json::Int(i)] => return Ok(Action::ModInternal(quark_of_json(f, s)?, *i as usize)),
+            [Json::Int(2), s1, s2] => {
+                let s2 = quark_of_json(f, s2)?;
+                return Ok(Action::Bind(quark_of_json(f, s1)?, s2));
+            }
+            [Json::Int(3), s1, s2] => {
+                let s2 = quark_of_json(f, s2)?;
+                return Ok(Action::BindTo(quark_of_json(f, s1)?, s2));
+            }
+            [Json::Int(4), s] => return Ok(Action::Free(quark_of_json(f, s)?)),
+            [Json::Int(5), a] => return Ok(Action::Remove(f(a)?)),
+            _ => {}
+        }
+    }
+    Err(type_error("Wrong action", j))
+}
+
+/// `binding_state_of_json f`
+pub fn binding_state_of_json<A>(f: &dyn Fn(&Json) -> JResult<A>, j: &Json) -> JResult<BindingState<A>> {
+    if let Json::List(l) = j {
+        match l.as_slice() {
+            [Json::Int(0)] => return Ok(BindingState::Any),
+            [Json::Int(1)] => return Ok(BindingState::Free),
+            [Json::Int(2)] => return Ok(BindingState::Bound),
+            [Json::Int(3), Json::List(p)] => {
+                if let [Json::Int(ty), Json::Int(s)] = p.as_slice() {
+                    return Ok(BindingState::BoundType((*ty as usize, *s as usize)));
+                }
+            }
+            [Json::Int(4), Json::List(p)] => {
+                if let [ag, Json::Int(s)] = p.as_slice() {
+                    return Ok(BindingState::BoundTo((f(ag)?, *s as usize)));
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(type_error("Incorrect binding_state", j))
+}
+
+/// `event_of_json f` (fields read right to left: connectivity tests, side
+/// effect destinations, sources, actions, tests; `Not_found` becomes
+/// "Incorrect event")
+pub fn event_of_json<A>(f: &dyn Fn(&Json) -> JResult<A>, j: &Json) -> JResult<Event<A>> {
+    if let Json::List(l) = j {
+        if let [Json::List(t), Json::List(a), Json::List(src), Json::List(dst), Json::List(ct)] = l.as_slice() {
+            let r = (|| {
+                let connectivity_tests = ct.iter().map(|x| test_of_json(f, x)).collect::<JResult<Vec<_>>>()?;
+                let side_effects_dst = dst.iter().map(|x| quark_of_json(f, x)).collect::<JResult<Vec<_>>>()?;
+                let side_effects_src = src
+                    .iter()
+                    .map(|x| match x {
+                        Json::List(p) if p.len() == 2 => {
+                            let b = binding_state_of_json(f, &p[1])?;
+                            Ok((quark_of_json(f, &p[0])?, b))
+                        }
+                        _ => Err(NOT_FOUND.to_string()),
+                    })
+                    .collect::<JResult<Vec<_>>>()?;
+                let actions = a.iter().map(|x| action_of_json(f, x)).collect::<JResult<Vec<_>>>()?;
+                let tests = t
+                    .iter()
+                    .map(|x| match x {
+                        Json::List(ccl) => ccl.iter().map(|x| test_of_json(f, x)).collect::<JResult<Vec<_>>>(),
+                        _ => Err(NOT_FOUND.to_string()),
+                    })
+                    .collect::<JResult<Vec<_>>>()?;
+                Ok(Event { tests, actions, side_effects_src, side_effects_dst, connectivity_tests })
+            })();
+            return kappa_ds::json_read::catch_nf(r, "Incorrect event", j);
+        }
+    }
+    Err(type_error("Incorrect event", j))
+}
+
+// ---------------------------------------------------------------------------
+// Printers of concrete values (`print_concrete_*`): output is produced piece
+// by piece as `Format.fprintf` does, so that a lookup failing half-way
+// leaves the same partial output.
+// ---------------------------------------------------------------------------
+
+use kappa_sitegraph::agent::{self as cagent, Agent as CAgent};
+use kappa_sitegraph::signature::Signatures;
+use ocaml_compat::format::Formatter;
+
+/// `print_concrete_agent_site ?sigs f (agent, id)`: `"%a.%a"`
+pub fn print_concrete_agent_site(f: &mut Formatter, sigs: Option<&Signatures>, (agent, id): &Site<CAgent>) -> KResult<()> {
+    cagent::print(f, sigs, true, agent)?;
+    f.print_string(".");
+    cagent::print_site(f, sigs, agent, *id)
+}
+
+/// `print_concrete_test ?sigs f t`
+pub fn print_concrete_test(f: &mut Formatter, sigs: Option<&Signatures>, t: &Test<CAgent>) -> KResult<()> {
+    match t {
+        Test::IsHere(agent) => {
+            f.print_string("Is_Here(");
+            cagent::print(f, sigs, true, agent)?;
+            f.print_string(")");
+        }
+        Test::HasInternal((ag, id), int) => {
+            f.print_string("Has_Internal(");
+            cagent::print(f, sigs, true, ag)?;
+            f.print_string(".");
+            cagent::print_internal(f, sigs, ag, *id, *int)?;
+            f.print_string(")");
+        }
+        Test::IsFree(site) => {
+            f.print_string("Is_Free(");
+            print_concrete_agent_site(f, sigs, site)?;
+            f.print_string(")");
+        }
+        Test::IsBound(site) => {
+            f.print_string("Is_Bound(");
+            print_concrete_agent_site(f, sigs, site)?;
+            f.print_string(")");
+        }
+        Test::HasBindingType(site, (ty, sid)) => {
+            f.print_string("Btype(");
+            print_concrete_agent_site(f, sigs, site)?;
+            f.print_string(",");
+            match sigs {
+                None => f.print_string(format!("{}.{}", *ty as i64, *sid as i64)),
+                Some(sigs) => {
+                    sigs.print_agent(f, *ty)?;
+                    f.print_string(".");
+                    sigs.print_site(f, *ty, *sid)?;
+                }
+            }
+            f.print_string(")");
+        }
+        Test::IsBoundTo(s1, s2) => {
+            f.print_string("Is_Bound(");
+            print_concrete_agent_site(f, sigs, s1)?;
+            f.print_string(",");
+            print_concrete_agent_site(f, sigs, s2)?;
+            f.print_string(")");
+        }
+    }
+    Ok(())
+}
+
+/// `print_concrete_action ?sigs f a`
+pub fn print_concrete_action(f: &mut Formatter, sigs: Option<&Signatures>, a: &Action<CAgent>) -> KResult<()> {
+    match a {
+        Action::Create(agent, list) => {
+            let ty = agent.1;
+            f.print_string("Create(");
+            cagent::print(f, sigs, true, agent)?;
+            f.print_string("[");
+            f.open_hbox();
+            for (k, (x, y)) in list.iter().enumerate() {
+                if k > 0 {
+                    // `Pp.comma`: ",@ "
+                    f.print_string(",");
+                    f.print_space();
+                }
+                match sigs {
+                    Some(sigs) => sigs.print_site_internal_state(f, ty, *x, *y)?,
+                    None => match y {
+                        None => f.print_int(*x as i64),
+                        Some(y) => f.print_string(format!("{}.{}", *x as i64, *y as i64)),
+                    },
+                }
+            }
+            f.close_box();
+            f.print_string("])");
+        }
+        Action::ModInternal((ag, id), int) => {
+            f.print_string("Mod(");
+            cagent::print(f, sigs, true, ag)?;
+            f.print_string(".");
+            cagent::print_internal(f, sigs, ag, *id, *int)?;
+            f.print_string(")");
+        }
+        Action::Bind(s1, s2) | Action::BindTo(s1, s2) => {
+            f.print_string(if matches!(a, Action::Bind(..)) { "Bind(" } else { "Bind_to(" });
+            print_concrete_agent_site(f, sigs, s1)?;
+            f.print_string(",");
+            print_concrete_agent_site(f, sigs, s2)?;
+            f.print_string(")");
+        }
+        Action::Free(site) => {
+            f.print_string("Free(");
+            print_concrete_agent_site(f, sigs, site)?;
+            f.print_string(")");
+        }
+        Action::Remove(agent) => {
+            f.print_string("Remove(");
+            cagent::print(f, sigs, true, agent)?;
+            f.print_string(")");
+        }
+    }
+    Ok(())
+}
+
+/// `print_concrete_binding_state ?sigs f b`
+pub fn print_concrete_binding_state(
+    f: &mut Formatter,
+    sigs: Option<&Signatures>,
+    b: &BindingState<CAgent>,
+) -> KResult<()> {
+    match b {
+        BindingState::Any => f.print_string("*"),
+        BindingState::Free => {}
+        BindingState::Bound => f.print_string("!_"),
+        BindingState::BoundType((s, a)) => {
+            f.print_string("!");
+            match sigs {
+                Some(sigs) => sigs.print_site(f, *s, *a)?,
+                None => f.print_int(*a as i64),
+            }
+            f.print_string(".");
+            match sigs {
+                Some(sigs) => sigs.print_agent(f, *s)?,
+                None => f.print_int(*s as i64),
+            }
+        }
+        BindingState::BoundTo(((ag_id, ag), s)) => {
+            f.print_string("!");
+            match sigs {
+                Some(sigs) => sigs.print_agent(f, *ag)?,
+                None => f.print_int(*ag as i64),
+            }
+            f.print_string(format!("_{}.", *ag_id as i64));
+            match sigs {
+                Some(sigs) => sigs.print_site(f, *ag, *s)?,
+                None => f.print_int(*s as i64),
+            }
+        }
+    }
+    Ok(())
+}

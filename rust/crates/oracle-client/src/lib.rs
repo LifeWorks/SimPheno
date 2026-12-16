@@ -60,9 +60,28 @@ pub fn skip_requested() -> bool {
     std::env::var("KAPPA_SKIP_ORACLE").map(|v| v == "1").unwrap_or(false)
 }
 
+/// Another oracle executable of `dev/oracle` (Phase 7+: one per ported
+/// library, e.g. `oracle_toolset`, so that they build independently):
+/// `$KAPPA_ORACLE_DIR/NAME.exe`, by default the dune build output.
+pub fn named_oracle_path(name: &str) -> PathBuf {
+    let dir = match std::env::var("KAPPA_ORACLE_DIR") {
+        Ok(d) => PathBuf::from(d),
+        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../_build/default/dev/oracle"),
+    };
+    dir.join(format!("{name}.exe"))
+}
+
 impl Oracle {
     pub fn spawn() -> Result<Oracle, OracleError> {
-        let path = oracle_path();
+        Self::spawn_at(oracle_path())
+    }
+
+    /// The oracle executable `dev/oracle/NAME.exe` ([`named_oracle_path`]).
+    pub fn spawn_named(name: &str) -> Result<Oracle, OracleError> {
+        Self::spawn_at(named_oracle_path(name))
+    }
+
+    fn spawn_at(path: PathBuf) -> Result<Oracle, OracleError> {
         if !path.exists() {
             return Err(OracleError::NotFound(path));
         }

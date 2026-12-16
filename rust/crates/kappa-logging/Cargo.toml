@@ -1,0 +1,18 @@
+[package]
+name = "kappa-logging"
+description = "Port of core/logging (Loggers), OCaml channels/formatters, the Exn model, and core/classical_graphs (graph loggers)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc = "0.2"
+ocaml-compat = { path = "../ocaml-compat" }
+kappa-ds = { path = "../kappa-ds" }
+
+[dev-dependencies]
+serde_json = "1"
+oracle-client = { path = "../oracle-client" }
+
+[lints]
+workspace = true

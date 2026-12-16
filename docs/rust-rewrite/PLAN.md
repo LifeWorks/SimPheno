@@ -1102,4 +1102,128 @@ KaDE needs KaSa's `export`/`type_interface`; the agents need all three.
   requests): `kappy` on an all-Rust stack; `agent_compare.sh` switchman
   path and `tests/kappy` identical. The JS/GUI front end stays as it is.
 
-#### Phase 7: KaStor — in progress (started 2026-12-14)
+#### Phase 7: KaStor — done (2026-12-14 to 2026-12-15)
+Ported: `core/cflow` (all of it: blackboards and their generation, the
+propagation heuristics and the branch-and-cut solver, pseudo-inverse
+removal, `po_cut`, causal grids and enriched grids, the transitive closure,
+the story table (`Dag`, canonical forms, bucket and list tables),
+`Utilities` / `Utilities_expert` / `Compression_main` with the CPU-time
+dependent grouping, the JSON/dot/html story printers, `Kastor_mpi`),
+`core/agents/KaStor.ml` with its `Arg.parse`, the KaStor half of
+`Agent_args` and the stdin agent mode, `Trace` / `Model.of_yojson`, and the
+parts of `kappa_kasa_kastor_toolset` KaStor uses (`Remanent_parameters`,
+`Exception(_without_parameter)`, `Loggers` with the HTML/DOT/JSON graph
+loggers, `StoryProfiling`, `Int_storage`, `SetMap`, `Quick_key_list`, ...).
+New crates: `kappa-logging` (2.4k), `kappa-params` (2.9k), `kappa-trace`
+(2.5k), `kappa-toolset` (4.7k), `kappa-cflow` (15.4k), `kastor` (0.6k,
+the `KaStor` binary); tests 8.2k. Oracles: `dev/oracle/oracle_{infra,
+toolset,trace,blackboard,causal,cflow1,heuristics,kastor}.ml` (module
+dumps driven by the Rust tests). The Rust `KaSim` starts the `KaStor` of
+its own directory, so `rust/target/release` is an all-Rust pair.
+Upstream bugs: UB-31 to UB-79 (reproduced, logged in UPSTREAM_BUGS.md).
+
+Edits outside the new crates: `kappa-sim::lockstep` (the `Sys_error` text
+of an unopenable `$KAPPA_LOCKSTEP` was Rust's `io::Error` text; now
+`Sys_error("<path>: <strerror>")` as OCaml, for KaSim too; KaStor calls the
+same `init`, since the OCaml KaStor links `Lockstep` and writes its
+`{"start":[...]}` header); `kappa-ds` `Map/Set::add_owned` and
+`SRc::try_unwrap` (in-place persistent adds when the path is unshared,
+same result and shape as `add`); `kappa-terms`/`kappa-sitegraph` JSON
+readers for traces; `ocaml-compat` (`Format` flush marks, buffered stdio);
+`kafuzz.py` story mode; `examples_compare.sh` / `integration_compare.sh`
+(KaStor progress masking, `RUST_TOOLS=KaStor` mixed mode).
+
+Faithfulness notes: the CPU-time-dependent grouping of observables per
+round (`utilities_expert.ml`) is ported as is, so without
+`--time-independent` KaStor's progress output varies between two OCaml
+runs too (masked by the comparison scripts). Not reproduced: the
+backtrace that OCaml's `--backtrace` appends to a `Fatal error` (OCaml
+source locations); `--gluttony` (a GC setting) has no observable effect.
+`Int_storage`'s shrinking `expand_and_copy` and `Array.make`'s
+`Invalid_argument` for huge sizes are emulated (not reachable from
+KaStor).
+
+Performance (all outputs identical): the closures of
+`Graph_closure.closure_bottom_up` are shared-tail lists merged with
+`List_util.merge_uniq`'s sharing (`o == t1`), as in OCaml; with one vector
+per observable they took 3-4x OCaml's memory on long traces
+(link_passing_strong3, 3 000 events: 12.5 GB vs 3.6 GB; now 3.6 GB).
+`Trace.step` payloads are `Rc`-shared (stories no longer deep-copy their
+steps), `Dag` canonical-form keys are `Rc`, and the causal `cut` /
+`parse_attribute` / transitive reduction build their maps with
+`add_owned`.
+
+Gates (final tree):
+- `gates.sh` job 311812 (after the last fix; 311698 on the tree before
+  it, also green): release build, clippy 0 warnings, `cargo test
+  --release` 75 test binaries / 167 tests passed, 0 failed; integration
+  159/159 on 7 kinds (simulation, compiler, boolean_parameters, cflows,
+  trace_analysis, kade, kasa_preprocessing) with the Rust KaStor; mixed
+  mode (`RUST_TOOLS=KaStor`, OCaml KaSim + Rust KaStor) on cflows and
+  trace_analysis 45/45; lockstep 57/57 vs the stored OCaml traces;
+  interactive 124/124; agents 453/453, switchman 39/39, `tests/kappy`,
+  malformed 540/540, AST mutants 2 000/2 000 × 2.
+- `examples_compare.sh` with the Rust KaSim + KaStor (job 311813, 311699
+  before the KaSim fix): 303 identical, 0 differ, 123 skipped (OCaml
+  fails or times out); the 10 example models with `$TRACK` /
+  `displayCompression` × 3 seeds: 30 identical (5 skipped: OCaml exit 2).
+- KaStor differential sweep (`rust/crates/kastor/tests/compare_ocaml.rs`,
+  `traces_match`): every trace of
+  `/data/fengs/kappa-hpc/runs/7/kastor/lists/all.txt` (899 traces from
+  the integration models, the cflow/heuristics/causal sweeps, the
+  examples and random models, lengths up to 4 000 events) × the
+  compression levels and output formats, stdout/stderr/exit/every output
+  file compared (timings masked): final run jobs 311702-311713 (192 shards, 900 s
+  OCaml timeout): 7 843 runs, 0 failures (an earlier full run on the
+  binary before the performance changes, jobs 311345/311346: 7 841 runs,
+  0 failures).
+  A run that OCaml does not finish within 900 s is recorded in
+  `timeouts.txt` ("TIMEOUT (both)" or "TIMEOUT (OCaml only)"; a Rust-only
+  timeout is a failure) and the later cases of that trace whose levels
+  include the timed-out ones are skipped. The OCaml-only timeouts were
+  rerun with 4 h (jobs 311814, 311874): all 19 (both full sweeps)
+  identical (OCaml 811-1 634 s, Rust 456-829 s). Excluded (both sides
+  time out at 900 s: 63 runs; 248 later cases of those traces skipped): strong/weak compression of `nasty`,
+  the canonical form of `link_swapping_strong3` (exponential in
+  `Dag.canonicalize`), strong compression of `side-effects5` and the
+  4 000-event `link_passing`/`link_swapping` traces. 12 more slow runs
+  (all three levels on side-effects5 and the 4 000-event link_passing
+  traces, which OCaml did not finish within 1 800 s in the first sweeps)
+  were run to completion (OCaml 2 228-2 770 s, Rust 1 059-1 273 s, job
+  311686): identical. The 20 000/60 000-event `cflows_json` traces
+  (1 GB / 3.8 GB) time out after 5 400 s on both sides (job 311354; not
+  compared). The OCaml oracle's `Stack_overflow` on the 3 000-event
+  `cflows_json` traces was the oracle's own recursion: the OCaml KaStor
+  under `ulimit -s 8192` does not overflow on them (job 311157, identical).
+- Story fuzz (FUZZ.md, "Story mode"): run A 4 × 3 700 s (jobs
+  311694-311697), 44 448 models, 93 066 runs identical (946 204 story
+  files), 3 diverging runs: a KaSim bug (`--compile` + `$DIN` rule names,
+  fixed, regression 14) and OCaml's own time-dependent stories without
+  `--time-independent` (comparison changed); run B on the final binaries
+  4 × 2 400 s (jobs 311808-311811): 12 561 models, 26 179 identical,
+  2 diverging runs = one case where OCaml hangs and Rust runs out of
+  memory at the 16 GB cap (classified as a skip). 0 open divergences.
+- Module oracles: kappa-ds/-params/-toolset/-trace/-cflow/kastor tests
+  (job 311670) and the earlier sweeps of the blackboard (311052, 6 104
+  runs), causal (311063), cflow1 (310263/311051/311054, 369 traces) and
+  heuristics (311088/311093) modules: 0 failures.
+
+Performance (one node, serial, job 311700; outputs identical; "lp3" =
+link_passing_strong3, three levels unless noted):
+
+| trace | OCaml s | OCaml MB | Rust s | Rust MB |
+|---|---|---|---|---|
+| cflows_json 3 000 ev | 247.5 | 2 087 | 219.1 | 1 597 |
+| cflows_json 4 000 ev | 450.7 | 4 198 | 379.4 | 2 938 |
+| bonds_in_creation 4 000 ev | 3.10 | 263 | 2.23 | 79 |
+| abc-cflow 100 000 ev (none, weak) | 212.7 | 8 488 | 169.4 | 6 480 |
+| lp3 3 000 ev (dot) | 949.3 | 3 484 | 498.5 | 3 524 |
+| lp3 1 000 ev | 35.4 | 413 | 22.9 | 404 |
+| side-effects5 1 000 ev (job 311686, 12 in parallel) | 2 717 | 2 390 | 1 124 | 1 794 |
+| link_passing_strong2 4 000 ev (job 311686) | 2 246 | 5 290 | 1 114 | 5 093 |
+| lp3 4 000 ev (job 311686) | 2 617 | 6 162 | 1 172 | 6 163 |
+
+Rust is faster on every trace (1.1x-2.4x) and uses less memory except on
+the long link_passing traces: +1% on lp3 3 000, equal on lp3 4 000, and
++9% to +21% with `--strong` alone on link_passing_strong1 4 000 (1.70 GB
+vs 1.40-1.56 GB, job 311814).
