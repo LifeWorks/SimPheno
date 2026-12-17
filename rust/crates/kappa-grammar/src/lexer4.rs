@@ -137,6 +137,20 @@ fn quoted(s: &[u8], q: u8, min: usize) -> (Option<usize>, Option<usize>) {
     (term, unterm)
 }
 
+/// The indices of the non-empty `FIXED` literals by first byte
+fn fixed_by_first_byte() -> &'static [Vec<usize>] {
+    static T: std::sync::OnceLock<Vec<Vec<usize>>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let mut t = vec![Vec::new(); 256];
+        for (i, (lit, _)) in FIXED.iter().enumerate() {
+            if let Some(&c) = lit.first() {
+                t[c as usize].push(i);
+            }
+        }
+        t
+    })
+}
+
 /// One call of the OCaml `token` rule.
 pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
     lb.begin();
@@ -157,9 +171,14 @@ pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
     push(eol(&s), R::Eol);
     let b = span(&s, is_blank);
     push((b > 0).then_some(b), R::Blank);
-    for (i, (lit, _)) in FIXED.iter().enumerate() {
-        if !lit.is_empty() && s.starts_with(lit) {
-            push(Some(lit.len()), R::Fixed(i));
+    // the literals that can match: those starting with the first byte (in
+    // FIXED order, so the candidates are pushed in the same order)
+    if let Some(&c) = s.first() {
+        for &i in &fixed_by_first_byte()[c as usize] {
+            let lit = FIXED[i].0;
+            if s.starts_with(lit) {
+                push(Some(lit.len()), R::Fixed(i));
+            }
         }
     }
     push(integer(&s), R::Integer);

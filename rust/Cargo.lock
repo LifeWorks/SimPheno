@@ -259,6 +259,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kappa-kasa"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-terms",
+ "kappa-toolset",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
 name = "kappa-logging"
 version = "0.1.0"
 dependencies = [
@@ -338,6 +353,21 @@ dependencies = [
  "ocaml-compat",
  "oracle-client",
  "serde_json",
+]
+
+[[package]]
+name = "kasa"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-kasa",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-sim",
+ "libc",
+ "mimalloc",
+ "ocaml-compat",
 ]
 
 [[package]]

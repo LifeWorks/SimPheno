@@ -113,6 +113,14 @@ input, a latent bug, or a performance issue.
 | UB-77 | Low | `KaStor -format` | A bad value raises `ExceptionDefn.Malformed_Decl` out of `Arg.parse`: `Fatal error: exception Kappa_data_structures.ExceptionDefn.Malformed_Decl(_)` (exit 2) instead of a usage error; the message is never shown; the option's doc says "Print stories in html format" |
 | UB-78 | Low | `KaStor` / `Agent_args` texts | "Deals only with 1 file" is printed without a newline; "failed to parse delimeter" / "delimeter has multiple characters"; "Disable the use of time is story heuritics" |
 | UB-79 | Low | `Kastor_mpi.on_message` `CONFIG` | A level missing from a `CONFIG` message falls back to the command-line value, not to the current configuration (`{"strong":true}` after `{"none":true}` drops `none`) |
+| UB-80 | Low (latent) | `Ckappa_sig.add_agent` | Adding an agent at a `SKIP` position recurses with a negative index until `Stack_overflow`; below it, a `SKIP` keeps its old tail |
+| UB-81 | Low (latent) | `Ckappa_sig.has_counter` | After a port, it looks for a *site* of that name in the rest of the interface instead of a counter |
+| UB-82 | Low (latent) | `Print_ckappa.print_counter` | A negative counter delta is closed with the `CVAR` closing symbol (both are empty in the V3/V4 tables) |
+| UB-83 | Low | `Prepreprocess.translate_compil` | The prefix of an edit-notation rule is its number of mixture lines (`List.length e.mix`), not of agents |
+| UB-90 | Low (latent) | `Print_handler.gexf_of_contact_map` | The agent-to-site edges name the agent by its number (`0`, `0:x`), the nodes by its name (`A`, `A:x`) |
+| UB-100 | Low (latent) | `Preprocess.translate_view` | The dead (undeclared) states of a view are computed and discarded |
+| UB-101 | Low (latent) | `Preprocess.set_released_sites` | An lhs-only site resets the released-site set to its initial value |
+| UB-102 | Low | `Print_cckappa.print_removed_counters` | A removed counter's missing upper bound is printed with the minus-infinity symbol |
 
 ---
 
@@ -989,6 +997,62 @@ input, a latent bug, or a performance issue.
 - **OCaml:** core/cflow/kastor_mpi.ml lines 20-44.
 - **Rust:** reproduced exactly (`kappa_cflow::kastor_mpi`). Pinned by `agent_match` in `rust/crates/kastor/tests/compare_ocaml.rs`.
 - **Fix:** keep the current levels in the reference and default to them (if partial updates are intended).
+
+## UB-80: `Ckappa_sig.add_agent` at a `SKIP` position (Low, latent)
+
+- **Symptom:** `add_agent parameters error k name mixture` when position `k` holds a `SKIP` recurses into the tail with index `k - 1 = -1`, never meets 0 again and, at `EMPTY_MIX`, `aux2 (-n)` counts down forever: `Stack_overflow`. For a `SKIP` before position `k`, the result keeps the old tail (`SKIP mixture'`) and drops the updated one.
+- **OCaml:** core/KaSa_rep/frontend/ckappa_sig.ml lines 538-581 (`add_agent`). Latent in 8a (callers: `Build_graph`, 8b/8c).
+- **Rust:** reproduced (`kappa_kasa::frontend::ckappa_sig::add_agent`): raises `Exn::StackOverflow` where OCaml would overflow; the dropped tail is reproduced. Pinned by `ub80_add_agent_at_a_skip` in `rust/crates/kappa-kasa/tests/ckappa_sig_ub.rs`.
+- **Fix:** `if k = 0 then COMMA (agent, mixture') else SKIP mixture''`.
+
+## UB-81: `Ckappa_sig.has_counter` looks for a site (Low, latent)
+
+- **Symptom:** `has_counter x (PORT_SEP (_, intf))` returns `has_site x intf`: after the first port, a counter named `x` is not found and a site named `x` is reported as a counter. `add_counter` then may skip adding the counter.
+- **OCaml:** core/KaSa_rep/frontend/ckappa_sig.ml lines 641-649.
+- **Rust:** reproduced (`kappa_kasa::frontend::ckappa_sig::has_counter`). Pinned by `ub81_has_counter_looks_for_a_site_after_a_port` in `rust/crates/kappa-kasa/tests/ckappa_sig_ub.rs`.
+- **Fix:** `| PORT_SEP (_, intf) -> has_counter x intf`.
+
+## UB-82: `Print_ckappa.print_counter` closing symbol (Low, latent)
+
+- **Symptom:** a negative counter delta is printed with `close_countercvar` instead of `close_counterdelta`. Both symbols are `""` in every symbol table, so nothing visible changes.
+- **OCaml:** core/KaSa_rep/frontend/print_ckappa.ml, `print_counter` (the `Some n` case).
+- **Rust:** reproduced (`kappa_kasa::frontend::print_ckappa::print_counter`).
+- **Fix:** `Remanent_parameters.get_close_counterdelta`.
+
+## UB-83: `Prepreprocess` prefix of edit-notation rules (Low)
+
+- **Symptom:** for a rule in edit notation, the ckappa rule gets `prefix = List.length e.Ast.mix`, the number of *lines* of the parsed mixture (usually 1), not the number of agents (the arrow notation gets the length of the longest compatible prefix in agents). The tails are 0 so the translated mixtures are not affected; the `prefix` field is.
+- **OCaml:** core/KaSa_rep/frontend/prepreprocess.ml lines 948-952 (`translate_rule`).
+- **Rust:** reproduced (`kappa_kasa::frontend::prepreprocess`). Pinned by the F1 Prepreprocess dump comparison (dev/oracle/oracle_kasa_f1.ml, `prefix=` field), 0 differences on 7 664 models.
+- **Fix:** `List.length (List.flatten e.Ast.mix)` (if the prefix is meant in agents).
+
+## UB-90: `Print_handler.gexf_of_contact_map` edge names (Low, latent)
+
+- **Symptom:** in the gexf contact map of the handler, the edges from an agent to its binding sites use `Ckappa_sig.string_of_agent_name` of the dictionary key (the agent number: `source ="0" target="0:x"`), while the nodes are named after the agent (`<node id="A">`, `<node id="A:x">`): the edges point to nodes that do not exist. The agent/site edges of the dual relation use the names.
+- **OCaml:** core/KaSa_rep/frontend/print_handler.ml lines 469-496 (`Dictionary_of_agents.fold` passes `value (a, b) key acc`; the callback names the key `agent_name`). Latent: its only caller, `Export.dump_raw_internal_contact_map`, is commented out; KaSa writes its gexf with `Preprocess.gexf_of_contact_map`.
+- **Rust:** reproduced exactly (`kappa_kasa::frontend::print_handler::gexf_of_contact_map`). Pinned by the F2 handler dump comparison (dev/oracle/oracle_kasa_f2.ml).
+- **Fix:** use the agent name (the first argument of the fold callback).
+
+## UB-100: `Preprocess.translate_view` drops the dead states (Low, latent)
+
+- **Symptom:** the states of a view that are not in the signature are added to a local `dead_state_sites` map whose result is bound to `_dead_state_sites` and discarded, so the third component of `Dead_agent` is always empty and an agent with only undefined states is a plain `Agent`. Latent in KaSa: the signature is inferred from every occurrence, so a mixture state is always declared.
+- **OCaml:** core/KaSa_rep/frontend/preprocess.ml lines 495-504 and 578-587 (`translate_view`).
+- **Rust:** reproduced (`kappa_kasa::frontend::preprocess::translate_view`). Pinned by the F5 stage oracle comparison (dev/oracle/oracle_kasa_frontend.ml, `c_compil` stage).
+- **Fix:** thread the result of `Site_map_and_set.Map.add` back into `dead_state_sites`.
+
+## UB-101: `Preprocess.set_released_sites` resets the set on lhs-only sites (Low, latent)
+
+- **Symptom:** for a site present in the lhs view but not in the rhs view, the `Map.fold2` callback warns (`Exit`, line 1329) and returns the initial `set` argument, discarding the sites accumulated so far in the fold. Latent: the rhs view of a kept agent always documents the lhs sites.
+- **OCaml:** core/KaSa_rep/frontend/preprocess.ml lines 1326-1329.
+- **Rust:** reproduced (`kappa_kasa::frontend::preprocess`, `set_released_sites`).
+- **Fix:** return the accumulator (the last argument of the callback).
+
+## UB-102: `Print_cckappa.print_removed_counters` prints a missing upper bound as minus infinity (Low)
+
+- **Symptom:** in the `--debugging-mode` dump of the compiled rules ("counters:" actions), the precondition of a removed counter with no upper bound is printed with the minus-infinity symbol instead of plus infinity.
+- **OCaml:** core/KaSa_rep/frontend/print_cckappa.ml lines 758-760.
+- **Rust:** reproduced (`kappa_kasa::frontend::print_cckappa`, `print_removed_counters`).
+- **Fix:** `get_plus_infinity_symbol` for `max = None`.
 
 ### Not bugs (recorded so they are not "fixed" by mistake)
 

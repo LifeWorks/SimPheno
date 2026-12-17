@@ -205,7 +205,7 @@ fn parse_entry(syntax: Syntax, entry: i64, text: &[u8]) -> Result<V, ParseOutcom
 /// (or `KappaParser.interactive_command KappaLexer.token` for syntax 3).
 pub fn interactive_command(syntax: Syntax, text: &[u8]) -> Result<crate::ast::ParsingCommand, ParseOutcome> {
     match parse_entry(syntax, crate::parser4::INTERACTIVE_COMMAND, text)? {
-        V::Cmd(c) => Ok(c),
+        V::Cmd(c) => Ok(*c),
         other => Err(ParseOutcome::Escaped(format!("BUG interactive_command value {other:?}"))),
     }
 }
@@ -215,7 +215,7 @@ pub fn standalone_bool_expr(
     text: &[u8],
 ) -> Result<kappa_ds::loc::Annoted<kappa_terms::alg_expr::BoolExpr<crate::ast::Mixture, String>>, ParseOutcome> {
     match parse_entry(Syntax::V4, crate::parser4::STANDALONE_BOOL_EXPR, text)? {
-        V::BoolE(b) => Ok(b),
+        V::BoolE(b) => Ok(*b),
         other => Err(ParseOutcome::Escaped(format!("BUG standalone_bool_expr value {other:?}"))),
     }
 }

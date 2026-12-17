@@ -11,8 +11,10 @@
 //! * In unsafe mode (`Config.unsafe = true`, the default and the only mode
 //!   KaStor uses) `warn` records the error (a new [`Errors`] record) and
 //!   returns the default. In safe mode OCaml prints the error on the
-//!   logger and raises `Uncaught_exception`: use [`try_warn`] for that
-//!   (Phase 8); [`warn`] prints and then records like the unsafe mode.
+//!   logger and raises `Uncaught_exception`: [`try_warn`] returns it as
+//!   an `Err`; [`warn`] raises it as an OCaml exception would, by
+//!   unwinding the Rust stack ([`raise`]), and [`catch`] (at the top of a
+//!   program, or where OCaml has a `try ... with`) stops it.
 //! * `save_error_list` is called after each warning.
 //! * [`check_point`] compares the two error records physically.
 
@@ -135,7 +137,9 @@ pub fn warn_with_exn<T>(
 ) -> (Errors, T) {
     let m = message_of(line, message, pos);
     if !get_unsafe(parameters) {
-        let _ = safe_warn(parameters, Some(file.to_string()), Some(m.clone()), exn.clone());
+        // the default argument is evaluated before the call, as in OCaml
+        let _ = default();
+        raise(safe_warn(parameters, Some(file.to_string()), Some(m), exn));
     }
     unsafe_warn(parameters, error, to_ui, Some(file.to_string()), Some(m), exn, default)
 }
@@ -224,7 +228,7 @@ pub fn print_errors_light_for_kasim(parameters: &Parameters, handlers: &Errors) 
 /// `wrap parameters error string string_opt exn` (unsafe mode)
 pub fn wrap(parameters: &Parameters, error: Errors, string: &str, string_opt: Option<&str>, exn: Exn) -> Errors {
     if !get_unsafe(parameters) {
-        let _ = safe_warn(parameters, Some(string.to_string()), string_opt.map(str::to_string), exn.clone());
+        raise(safe_warn(parameters, Some(string.to_string()), string_opt.map(str::to_string), exn));
     }
     unsafe_warn(parameters, error, None, Some(string.to_string()), string_opt.map(str::to_string), exn, || ()).0
 }
@@ -243,5 +247,27 @@ pub fn check_point(
         error
     } else {
         warn(parameters, error2, pos, message, exn, ()).0
+    }
+}
+
+/// The payload of an unwinding OCaml exception (see [`raise`])
+#[derive(Debug)]
+pub struct Raised(pub Exn);
+
+/// `raise exn`: unwinds the stack up to the nearest [`catch`] (the panic
+/// hook is not run; a binary built with `panic = "abort"` would abort)
+pub fn raise(exn: Exn) -> ! {
+    std::panic::resume_unwind(Box::new(Raised(exn)))
+}
+
+/// `try f () with exn -> Err exn` for exceptions raised by [`raise`];
+/// genuine Rust panics keep unwinding
+pub fn catch<T>(f: impl FnOnce() -> T) -> Result<T, Exn> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => Ok(v),
+        Err(payload) => match payload.downcast::<Raised>() {
+            Ok(r) => Err(r.0),
+            Err(other) => std::panic::resume_unwind(other),
+        },
     }
 }

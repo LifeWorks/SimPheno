@@ -25,6 +25,7 @@ use crate::remanent_parameters_sig::*;
 use kappa_logging::channel::{self, Fmt, OpenFlags, OutChannel};
 use kappa_logging::exn::Exn;
 use kappa_logging::loggers::{self, Encoding, Logger};
+use crate::symbol_table::{SymbolTable, SYMBOL_TABLE_V3, SYMBOL_TABLE_V4};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -381,8 +382,11 @@ pub fn get_parameters(html_mode: Option<bool>, called_from: CalledFrom) -> Resul
     let reachability_analysis_parameters = Rc::new(get_reachability_parameters(&c));
     let contact_map_output = Rc::new(get_contact_map_of_config(&c)?);
     let influence_map_output = Rc::new(get_influence_map_of_config(&c)?);
-    // symbols = get_symbols () (Phase 8) checks the syntax version here
-    get_syntax_version_config(&c)?;
+    let (hostname, time_shift, launching_date) = (gethostname(), time_shift(), localtime_now());
+    let symbols = Rc::new(match get_syntax_version_config(&c)? {
+        SyntaxVersion::V3 => SYMBOL_TABLE_V3,
+        SyntaxVersion::V4 => SYMBOL_TABLE_V4,
+    });
     let rate_convention = fetch_rate_convention(&c.rate_convention)?;
     let syntax_version = get_syntax_version_config(&c)?;
     let marshalisable_parameters = Rc::new(MarshalisableParameters {
@@ -417,6 +421,13 @@ pub fn get_parameters(html_mode: Option<bool>, called_from: CalledFrom) -> Resul
         html_mode,
         empty_hashtbl_size: 1,
         backdoors,
+        symbols,
+        launching_date,
+        time_shift,
+        hostname,
+        short_version: VERSION_STRING.to_string(),
+        version: version_kasa_full_name(),
+        tk_interface: false,
     });
     // the other fields, right to left
     let compression_status = loggers::dummy_txt_logger();
@@ -643,4 +654,163 @@ pub fn save_current_phase_title(p: &Parameters, s: &str) {
 /// `reset_current_phase_title parameter ()`
 pub fn reset_current_phase_title(p: &Parameters) {
     (p.reset_current_phase_title)()
+}
+
+/// `Version.version_string` (see build.rs)
+pub const VERSION_STRING: &str = env!("KAPPA_VERSION_STRING");
+
+/// `Version.version_kasa_full_name`
+pub fn version_kasa_full_name() -> String {
+    format!("Kappa Static Analyzer ({VERSION_STRING})")
+}
+
+fn tm_of(t: libc::time_t, local: bool) -> Tm {
+    // SAFETY: localtime_r/gmtime_r only write into the struct we pass
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        if local {
+            libc::localtime_r(&t, &mut tm);
+        } else {
+            libc::gmtime_r(&t, &mut tm);
+        }
+    }
+    Tm {
+        tm_sec: i64::from(tm.tm_sec),
+        tm_min: i64::from(tm.tm_min),
+        tm_hour: i64::from(tm.tm_hour),
+        tm_mday: i64::from(tm.tm_mday),
+        tm_mon: i64::from(tm.tm_mon),
+        tm_year: i64::from(tm.tm_year),
+    }
+}
+
+fn now() -> libc::time_t {
+    // SAFETY: time(NULL)
+    unsafe { libc::time(std::ptr::null_mut()) }
+}
+
+/// `Unix.localtime (Unix.gettimeofday ())`
+fn localtime_now() -> Tm {
+    tm_of(now(), true)
+}
+
+/// `(Unix.localtime x).tm_hour - (Unix.gmtime x).tm_hour`
+fn time_shift() -> i64 {
+    let x = now();
+    tm_of(x, true).tm_hour - tm_of(x, false).tm_hour
+}
+
+/// `try Unix.gethostname () with _ -> "javascript"`
+fn gethostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer and its length
+    let r = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if r != 0 {
+        return "javascript".into();
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    ocaml_compat::ostr::of_bytes(&buf[..n])
+}
+
+/// `get_symbols`
+pub fn get_symbols(p: &Parameters) -> &SymbolTable {
+    &p.marshalisable_parameters.symbols
+}
+
+/// `get_launching_date`
+pub fn get_launching_date(p: &Parameters) -> String {
+    let m = &p.marshalisable_parameters;
+    let t = m.launching_date;
+    format!(
+        "Analysis launched at {:04}/{:02}/{:02} {:02}:{:02}:{:02} (GMT{:+})",
+        t.tm_year + 1900,
+        t.tm_mon + 1,
+        t.tm_mday,
+        t.tm_hour,
+        t.tm_min,
+        t.tm_sec,
+        m.time_shift
+    )
+}
+
+/// `get_short_version` (the `version` field, as OCaml)
+pub fn get_short_version(p: &Parameters) -> &str {
+    &p.marshalisable_parameters.version
+}
+
+/// `get_full_version`
+pub fn get_full_version(p: &Parameters) -> String {
+    let m = &p.marshalisable_parameters;
+    format!("{} (with{} Tk interface)", m.version, if m.tk_interface { "" } else { "out" })
+}
+
+/// `get_launched_where`
+pub fn get_launched_where(p: &Parameters) -> &str {
+    &p.marshalisable_parameters.hostname
+}
+
+/// `get_launched_when_and_where`
+pub fn get_launched_when_and_where(p: &Parameters) -> String {
+    format!("{} on {}", get_launching_date(p), get_launched_where(p))
+}
+
+// ---------------------------------------------------------------------------
+// KaSa getters (Phase 8)
+
+/// `open_contact_map_file parameters` (`Err`: the `Sys_error` of `open_out`)
+pub fn open_contact_map_file(parameters: &Parameters) -> Result<Parameters, Exn> {
+    let cm = get_contact_map(parameters);
+    let channel = match (&cm.cm_file, &cm.cm_directory, ext_format(cm.cm_format)) {
+        (None, _, _) => OutChannel::stdout(),
+        (Some(a), None, ext) => open_out(a, ext)?,
+        (Some(a), Some(d), ext) => open_out(&format!("{d}{a}"), ext)?,
+    };
+    Ok(set_logger(parameters, loggers::open_logger_from_channel(None, &channel)))
+}
+
+/// `persistent_mode`
+pub const PERSISTENT_MODE: bool = false;
+
+/// `get_influence_map_accuracy_level`
+pub fn get_influence_map_accuracy_level(p: &Parameters) -> AccuracyLevel {
+    p.marshalisable_parameters.influence_map_accuracy_level
+}
+
+/// `get_contact_map_accuracy_level`
+pub fn get_contact_map_accuracy_level(p: &Parameters) -> AccuracyLevel {
+    p.marshalisable_parameters.contact_map_accuracy_level
+}
+
+/// `get_do_influence_map`
+pub fn get_do_influence_map(p: &Parameters) -> bool {
+    p.marshalisable_parameters.do_influence_map
+}
+
+/// `get_do_contact_map`
+pub fn get_do_contact_map(p: &Parameters) -> bool {
+    p.marshalisable_parameters.do_contact_map
+}
+
+/// `lexical_analysis_of_tested_only_patterns_is_required_by_the_influence_map`
+pub fn lexical_analysis_of_tested_only_patterns_is_required_by_the_influence_map(p: &Parameters) -> bool {
+    !matches!(get_influence_map_accuracy_level(p), AccuracyLevel::None) && get_do_influence_map(p)
+}
+
+/// `lexical_analysis_of_tested_only_patterns_is_required_by_the_contact_map`
+pub fn lexical_analysis_of_tested_only_patterns_is_required_by_the_contact_map(p: &Parameters) -> bool {
+    get_do_contact_map(p) && matches!(get_contact_map_accuracy_level(p), AccuracyLevel::Medium | AccuracyLevel::Low)
+}
+
+/// `lexical_analysis_of_tested_only_patterns`
+pub fn lexical_analysis_of_tested_only_patterns(p: &Parameters) -> bool {
+    PERSISTENT_MODE
+        || lexical_analysis_of_tested_only_patterns_is_required_by_the_contact_map(p)
+        || lexical_analysis_of_tested_only_patterns_is_required_by_the_influence_map(p)
+}
+
+// ---- KaSa contact map output (Phase 8) ----
+
+/// `get_pure_contact`
+pub fn get_pure_contact(p: &Parameters) -> bool {
+    get_contact_map(p).pure_contact
 }

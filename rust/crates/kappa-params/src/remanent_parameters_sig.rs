@@ -1,10 +1,9 @@
 //! Port of core/parameters/remanent_parameters_sig.ml (the parameter
 //! records).
 //!
-//! Left out for now (Phase 8, KaSa, adds them): `symbols`
-//! (`Symbol_table`), `kasa_state`, `launching_date`/`time_shift`/
-//! `hostname`, `version`/`short_version`/`tk_interface` (only KaSa's
-//! output headers use them). Everything else of the OCaml records is here.
+//! Left out: `kasa_state` (`Remanent_state_signature.empty_engine_state`,
+//! never read back through the parameters). Everything else of the OCaml
+//! records is here.
 //!
 //! [`Parameters`] is cheap to clone (loggers and callbacks are shared
 //! handles, the marshalisable part is behind an `Rc` and copied on
@@ -12,6 +11,7 @@
 
 use crate::exception_without_parameter::Errors;
 use crate::plist::PList;
+use crate::symbol_table::SymbolTable;
 use kappa_logging::graph_loggers_sig::{Color, Headkind, Shape};
 use kappa_logging::loggers::Logger;
 use std::collections::BTreeMap;
@@ -203,6 +203,31 @@ pub struct MarshalisableParameters {
     pub html_mode: bool,
     pub empty_hashtbl_size: i64,
     pub backdoors: Rc<Backdoors>,
+    /// `symbols`
+    pub symbols: Rc<SymbolTable>,
+    /// `launching_date` (`Unix.localtime (Unix.gettimeofday ())`)
+    pub launching_date: Tm,
+    /// `time_shift` (local hour - GMT hour)
+    pub time_shift: i64,
+    /// `hostname`
+    pub hostname: String,
+    /// `short_version` (`Version.version_string`)
+    pub short_version: String,
+    /// `version` (`Version.version_kasa_full_name`)
+    pub version: String,
+    /// `tk_interface`
+    pub tk_interface: bool,
+}
+
+/// The fields of `Unix.tm` that are printed
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tm {
+    pub tm_sec: i64,
+    pub tm_min: i64,
+    pub tm_hour: i64,
+    pub tm_mday: i64,
+    pub tm_mon: i64,
+    pub tm_year: i64,
 }
 
 /// `save_progress_bar` argument: `bool * int * int * int`

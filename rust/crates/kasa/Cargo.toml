@@ -1,0 +1,27 @@
+[package]
+name = "kasa"
+description = "The KaSa command line (core/KaSa_rep/main/KaSa.ml, core/cli/superarg.ml, core/parameters/get_option.ml), Phase 8"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "KaSa"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
+kappa-ds = { path = "../kappa-ds" }
+kappa-grammar = { path = "../kappa-grammar" }
+kappa-logging = { path = "../kappa-logging" }
+kappa-params = { path = "../kappa-params" }
+kappa-kasa = { path = "../kappa-kasa" }
+kappa-sim = { path = "../kappa-sim" }
+ocaml-compat = { path = "../ocaml-compat" }
+
+[lints]
+workspace = true

@@ -1386,6 +1386,28 @@ fn print_rates_one_dir(f: &mut Formatter, un: &Option<RateUn>, def: &MixExpr) {
     }
 }
 
+/// `Ast.print_rule_content ~bidirectional` (used by KaSa's
+/// `Prepreprocess.dump_rule_no_rate`).
+pub fn print_rule_content(f: &mut Formatter, bidirectional: bool, rewrite: &RuleContent) {
+    match rewrite {
+        RuleContent::Edit(e) => {
+            f.open_hbox();
+            print_one_size(f, &e.delta_token, &e.mix);
+            f.print_string(" ");
+            f.close_box();
+        }
+        RuleContent::Arrow(a) => {
+            f.open_hbox();
+            print_one_size(f, &a.rm_token, &a.lhs);
+            f.print_string(" ");
+            f.print_string(if bidirectional { "<->" } else { "->" });
+            f.print_space();
+            print_one_size(f, &a.add_token, &a.rhs);
+            f.close_box();
+        }
+    }
+}
+
 /// `Ast.print_ast_rule`.
 pub fn print_ast_rule(f: &mut Formatter, r: &Rule) {
     f.open_hbox();

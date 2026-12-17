@@ -179,7 +179,7 @@ pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
         };
         push(continuation(&s), R::Continuation);
         for (i, (lit, _)) in FIXED.iter().enumerate() {
-            push(s.starts_with(lit).then_some(lit.len()), R::Fixed(i));
+            push(((lit.is_empty() || s.first() == lit.first()) && s.starts_with(lit)).then_some(lit.len()), R::Fixed(i));
         }
         if s.first() == Some(&b'$') {
             push(id(&s[1..]).map(|n| n + 1), R::Pert);
@@ -199,7 +199,7 @@ pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
         }
         push(id(&s), R::Id);
         for (i, (lit, _)) in FIXED2.iter().enumerate() {
-            push(s.starts_with(lit).then_some(lit.len()), R::Fixed2(i));
+            push(((lit.is_empty() || s.first() == lit.first()) && s.starts_with(lit)).then_some(lit.len()), R::Fixed2(i));
         }
         if s.first() == Some(&b'%') {
             if let Some(n) = id(&s[1..]) {

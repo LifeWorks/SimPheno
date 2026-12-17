@@ -8,11 +8,13 @@ pub mod config;
 pub mod exception;
 pub mod exception_without_parameter;
 pub mod filename;
+pub mod headers;
 pub mod kappa_files;
 pub mod plist;
 pub mod remanent_parameters;
 pub mod remanent_parameters_sig;
 pub mod story_profiling;
+pub mod symbol_table;
 
 /// `Exn`, the OCaml exceptions (defined in `kappa_logging::exn`)
 pub mod exn {

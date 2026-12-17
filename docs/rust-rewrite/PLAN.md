@@ -1227,3 +1227,107 @@ Rust is faster on every trace (1.1x-2.4x) and uses less memory except on
 the long link_passing traces: +1% on lp3 3 000, equal on lp3 4 000, and
 +9% to +21% with `--strong` alone on link_passing_strong1 4 000 (1.70 GB
 vs 1.40-1.56 GB, job 311814).
+
+#### Phase 8: KaSa — in progress (started 2026-12-16)
+Sub-phases, in the dependency order of `core/KaSa_rep/*/dune` (each keeps
+every earlier gate green). Every KaSa integration kind runs the default
+analyses, and the defaults include the influence map (Direct = Medium,
+needs `influence_map` + quarks) and the reachability analysis (needs
+`mvbdu`, `numerical_domains`, `reachability`, `backend`): the integration
+kinds can only be identical once 8c is in. Until then the Rust `KaSa`
+refuses what it does not have (see 8a) and `integration_compare.sh` keeps
+the OCaml `KaSa` for the KaSa kinds.
+
+- **8a, frontend** (`frontend/` ckappa_sig, cckappa_sig, prepreprocess,
+  list_tokens, handler (without its mvbdu / quark printers), preprocess,
+  print_ckappa / print_cckappa / print_handler; `Superarg` and
+  `Get_option` (command line, `-h` / `--help` / verbose help, option
+  errors, `--version`); the KaSa half of `Remanent_parameters` (symbol
+  tables, version, launch date/host); `Remanent_state` as far as the
+  frontend fills it; `Export` init / compilation / raw contact map at Low
+  accuracy (DOT and GEPHI); `--debugging-mode` dumps; `Exception.print`;
+  `output/profiling.html`; the `KaSa` binary). Analyses that are not
+  ported yet (influence map, reachability, high-accuracy contact map,
+  potential cycles, local traces, symmetries, flow, polymers, ...) make
+  the Rust `KaSa` stop with `KaSa (Rust): <analysis> is not ported yet`
+  on stderr, exit 3, never a different output.
+  Gates: oracle dumps of each stage (refined ckappa compil, handler,
+  c_compil, contact map, error list) identical for every
+  `tests/integration` model, `examples/**/*.ka` and kafuzz random models;
+  the `KaSa` binary identical to OCaml (stdout, stderr, exit code, every
+  output file) on the commands of every KaSa integration test with
+  `--no-compute-influence-map --no-compute-reachability-analysis`, on the
+  example models and on several thousand kafuzz models (contact map,
+  `--debugging-mode`, both syntaxes), and on a CLI case list (help,
+  option errors, `--version`, `--reset-all`, missing files); clippy 0
+  warnings, `cargo test --release`, the Phase 7 gates.
+- **8b, influence map and flow** (`frontend/quark_type`, `influence_map/`
+  (quarks, Low / Medium accuracy, local / bidirectional views, DOT / HTML
+  / DIM output), `flow/` (site dependencies), `classical_graphs` parts
+  used by them). Gates: oracle dumps of quarks and influence maps;
+  binary identical with `--no-compute-reachability-analysis` on the
+  integration commands, examples and fuzz models (contact map + influence
+  map, every format).
+- **8c, reachability** (`mvbdu`, `numerical_domains`, `reachability/`
+  with every domain, `backend`, `kasa site_graphs`, `remanent_state` in
+  full, High accuracy contact / influence maps, potential cycles and SCC,
+  local traces, polymers). Gates: `kasa_preprocessing`, `kasa_filenames`,
+  `influence_map`, `reachability_analysis`, `scc`, `cycle_detection`,
+  `CMSB_paper` integration identical with the Rust `KaSa`; examples and
+  random models identical with the default analyses.
+- **8d, the rest** (`--compute-symmetries` (needs `core/symmetries`,
+  shared with Phase 9), JSON exports / `KaSa_json`, `type_interface`,
+  `counting`, `sanity_test` (dune test), `kasa_mpi`, `export` in full).
+  Gates: `symmetries` integration KaSa part identical; a KaSa random-model
+  fuzz mode in `kafuzz.py` (random option sets) with 0 open divergences.
+
+#### Phase 8a: KaSa frontend — done (2026-12-16)
+User decisions 2026-12-16: the parser memory gap on big models (kappa-grammar AST layout from Phase 1, shared with KaSim/KaStor; big_1 586 vs 420 MB, n_phos_sites_10 117 vs 67 MB, time at parity) is deferred to a shared-AST redesign after Phase 8, with every gate rerun; DV-2 covers the version string of every ported tool. Coordinator rerun of gates.sh: job 313457, all green.
+
+- **Ported:** new crates `kappa-kasa` (frontend: ckappa_sig,
+  cckappa_sig, prepreprocess, list_tokens, handler without the mvbdu /
+  quark parts, preprocess, print_ckappa / print_cckappa / print_handler;
+  `remanent_state`, `public_data`) and `kasa` (the `KaSa` binary:
+  `superarg`, `get_option`, `export` init / compilation / Low contact map
+  in DOT and GEPHI, `fe`, profiling.html); about 11.4k lines of Rust,
+  0.5k of it tests. `kappa-params` gained the KaSa half of
+  `Remanent_parameters` (symbol tables, version, launch date and host,
+  headers, accuracy getters) and the safe-mode `Exception` semantics
+  (`--no-unsafe-mode` raises `Uncaught_exception` by unwinding and
+  prints OCaml's `Fatal error: exception ...`, exit 2).
+- **Refusal rule:** influence map, reachability (also implied by
+  `--compute-local-traces` / separating transitions), High contact map,
+  cycles, symmetries, flow, polymers, ... print `KaSa (Rust): <what> is
+  not ported yet` on stderr and exit 3; `output/profiling.html` exists,
+  as in OCaml at that point. `integration_compare.sh` takes `KaSa` in
+  `RUST_TOOLS`, but only the kinds in `KASA_KINDS` (default none) use it;
+  `lockstep_suite.sh` keeps the OCaml `KaSa` unless `LOCKSTEP_RUST_KASA=1`.
+- **Oracles and tests:** `dev/oracle/oracle_kasa_f1.ml`,
+  `oracle_kasa_f2.ml`, `oracle_kasa_frontend.ml` (stage dumps),
+  `kasa_frontend_oracle.sh`, `kasa_compare.py` (whole binary: stdout,
+  stderr, exit code, every output file), `kasa_cli_compare.sh` +
+  `kasa_cli_cases.txt` (78 CLI cases).
+- **Gates (job 313269, batch, 48 cores; earlier runs 313150, 313245):**
+  release build; clippy 0 warnings; `cargo test --release` green;
+  integration 159/159 (also with `KaSa` in `RUST_TOOLS`); KaSa CLI 78/78;
+  frontend oracle corpus 1512 runs + 12000 fuzz runs, 0 failures;
+  `kasa_compare` 6763 cases (integration 125 SAME + 32 UNPORTED,
+  examples 568, CLI 38, kafuzz 6000), 0 DIFF; mixed 45/45; lockstep 57/57;
+  interactive 124/124; agent_compare all green. `gates.sh` runs the
+  frontend oracle and `kasa_compare` from now on.
+- **Upstream bugs reproduced:** UB-80..83, UB-90, UB-100..102.
+  Deviations: none (DV-2 extended to the KaSa version string).
+- **Shared-crate edits for speed:** kappa-grammar parser3/parser4 (boxed
+  semantic values, 832 -> 136 bytes; push-built reversed lists), lexer3/
+  lexer4 (literal match by first byte), `Ast.print_rule_content`.
+- **Performance (job 313456, 3 runs, time / max RSS):**
+  | model | OCaml | Rust |
+  |---|---|---|
+  | big_1 `-syntax 3` | 2.42 s / 420 MB | 2.34 s / 586 MB |
+  | big_1 `-syntax 3 --debugging-mode` | 5.50 s / 422 MB | 5.44 s / 586 MB |
+  | n_phos_sites_10 | 0.29 s / 67 MB | 0.33 s / 117 MB |
+  | obs_pheromone_peak_ensemble2 | 0.09 s / 25 MB | 0.09 s / 27 MB |
+  | NTactivationTGF `-syntax 3` | 0.02 s / 12 MB | 0.02 s / 8 MB |
+  Open: Rust uses more memory on big models. The extra is the
+  kappa-grammar AST from Phase 1 (`Site` 256 bytes, `Loc` 80 bytes);
+  the n_phos peak is 83 MB of heap, all of it during parsing.

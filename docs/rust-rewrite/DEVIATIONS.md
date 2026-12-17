@@ -8,7 +8,7 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 | # | Area | Difference | Approved |
 |---|---|---|---|
 | DV-1 | `-make-sim` / `-load-sim` | Rust writes its own blob format instead of OCaml `Marshal` | user, 2026-12-09 |
-| DV-2 | `--version` (KaSim, KaSimAgent) | prints the Rust build's version string, not the OCaml build's | user, 2026-12-10 |
+| DV-2 | `--version` and version strings (KaSim, KaSimAgent; extended to every ported tool: KaSa, KaStor, KaDE, agents) | prints the Rust build's version string, not the OCaml build's | user, 2026-12-10; extended to all tools 2026-12-16 |
 
 ## DV-1: simulation blobs (`-make-sim` / `-load-sim`)
 
@@ -50,6 +50,11 @@ deviations; they are in `UPSTREAM_BUGS.md`.
   were built from the same tree state (dune caches its result, so an OCaml
   build can be older than the tree), or when the Rust build sets
   `KAPPA_VERSION` to the OCaml string. Nothing else depends on `V`.
+- **KaSa (Phase 8):** the same holds for `Version.version_kasa_full_name`
+  (`Kappa Static Analyzer (V)`: `KaSa --version`, its header line, the
+  headers of its output files), computed by `rust/crates/kappa-params/build.rs`;
+  `dev/oracle/kasa_cli_compare.sh` masks `V`, the integration Makefile filter
+  drops those lines.
 - **Rationale:** the version should identify the build that runs.
 - **Tests:** none compare `V`: the differential tests do not run
   `--version`, and `rust/crates/kasim/tests/non_utf8.rs` masks `V` in the

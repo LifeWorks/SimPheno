@@ -23,7 +23,12 @@ trap 'rm -rf "$WORK"' EXIT
 if [ -n "${KAPPABIN_FALLBACK:-}" ]; then
   mkdir "$WORK/.bin"
   for f in "$KAPPABIN_FALLBACK"/*; do ln -s "$f" "$WORK/.bin/"; done
-  for f in "$KAPPABIN"/*; do [ -f "$f" ] && [ -x "$f" ] && ln -sf "$f" "$WORK/.bin/"; done
+  # the Rust KaSa is used only when asked (LOCKSTEP_RUST_KASA=1): until
+  # Phase 8c it refuses the default analyses the READMEs run before KaSim
+  for f in "$KAPPABIN"/*; do
+    [ "$(basename "$f")" = KaSa ] && [ -z "${LOCKSTEP_RUST_KASA:-}" ] && continue
+    [ -f "$f" ] && [ -x "$f" ] && ln -sf "$f" "$WORK/.bin/"
+  done
   KAPPABIN="$WORK/.bin/"
 fi
 for kind in $TIER_A; do

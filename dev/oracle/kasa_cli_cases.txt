@@ -1,0 +1,84 @@
+# KaSa command-line cases for dev/oracle/kasa_cli_compare.sh: NAME|ARGS
+# help texts and modes
+noargs|
+expert|--expert
+noexpert|--no-expert
+gui|--gui
+gui-expert|--gui --expert
+gui-file|abc.ka --gui
+short|-h
+short-expert|-h --expert
+long|--help
+long-dash|-help
+long-expert|--expert --help
+long-expert-after|--help --expert --no-expert
+version|--version
+version-help|--version --help
+do-all-h|--do-all -h
+no-do-all-h|--no-do-all -h
+reset-all-h|--reset-all -h
+choices-h|-syntax 3 --contact-map-domain dynamic --counters-accuracy oct --influence-map-format HTML -h
+domains-h|--enable-every-domain -h
+domains2-h|--disable-every-domain --expert -h
+hidden-h|--verbosity-level-for-view-analysis Full --debugging-mode --sites-accross-bonds-domain -h
+strings-h|--output-contact-map cm --output-influence-map-directory imdir --backdoor-file bf -h
+output-dir-h|--output-directory foo -h
+no-output-dir-h|--no-output-directory -h
+output-dir-missing-h|-h --output-directory
+string-missing-h|-h --output-contact-map
+no-string-h|--no-output-contact-map x -h
+# option errors
+unknown|--foo
+unknown-short|-x abc.ka
+unknown-expert|--expert --foo
+developper|--hide-one-d-relations-from-cartesian-decomposition
+wrong-choice|--influence-map-format FOO
+wrong-choice-syntax|-syntax 5
+choice-missing|-syntax
+no-choice|-no-syntax
+void|--void
+no-void|--no-void
+bad-after-help|-h --foo
+# runs without parsing (every analysis off)
+reset-all|--reset-all abc.ka
+reset-all-missing|--reset-all missing.ka
+reset-all-nofile|--reset-all
+reset-all-dash|--reset-all - abc.ka -h
+reset-all-out|--reset-all --output-directory out2 abc.ka
+reset-all-logdir|--reset-all --output-log-directory logs abc.ka
+reset-all-eff|--reset-all --print-efficiency abc.ka
+reset-all-backdoor|--reset-all --backdoor-dump-nbr-rules --backdoor-dump-nbr-dead-rules abc.ka
+reset-all-backdoor-file|--reset-all --backdoor-dump-nbr-rules --backdoor-file bd --backdoor-directory . abc.ka
+reset-all-safe|--reset-all --no-unsafe-mode abc.ka
+empty-arg|--reset-all ''
+# the compilation chain (needs the frontend)
+cm|--reset-all --compute-contact-map abc.ka
+cm-gephi|--reset-all --compute-contact-map --contact-map-format GEPHI abc.ka
+cm-file|--reset-all --compute-contact-map --output-contact-map cm.dot --output-contact-map-directory cmdir abc.ka
+cm-debug|--reset-all --compute-contact-map --debugging-mode abc.ka
+cm-pure|--reset-all --compute-contact-map --pure-contact abc.ka
+cm-eff|--reset-all --compute-contact-map --print-efficiency abc.ka
+cm-backdoor|--reset-all --compute-contact-map --backdoor-dump-nbr-rules abc.ka
+cm-missing|--reset-all --compute-contact-map missing.ka
+cm-synerr|--reset-all --compute-contact-map synerr.ka
+cm-synerr-v3|--reset-all --compute-contact-map -syntax 3 synerr.ka
+cm-v3|--reset-all --compute-contact-map -syntax V3 v3.ka
+cm-split|--reset-all --compute-contact-map split1.ka split2.ka
+cm-split-dash|--reset-all --compute-contact-map split2.ka - split1.ka
+cm-dangling|--reset-all --compute-contact-map dangling.ka
+debug|--reset-all --debugging-mode abc.ka
+debug2|--reset-all --debug abc.ka
+debug3|--reset-all --debug-mode dangling.ka
+debug-safe|--reset-all --debugging-mode --no-unsafe-mode dangling.ka
+cm-safe|--reset-all --compute-contact-map --no-unsafe-mode dangling.ka
+# analyses that are not ported yet: the Rust KaSa must refuse them
+refuse-default|abc.ka
+refuse-im|--reset-all --compute-influence-map abc.ka
+refuse-reach|--reset-all --compute-reachability-analysis abc.ka
+refuse-scc|--reset-all --compute-potential-cycles abc.ka
+refuse-cm-high|--reset-all --compute-contact-map --contact-map-accuracy-level High abc.ka
+refuse-sym|--reset-all --compute-symmetries abc.ka
+refuse-sep|--reset-all --compute-separating-transitions abc.ka
+refuse-traces|--reset-all --compute-local-traces abc.ka
+refuse-flow|--reset-all --compute-ODE-flow-of-information abc.ka
+refuse-backdoor|--reset-all --backdoor-dump-nbr-scc abc.ka

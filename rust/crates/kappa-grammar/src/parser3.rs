@@ -177,25 +177,25 @@ impl Parser3 {
         macro_rules! un {
             ($op:expr) => {{
                 let x = env.take(2).alg()?;
-                V::Alg((AlgExpr::UnAlgOp($op, bx(x)), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::UnAlgOp($op, bx(x)), add_pos(env))))
             }};
         }
         macro_rules! bin {
             ($op:expr) => {{
                 let (x, y) = (env.take(1).alg()?, env.take(3).alg()?);
-                V::Alg((AlgExpr::BinAlgOp($op, bx(x), bx(y)), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::BinAlgOp($op, bx(x), bx(y)), add_pos(env))))
             }};
         }
         macro_rules! cmp {
             ($op:expr) => {{
                 let (x, y) = (env.take(1).alg()?, env.take(3).alg()?);
-                V::BoolE((BoolExpr::CompareOp($op, bx(x), bx(y)), add_pos(env)))
+                V::BoolE(Box::new((BoolExpr::CompareOp($op, bx(x), bx(y)), add_pos(env))))
             }};
         }
         macro_rules! bbin {
             ($op:expr) => {{
                 let (x, y) = (env.take(1).bool_e()?, env.take(3).bool_e()?);
-                V::BoolE((BoolExpr::BinBoolOp($op, bx(x), bx(y)), add_pos(env)))
+                V::BoolE(Box::new((BoolExpr::BinBoolOp($op, bx(x), bx(y)), add_pos(env))))
             }};
         }
         Ok(match key {
@@ -222,10 +222,10 @@ impl Parser3 {
             }
             "start_rule: error" => return syntax("Syntax error", add_pos(env)),
 
-            "instruction: SIGNATURE agent_expression_sig" => V::Instr(Instruction::Sig(env.take(2).agent_sig()?)),
+            "instruction: SIGNATURE agent_expression_sig" => V::Instr(Box::new(Instruction::Sig(env.take(2).agent_sig()?))),
             "instruction: TOKEN ID" => {
                 let i = s!(2);
-                V::Instr(Instruction::TokenSig((i, rhs_pos(env, 2))))
+                V::Instr(Box::new(Instruction::TokenSig((i, rhs_pos(env, 2)))))
             }
             "instruction: SIGNATURE error" => {
                 return syntax(
@@ -234,51 +234,51 @@ impl Parser3 {
                 )
             }
             "instruction: INIT init_declaration" => match env.take(2) {
-                V::Init(a, i) => V::Instr(Instruction::Init((None, a, i))),
+                V::Init(bx) => { let (a, i) = *bx; V::Instr(Box::new(Instruction::Init((None, a, i)))) }
                 o => return bug("Init", &o),
             },
             "instruction: INIT error" => return syntax("Malformed initial condition", add_pos(env)),
             "instruction: LET variable_declaration" | "instruction: OBS variable_declaration" => {
                 let (i, v) = match env.take(2) {
-                    V::VarDecl(i, v) => (i, v),
+                    V::VarDecl(bx) => { let (i, v) = *bx; (i, v) }
                     o => return bug("VarDecl", &o),
                 };
-                V::Instr(if key.starts_with("instruction: LET") {
+                V::Instr(Box::new(if key.starts_with("instruction: LET") {
                     Instruction::Declare((i, v))
                 } else {
                     Instruction::Obs((i, v))
-                })
+                }))
             }
-            "instruction: PLOT alg_expr" => V::Instr(Instruction::Plot(env.take(2).alg()?)),
+            "instruction: PLOT alg_expr" => V::Instr(Box::new(Instruction::Plot(env.take(2).alg()?))),
             "instruction: PLOT error" => {
                 return syntax("Malformed plot instruction, an algebraic expression is expected", add_pos(env))
             }
             "instruction: PERT perturbation_declaration" => {
                 let p = env.take(2).pert()?;
-                V::Instr(Instruction::Pert((p, add_pos(env))))
+                V::Instr(Box::new(Instruction::Pert((p, add_pos(env)))))
             }
             "instruction: CONFIG STRING value_list" => {
                 let n = (s!(2), rhs_pos(env, 2));
-                V::Instr(Instruction::Config((n, env.take(3).ids()?)))
+                V::Instr(Box::new(Instruction::Config((n, env.take(3).ids()?))))
             }
 
             "init_declaration: alg_expr non_empty_mixture" => {
                 let a = env.take(1).alg()?;
                 let m = env.take(2).mix()?;
-                V::Init(a, InitT::InitMix((m, rhs_pos(env, 2))))
+                V::Init(Box::new((a, InitT::InitMix((m, rhs_pos(env, 2))))))
             }
             "init_declaration: alg_expr OP_PAR non_empty_mixture CL_PAR" => {
                 let a = env.take(1).alg()?;
                 let m = env.take(3).mix()?;
-                V::Init(a, InitT::InitMix((m, rhs_pos(env, 3))))
+                V::Init(Box::new((a, InitT::InitMix((m, rhs_pos(env, 3))))))
             }
             "init_declaration: ID LAR alg_expr" => {
                 let i = (s!(1), rhs_pos(env, 1));
-                V::Init(env.take(3).alg()?, InitT::InitTok(vec![i]))
+                V::Init(Box::new((env.take(3).alg()?, InitT::InitTok(vec![i]))))
             }
             "init_declaration: alg_expr ID" => {
                 let i = (s!(2), rhs_pos(env, 2));
-                V::Init(env.take(1).alg()?, InitT::InitTok(vec![i]))
+                V::Init(Box::new((env.take(1).alg()?, InitT::InitTok(vec![i]))))
             }
 
             "value_list: STRING" => {
@@ -292,32 +292,32 @@ impl Parser3 {
 
             "perturbation_alarm:" => V::Alarm(None),
             "perturbation_alarm: ALARM nbr" => V::Alarm(Some(env.take(2).nbr()?)),
-            "perturbation_post:" => V::Post(None),
-            "perturbation_post: REPEAT bool_expr" => V::Post(Some(env.take(2).bool_e()?)),
+            "perturbation_post:" => V::Post(Box::new(None)),
+            "perturbation_post: REPEAT bool_expr" => V::Post(Box::new(Some(env.take(2).bool_e()?))),
             "perturbation_post: UNTIL bool_expr" => {
                 let b = env.take(2).bool_e()?;
-                V::Post(Some((BoolExpr::UnBoolOp(UnBoolOp::Not, bx(b)), add_pos(env))))
+                V::Post(Box::new(Some((BoolExpr::UnBoolOp(UnBoolOp::Not, bx(b)), add_pos(env)))))
             }
             "perturbation_declaration: perturbation_alarm bool_expr DO effect_list perturbation_post" => {
                 let al = env.take(1).alarm()?;
                 let b = env.take(2).bool_e()?;
-                V::Pert((al, Some(b), env.take(4).effects()?, env.take(5).post()?))
+                V::Pert(Box::new((al, Some(b), env.take(4).effects()?, env.take(5).post()?)))
             }
             "perturbation_declaration: perturbation_alarm DO effect_list perturbation_post" => {
                 let al = env.take(1).alarm()?;
-                V::Pert((al, None, env.take(3).effects()?, env.take(4).post()?))
+                V::Pert(Box::new((al, None, env.take(3).effects()?, env.take(4).post()?)))
             }
             "perturbation_declaration: REPEAT bool_expr DO effect_list UNTIL bool_expr" => {
                 let b = env.take(2).bool_e()?;
                 let e = env.take(4).effects()?;
                 let u = env.take(6).bool_e()?;
                 let post = (BoolExpr::UnBoolOp(UnBoolOp::Not, bx(u)), add_pos(env));
-                V::Pert((None, Some(b), e, Some(post)))
+                V::Pert(Box::new((None, Some(b), e, Some(post))))
             }
             "perturbation_declaration: perturbation_alarm bool_expr SET effect_list" => {
                 let al = env.take(1).alarm()?;
                 let b = env.take(2).bool_e()?;
-                V::Pert((al, Some(b), env.take(4).effects()?, None))
+                V::Pert(Box::new((al, Some(b), env.take(4).effects()?, None)))
             }
 
             "standalone_effect_list: effect_list EOF" | "standalone_bool_expr: bool_expr EOF" => env.take(1),
@@ -330,20 +330,20 @@ impl Parser3 {
 
             "effect: ASSIGN ID alg_expr" | "effect: ASSIGN LABEL alg_expr" => {
                 let i = (s!(2), rhs_pos(env, 2));
-                V::Effect(ModifExpr::Update(i, env.take(3).alg()?))
+                V::Effect(Box::new(ModifExpr::Update(i, env.take(3).alg()?)))
             }
             "effect: TRACK LABEL boolean" => {
                 let l = (s!(2), rhs_pos(env, 2));
-                V::Effect(ModifExpr::CflowLabel(env.take(3).boolean()?, l))
+                V::Effect(Box::new(ModifExpr::CflowLabel(env.take(3).boolean()?, l)))
             }
             "effect: TRACK pattern boolean" => {
                 let p = env.take(2).agents()?;
                 let l = rhs_pos(env, 2);
-                V::Effect(ModifExpr::CflowMix(env.take(3).boolean()?, (vec![p], l)))
+                V::Effect(Box::new(ModifExpr::CflowMix(env.take(3).boolean()?, (vec![p], l))))
             }
             "effect: FLUX nonempty_print_expr boolean" => {
                 let p = env.take(2).print()?;
-                V::Effect(if env.take(3).boolean()? { ModifExpr::Din(DinKind::Relative, p) } else { ModifExpr::DinOff(p) })
+                V::Effect(Box::new(if env.take(3).boolean()? { ModifExpr::Din(DinKind::Relative, p) } else { ModifExpr::DinOff(p) }))
             }
             "effect: FLUX nonempty_print_expr STRING boolean" => {
                 let p = env.take(2).print()?;
@@ -355,7 +355,7 @@ impl Parser3 {
                     (true, "relative") => DinKind::Relative,
                     _ => return syntax("Incorrect DIN expression", rhs_pos(env, 3)),
                 };
-                V::Effect(ModifExpr::Din(kind, p))
+                V::Effect(Box::new(ModifExpr::Din(kind, p)))
             }
             "effect: APPLY small_alg_expr rule_content" => {
                 let a = env.take(2).alg()?;
@@ -363,7 +363,7 @@ impl Parser3 {
                     V::Content(r, _) => r,
                     o => return bug("Content", &o),
                 };
-                V::Effect(ModifExpr::Apply(a, (null_rule(rewrite), rhs_pos(env, 3))))
+                V::Effect(Box::new(ModifExpr::Apply(a, (null_rule(rewrite), rhs_pos(env, 3)))))
             }
             "effect: INTRO alg_expr non_empty_mixture" | "effect: DELETE alg_expr non_empty_mixture" => {
                 let a = env.take(2).alg()?;
@@ -373,7 +373,7 @@ impl Parser3 {
                 } else {
                     ArrowNotation { lhs: m, rm_token: vec![], rhs: vec![], add_token: vec![] }
                 };
-                V::Effect(ModifExpr::Apply(a, (null_rule(RuleContent::Arrow(arrow)), rhs_pos(env, 3))))
+                V::Effect(Box::new(ModifExpr::Apply(a, (null_rule(RuleContent::Arrow(arrow)), rhs_pos(env, 3)))))
             }
             "effect: INTRO error" => {
                 return syntax(
@@ -395,19 +395,19 @@ impl Parser3 {
                 let delta =
                     (AlgExpr::BinAlgOp(BinAlgOp::Minus, bx(v), bx((AlgExpr::TokenId(id), l1.clone()))), l1);
                 let r = null_rule(RuleContent::Edit(EditNotation { mix: vec![], delta_token: vec![(delta, tk)] }));
-                V::Effect(ModifExpr::Apply(const_(Nbr::I(1)), (r, add_pos(env))))
+                V::Effect(Box::new(ModifExpr::Apply(const_(Nbr::I(1)), (r, add_pos(env)))))
             }
-            "effect: SNAPSHOT print_expr" => V::Effect(ModifExpr::Snapshot(false, env.take(2).print()?)),
-            "effect: STOP print_expr" => V::Effect(ModifExpr::Stop(env.take(2).print()?)),
+            "effect: SNAPSHOT print_expr" => V::Effect(Box::new(ModifExpr::Snapshot(false, env.take(2).print()?))),
+            "effect: STOP print_expr" => V::Effect(Box::new(ModifExpr::Stop(env.take(2).print()?))),
             "effect: PRINTF print_expr SMALLER print_expr GREATER" => {
-                V::Effect(ModifExpr::Print(env.take(2).print()?, env.take(4).print()?))
+                V::Effect(Box::new(ModifExpr::Print(env.take(2).print()?, env.take(4).print()?)))
             }
-            "effect: PLOTENTRY" => V::Effect(ModifExpr::PlotEntry),
+            "effect: PLOTENTRY" => V::Effect(Box::new(ModifExpr::PlotEntry)),
             "effect: SPECIES_OF nonempty_print_expr non_empty_mixture boolean" => {
                 let p = env.take(2).print()?;
                 let m = env.take(3).mix()?;
                 let l = rhs_pos(env, 3);
-                V::Effect(ModifExpr::SpeciesOf(env.take(4).boolean()?, p, (m, l)))
+                V::Effect(Box::new(ModifExpr::SpeciesOf(env.take(4).boolean()?, p, (m, l))))
             }
 
             "nonempty_print_expr: STRING" => {
@@ -432,11 +432,11 @@ impl Parser3 {
             "variable_declaration: LABEL non_empty_mixture" => {
                 let l = (s!(1), rhs_pos(env, 1));
                 let m = env.take(2).mix()?;
-                V::VarDecl(l, (AlgExpr::KappaInstance(m), rhs_pos(env, 2)))
+                V::VarDecl(Box::new((l, (AlgExpr::KappaInstance(m), rhs_pos(env, 2)))))
             }
             "variable_declaration: LABEL alg_expr" | "variable_declaration: ID alg_expr" => {
                 let l = (s!(1), rhs_pos(env, 1));
-                V::VarDecl(l, env.take(2).alg()?)
+                V::VarDecl(Box::new((l, env.take(2).alg()?)))
             }
             "variable_declaration: LABEL error" => {
                 let l = s!(1);
@@ -444,12 +444,12 @@ impl Parser3 {
             }
 
             "small_bool_expr: OP_PAR bool_expr CL_PAR" => env.take(2),
-            "small_bool_expr: TRUE" => V::BoolE((BoolExpr::True, add_pos(env))),
-            "small_bool_expr: FALSE" => V::BoolE((BoolExpr::False, add_pos(env))),
+            "small_bool_expr: TRUE" => V::BoolE(Box::new((BoolExpr::True, add_pos(env)))),
+            "small_bool_expr: FALSE" => V::BoolE(Box::new((BoolExpr::False, add_pos(env)))),
             "bool_expr: small_bool_expr" => env.take(1),
             "bool_expr: NOT small_bool_expr" => {
                 let b = env.take(2).bool_e()?;
-                V::BoolE((BoolExpr::UnBoolOp(UnBoolOp::Not, bx(b)), add_pos(env)))
+                V::BoolE(Box::new((BoolExpr::UnBoolOp(UnBoolOp::Not, bx(b)), add_pos(env))))
             }
             "bool_expr: bool_expr AND bool_expr" => bbin!(BinBoolOp::And),
             "bool_expr: bool_expr OR bool_expr" => bbin!(BinBoolOp::Or),
@@ -535,14 +535,14 @@ impl Parser3 {
 
             "rule_expression: rule_content birate" => {
                 let (k_def, k_un, k_op, k_op_un) = match env.take(2) {
-                    V::Birate(a, b, c, d) => (a, b, c, d),
+                    V::Birate(bx) => { let (a, b, c, d) = *bx; (a, b, c, d) }
                     o => return bug("Birate", &o),
                 };
                 let (rewrite, bidirectional) = match env.take(1) {
                     V::Content(r, b) => (r, b),
                     o => return bug("Content", &o),
                 };
-                V::Rule(None, (Rule { rewrite, bidirectional, k_def, k_un, k_op, k_op_un }, add_pos(env)))
+                V::Rule(Box::new((None, (Rule { rewrite, bidirectional, k_def, k_un, k_op, k_op_un }, add_pos(env)))))
             }
 
             "arrow: KAPPA_RAR" => V::Bool(false),
@@ -554,38 +554,38 @@ impl Parser3 {
 
             "constant: nbr" => {
                 let n = env.take(1).nbr()?;
-                V::Alg((AlgExpr::Const(n), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::Const(n), add_pos(env))))
             }
-            "constant: EMAX" => V::Alg((AlgExpr::StateAlgOp(StateAlgOp::EmaxVar), add_pos(env))),
-            "constant: TMAX" => V::Alg((AlgExpr::StateAlgOp(StateAlgOp::TmaxVar), add_pos(env))),
-            "constant: CPUTIME" => V::Alg((AlgExpr::StateAlgOp(StateAlgOp::CpuTime), add_pos(env))),
+            "constant: EMAX" => V::Alg(Box::new((AlgExpr::StateAlgOp(StateAlgOp::EmaxVar), add_pos(env)))),
+            "constant: TMAX" => V::Alg(Box::new((AlgExpr::StateAlgOp(StateAlgOp::TmaxVar), add_pos(env)))),
+            "constant: CPUTIME" => V::Alg(Box::new((AlgExpr::StateAlgOp(StateAlgOp::CpuTime), add_pos(env)))),
 
             "variable: PIPE ID PIPE" => {
                 let i = s!(2);
-                V::Alg((AlgExpr::TokenId(i), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::TokenId(i), add_pos(env))))
             }
             "variable: PIPE non_empty_mixture PIPE" => {
                 let m = env.take(2).mix()?;
-                V::Alg((AlgExpr::KappaInstance(m), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::KappaInstance(m), add_pos(env))))
             }
             "variable: ID" | "variable: LABEL" => {
                 let i = s!(1);
-                V::Alg((AlgExpr::AlgVar(i), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::AlgVar(i), add_pos(env))))
             }
-            "variable: TIME" => V::Alg((AlgExpr::StateAlgOp(StateAlgOp::TimeVar), add_pos(env))),
-            "variable: EVENT" => V::Alg((AlgExpr::StateAlgOp(StateAlgOp::EventVar), add_pos(env))),
-            "variable: NULL_EVENT" => V::Alg((AlgExpr::StateAlgOp(StateAlgOp::NullEventVar), add_pos(env))),
+            "variable: TIME" => V::Alg(Box::new((AlgExpr::StateAlgOp(StateAlgOp::TimeVar), add_pos(env)))),
+            "variable: EVENT" => V::Alg(Box::new((AlgExpr::StateAlgOp(StateAlgOp::EventVar), add_pos(env)))),
+            "variable: NULL_EVENT" => V::Alg(Box::new((AlgExpr::StateAlgOp(StateAlgOp::NullEventVar), add_pos(env)))),
 
             "small_alg_expr: OP_PAR alg_expr CL_PAR" => env.take(2),
             "small_alg_expr: constant" | "small_alg_expr: variable" | "mid_alg_expr: small_alg_expr"
             | "alg_expr: mid_alg_expr" => env.take(1),
             "small_alg_expr: MAX small_alg_expr small_alg_expr" => {
                 let (x, y) = (env.take(2).alg()?, env.take(3).alg()?);
-                V::Alg((AlgExpr::BinAlgOp(BinAlgOp::Max, bx(x), bx(y)), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::BinAlgOp(BinAlgOp::Max, bx(x), bx(y)), add_pos(env))))
             }
             "small_alg_expr: MIN small_alg_expr small_alg_expr" => {
                 let (x, y) = (env.take(2).alg()?, env.take(3).alg()?);
-                V::Alg((AlgExpr::BinAlgOp(BinAlgOp::Min, bx(x), bx(y)), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::BinAlgOp(BinAlgOp::Min, bx(x), bx(y)), add_pos(env))))
             }
             "small_alg_expr: EXPONENT mid_alg_expr" => un!(UnAlgOp::Exp),
             "small_alg_expr: SINUS mid_alg_expr" => un!(UnAlgOp::Sinus),
@@ -605,30 +605,30 @@ impl Parser3 {
                 let i = env.take(1).bool_e()?;
                 let th = env.take(3).alg()?;
                 let el = env.take(5).alg()?;
-                V::Alg((AlgExpr::If(bx(i), bx(th), bx(el)), add_pos(env)))
+                V::Alg(Box::new((AlgExpr::If(bx(i), bx(th), bx(el)), add_pos(env))))
             }
 
             "birate: AT rate" => {
                 let (k2, k1) = rate(env.take(2))?;
-                V::Birate(k2, k1, None, None)
+                V::Birate(Box::new((k2, k1, None, None)))
             }
             "birate: AT rate COMMA rate" => {
                 let (k2, k1) = rate(env.take(2))?;
                 let (kb, kb1) = rate(env.take(4))?;
-                V::Birate(k2, k1, Some(kb), kb1)
+                V::Birate(Box::new((k2, k1, Some(kb), kb1)))
             }
             "birate: error" => return syntax("rule rate expected", add_pos(env)),
 
             "rate: alg_expr OP_CUR alg_with_radius CL_CUR" | "rate: alg_expr OP_PAR alg_with_radius CL_PAR" => {
-                V::Rate(env.take(1).alg()?, Some(env.take(3).radius()?))
+                V::Rate(Box::new((env.take(1).alg()?, Some(env.take(3).radius()?))))
             }
-            "rate: alg_expr" => V::Rate(env.take(1).alg()?, None),
-            "rate: OP_CUR alg_with_radius CL_CUR" => V::Rate(zero(), Some(env.take(2).radius()?)),
-            "rate: alg_expr OP_CUR CL_CUR" => V::Rate(env.take(1).alg()?, Some((zero(), None))),
+            "rate: alg_expr" => V::Rate(Box::new((env.take(1).alg()?, None))),
+            "rate: OP_CUR alg_with_radius CL_CUR" => V::Rate(Box::new((zero(), Some(env.take(2).radius()?)))),
+            "rate: alg_expr OP_CUR CL_CUR" => V::Rate(Box::new((env.take(1).alg()?, Some((zero(), None))))),
             "rate:" => return syntax("missing rule rate", add_pos(env)),
 
-            "alg_with_radius: alg_expr" => V::Radius((env.take(1).alg()?, None)),
-            "alg_with_radius: alg_expr TYPE alg_expr" => V::Radius((env.take(1).alg()?, Some(env.take(3).alg()?))),
+            "alg_with_radius: alg_expr" => V::Radius(Box::new((env.take(1).alg()?, None))),
+            "alg_with_radius: alg_expr TYPE alg_expr" => V::Radius(Box::new((env.take(1).alg()?, Some(env.take(3).alg()?)))),
 
             "pattern: OP_PAR pattern CL_PAR" => env.take(2),
             "pattern: agent_expression COMMA pattern" => {
@@ -655,7 +655,7 @@ impl Parser3 {
 
             "agent_expression_sig: ID OP_PAR interface_expression_sig CL_PAR" => {
                 let n = (s!(1), rhs_pos(env, 1));
-                V::AgentSig(ParametricAgent::Present(n, env.take(3).iface_sig()?, AgentMod::NoMod))
+                V::AgentSig(Box::new(ParametricAgent::Present(n, env.take(3).iface_sig()?, AgentMod::NoMod)))
             }
             "agent_expression_sig: ID error" => {
                 let n = s!(1);
@@ -664,7 +664,7 @@ impl Parser3 {
             "agent_expression: mod_agent ID OP_PAR interface_expression CL_PAR" => {
                 let n = (s!(2), rhs_pos(env, 2));
                 let i = env.take(4).iface()?;
-                V::Agent(ParametricAgent::Present(n, i, env.take(1).ag_mod()?))
+                V::Agent(Box::new(ParametricAgent::Present(n, i, env.take(1).ag_mod()?)))
             }
             "agent_expression: mod_agent ID error" => {
                 let n = s!(2);
@@ -674,31 +674,35 @@ impl Parser3 {
             "interface_expression_sig:" => V::IfaceSig(vec![]),
             "interface_expression_sig: port_expression_sig COMMA interface_expression_sig" => {
                 let p = env.take(1).site_sig()?;
-                V::IfaceSig(cons(p, env.take(3).iface_sig()?))
+                let mut l = env.take(3).iface_sig_rev()?;
+                l.push(p);
+                V::RevIfaceSig(l)
             }
             "interface_expression_sig: port_expression_sig" => V::IfaceSig(vec![env.take(1).site_sig()?]),
             "interface_expression:" => V::Iface(vec![]),
             "interface_expression: port_expression COMMA interface_expression" => {
                 let p = env.take(1).site()?;
-                V::Iface(cons(p, env.take(3).iface()?))
+                let mut l = env.take(3).iface_rev()?;
+                l.push(p);
+                V::RevIface(l)
             }
             "interface_expression: port_expression" => V::Iface(vec![env.take(1).site()?]),
 
             "counter_test: TYPE INT" => {
                 let i = env.take(2).int()?;
-                V::CTestO(Some((CounterTest::Ceq(i), rhs_pos(env, 2))))
+                V::CTestO(Box::new(Some((CounterTest::Ceq(i), rhs_pos(env, 2)))))
             }
             "counter_test: TYPE GREATER INT" => {
                 let i = env.take(3).int()?;
-                V::CTestO(Some((CounterTest::Cgte(i), rhs_pos(env, 3))))
+                V::CTestO(Box::new(Some((CounterTest::Cgte(i), rhs_pos(env, 3)))))
             }
             "counter_test: TYPE SMALLER INT" => {
                 let i = env.take(3).int()?;
-                V::CTestO(Some((CounterTest::Clte(i), rhs_pos(env, 3))))
+                V::CTestO(Box::new(Some((CounterTest::Clte(i), rhs_pos(env, 3)))))
             }
             "counter_test: TYPE ID" => {
                 let i = s!(2);
-                V::CTestO(Some((CounterTest::Cvar(i), rhs_pos(env, 2))))
+                V::CTestO(Box::new(Some((CounterTest::Cvar(i), rhs_pos(env, 2)))))
             }
 
             "port_expression: ID internal_state link_state_mod" | "port_expression_sig: ID internal_state link_state_mod" => {
@@ -796,18 +800,18 @@ impl Parser3 {
             }
             "link_state_mod: DIV error" => return syntax("Incorrect link modification", add_pos(env)),
 
-            "a_link_state: KAPPA_LNK DOT" => V::Link((Link::LnkFree, rhs_pos(env, 2))),
+            "a_link_state: KAPPA_LNK DOT" => V::Link(Box::new((Link::LnkFree, rhs_pos(env, 2)))),
             "a_link_state: KAPPA_LNK INT" => {
                 let i = env.take(2).int()?;
-                V::Link((Link::LnkValue(i, ()), rhs_pos(env, 2)))
+                V::Link(Box::new((Link::LnkValue(i, ()), rhs_pos(env, 2))))
             }
-            "a_link_state: KAPPA_LNK KAPPA_SEMI" => V::Link((Link::LnkSome, rhs_pos(env, 2))),
+            "a_link_state: KAPPA_LNK KAPPA_SEMI" => V::Link(Box::new((Link::LnkSome, rhs_pos(env, 2)))),
             "a_link_state: KAPPA_LNK ID DOT ID" => {
                 let p = (s!(2), rhs_pos(env, 2));
                 let a = (s!(4), rhs_pos(env, 4));
-                V::Link((Link::LnkType(p, a), add_pos(env)))
+                V::Link(Box::new((Link::LnkType(p, a), add_pos(env))))
             }
-            "a_link_state: KAPPA_WLD" => V::Link((Link::LnkAny, add_pos(env))),
+            "a_link_state: KAPPA_WLD" => V::Link(Box::new((Link::LnkAny, add_pos(env)))),
             "a_link_state: KAPPA_LNK error" => return syntax("Invalid link state", add_pos(env)),
             "link_state: a_link_state link_state" => {
                 let l = env.take(1).link()?;
@@ -815,10 +819,10 @@ impl Parser3 {
             }
             "link_state: a_link_state" => V::Links(vec![env.take(1).link()?]),
 
-            "interactive_command: RUN NEWLINE" => V::Cmd(Command::Run((BoolExpr::False, Loc::dummy()))),
-            "interactive_command: RUN bool_expr NEWLINE" => V::Cmd(Command::Run(env.take(2).bool_e()?)),
-            "interactive_command: effect_list NEWLINE" => V::Cmd(Command::Modify(env.take(1).effects()?)),
-            "interactive_command: EOF" => V::Cmd(Command::Quit),
+            "interactive_command: RUN NEWLINE" => V::Cmd(Box::new(Command::Run((BoolExpr::False, Loc::dummy())))),
+            "interactive_command: RUN bool_expr NEWLINE" => V::Cmd(Box::new(Command::Run(env.take(2).bool_e()?))),
+            "interactive_command: effect_list NEWLINE" => V::Cmd(Box::new(Command::Modify(env.take(1).effects()?))),
+            "interactive_command: EOF" => V::Cmd(Box::new(Command::Quit)),
             "interactive_command: error" => return syntax("Unrecognized command", add_pos(env)),
 
             other => return Err(Raised::Bug(format!("parser3: no action for rule `{other}`"))),
@@ -828,9 +832,9 @@ impl Parser3 {
 
 fn wrap(key: &str, p: crate::ast::Port) -> V {
     if key.starts_with("port_expression_sig") {
-        V::SiteSig(Site::Port(p))
+        V::SiteSig(Box::new(Site::Port(p)))
     } else {
-        V::Site(Site::Port(p))
+        V::Site(Box::new(Site::Port(p)))
     }
 }
 
@@ -839,7 +843,7 @@ fn counter(
     counter_test: Option<kappa_ds::loc::Annoted<CounterTest>>,
     counter_delta: kappa_ds::loc::Annoted<i64>,
 ) -> V {
-    V::Site(Site::Counter(Counter { counter_name, counter_test, counter_delta }))
+    V::Site(Box::new(Site::Counter(Counter { counter_name, counter_test, counter_delta })))
 }
 
 fn counter_sig(
@@ -848,25 +852,25 @@ fn counter_sig(
     counter_sig_max: Option<kappa_ds::loc::Annoted<Option<i64>>>,
     counter_sig_default: i64,
 ) -> V {
-    V::SiteSig(Site::Counter(CounterSig {
+    V::SiteSig(Box::new(Site::Counter(CounterSig {
         counter_sig_name,
         counter_sig_min,
         counter_sig_max,
         counter_sig_visible: Origin::FromOriginalAst,
         counter_sig_default,
-    }))
+    })))
 }
 
 fn rule_expr(v: V) -> R<(Option<kappa_terms::lkappa::Guard<String>>, kappa_ds::loc::Annoted<Rule>)> {
     match v {
-        V::Rule(g, r) => Ok((g, r)),
+        V::Rule(bx) => { let (g, r) = *bx; Ok((g, r)) }
         o => bug("Rule", &o),
     }
 }
 
 fn rate(v: V) -> R<(A, Option<crate::ast::RateUn>)> {
     match v {
-        V::Rate(a, b) => Ok((a, b)),
+        V::Rate(bx) => { let (a, b) = *bx; Ok((a, b)) }
         o => bug("Rate", &o),
     }
 }

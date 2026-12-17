@@ -1,0 +1,5 @@
+%agent: A(x,s~u~p)
+%agent: B(x)
+'bind' A(x),B(x) -> A(x!1),B(x!1) @ 1
+A(s~u) -> A(s~p) @ 1
+%init: 10 A(),B()

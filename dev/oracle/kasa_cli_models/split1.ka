@@ -1,0 +1,3 @@
+%agent: A(x,s{u p})
+%agent: B(x)
+A(x[.]),B(x[.]) -> A(x[1]),B(x[1]) @ 1

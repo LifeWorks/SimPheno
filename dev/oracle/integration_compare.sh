@@ -9,7 +9,7 @@
 # RUSTBIN:  directory containing the Rust KaSim (rust/target/release).
 # KINDS default to the Tier-A ones: simulation compiler boolean_parameters.
 # Env: JOBS (parallel tests, default 8), TIMEOUT (seconds per README run,
-# default 1800), RUST_TOOLS (see below).
+# default 1800), RUST_TOOLS and KASA_KINDS (see below).
 #
 # Each README runs as tests/integration/Makefile runs it (cwd = a scratch copy
 # of the test directory, stdout > output/LOG, stderr > output/error.log),
@@ -55,6 +55,20 @@ for t in $RUST_TOOLS; do
   cp "$RUSTBIN/$t" "$OUTDIR/.bin-rust/$t"
 done
 echo "rust side: $RUST_TOOLS from $RUSTBIN" >&2
+# RUST_TOOLS may list KaSa (Phase 8). The Rust KaSa refuses the analyses it
+# does not have yet, so it is used only for the test kinds listed in
+# KASA_KINDS (default: none); every other kind runs, on the rust side, with
+# .bin-rust-nokasa (the same tools but the OCaml KaSa), in a second pass.
+KASA_KINDS=${KASA_KINDS:-}
+rm -rf "$OUTDIR/.bin-rust-nokasa"
+case " $RUST_TOOLS " in
+  *" KaSa "*)
+    mkdir -p "$OUTDIR/.bin-rust-nokasa"
+    for f in "$OUTDIR/.bin-rust"/*; do cp -P "$f" "$OUTDIR/.bin-rust-nokasa/"; done
+    rm -f "$OUTDIR/.bin-rust-nokasa/KaSa"
+    ln -s "$OCAMLBIN/KaSa" "$OUTDIR/.bin-rust-nokasa/KaSa"
+    echo "rust KaSa for the kinds: ${KASA_KINDS:-(none)}" >&2 ;;
+esac
 export BIN="$OUTDIR/.bin/"
 
 tests=""
@@ -134,10 +148,24 @@ compare_one() {
 }
 export -f run_side compare_one
 
-for side in ocaml rust; do
-  ln -sfn ".bin-$side" "$OUTDIR/.bin"
-  echo $tests | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c "run_side {} $side"
+rust_kasa="" rust_nokasa=""
+for kt in $tests; do
+  if [ -d "$OUTDIR/.bin-rust-nokasa" ]; then
+    case " $KASA_KINDS " in
+      *" ${kt%%/*} "*) rust_kasa="$rust_kasa $kt" ;;
+      *) rust_nokasa="$rust_nokasa $kt" ;;
+    esac
+  else
+    rust_kasa="$rust_kasa $kt"
+  fi
 done
+run_pass() {
+  ln -sfn "$1" "$OUTDIR/.bin"
+  [ -n "$2" ] && echo $2 | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c "run_side {} $3"
+}
+run_pass .bin-ocaml "$tests" ocaml
+run_pass .bin-rust "$rust_kasa" rust
+run_pass .bin-rust-nokasa "$rust_nokasa" rust
 rm -f "$OUTDIR/.bin"
 echo $tests | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c 'compare_one {}' | sort > "$OUTDIR/summary.txt"
 cat "$OUTDIR"/results/* >> "$OUTDIR/summary.txt" 2>/dev/null
