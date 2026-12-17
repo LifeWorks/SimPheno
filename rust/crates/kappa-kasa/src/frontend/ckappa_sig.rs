@@ -7,7 +7,6 @@
 //! `int`s: `i64` here. Derived `Ord` follows the OCaml `compare` of the
 //! types (constructor order, then fields in order).
 
-use std::rc::Rc;
 use kappa_ds::loc::{Annoted, Loc};
 use kappa_grammar::ast;
 use kappa_terms::alg_expr::AlgExpr;
@@ -17,6 +16,7 @@ use kappa_toolset::int_storage::{
     Extend, NearlyInfImperatif, NearlyInfIntIntIntStorageImperatifImperatifImperatif,
     NearlyInfIntIntStorageImperatifImperatif, QuickNearlyInfImperatif, Storage,
 };
+use std::rc::Rc;
 
 pub const FILE: &str = "core/KaSa_rep/frontend/ckappa_sig.ml";
 
@@ -199,7 +199,11 @@ pub const SND_SITE: CSiteName = 2;
 
 /// `dummy_agent`
 pub fn dummy_agent() -> Agent {
-    ParametricAgent { agent_name: String::new(), ag_intf: Interface::EmptyIntf, agent_name_pos: Loc::dummy() }
+    ParametricAgent {
+        agent_name: String::new(),
+        ag_intf: Interface::EmptyIntf,
+        agent_name_pos: Loc::dummy(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -278,8 +282,10 @@ pub type AgentTypeNearlyInfIntStorageImperatif = NearlyInfImperatif;
 pub type AgentTypeQuickNearlyInfIntStorageImperatif = QuickNearlyInfImperatif;
 pub type RuleIdNearlyInfIntStorageImperatif = NearlyInfImperatif;
 pub type RuleIdQuickNearlyInfIntStorageImperatif = QuickNearlyInfImperatif;
-pub type AgentTypeSiteNearlyInfIntIntStorageImperatifImperatif = NearlyInfIntIntStorageImperatifImperatif;
-pub type AgentTypeMvbduVarNearlyInfIntIntStorageImperatifImperatif = NearlyInfIntIntStorageImperatifImperatif;
+pub type AgentTypeSiteNearlyInfIntIntStorageImperatifImperatif =
+    NearlyInfIntIntStorageImperatifImperatif;
+pub type AgentTypeMvbduVarNearlyInfIntIntStorageImperatifImperatif =
+    NearlyInfIntIntStorageImperatifImperatif;
 /// `Quick_key_list (Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif)`
 pub type AgentTypeSiteQuickNearlyInfIntIntStorageImperatifImperatif =
     kappa_toolset::int_storage::QuickKeyList<NearlyInfIntIntStorageImperatifImperatif>;
@@ -298,7 +304,8 @@ pub type AgentIdQuickNearlyInfIntStorageImperatif = QuickNearlyInfImperatif;
 /// `Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif.t`
 pub type AgentSiteStorage<A> = <NearlyInfIntIntStorageImperatifImperatif as Storage>::T<A>;
 /// `Agent_type_site_state_nearly_Inf_..._Imperatif.t`
-pub type AgentSiteStateStorage<A> = <NearlyInfIntIntIntStorageImperatifImperatifImperatif as Storage>::T<A>;
+pub type AgentSiteStateStorage<A> =
+    <NearlyInfIntIntIntStorageImperatifImperatifImperatif as Storage>::T<A>;
 
 // keep the generic `Extend` reachable for the 2/3-dimension storages
 #[allow(dead_code)]
@@ -427,13 +434,19 @@ pub fn bool_of_state_index(parameter: &Parameters, error: Errors, a: CState) -> 
 }
 
 /// `get_agent_shape n_sites parameters`
-pub fn get_agent_shape(n_sites: CSiteName, parameters: &Parameters) -> kappa_logging::graph_loggers_sig::Shape {
+pub fn get_agent_shape(
+    n_sites: CSiteName,
+    parameters: &Parameters,
+) -> kappa_logging::graph_loggers_sig::Shape {
     let cm = get_contact_map(parameters);
     kappa_toolset::misc_sa::fetch_array(n_sites, &cm.agent_shape_array, cm.agent_shape_def)
 }
 
 /// `get_agent_color n_sites parameters`
-pub fn get_agent_color(n_sites: CSiteName, parameters: &Parameters) -> kappa_logging::graph_loggers_sig::Color {
+pub fn get_agent_color(
+    n_sites: CSiteName,
+    parameters: &Parameters,
+) -> kappa_logging::graph_loggers_sig::Color {
     let cm = get_contact_map(parameters);
     kappa_toolset::misc_sa::fetch_array(n_sites, &cm.agent_color_array, cm.agent_color_def)
 }
@@ -455,9 +468,14 @@ pub fn rename_link(
     match link {
         Link::LnkValue(ag, x, y, value, position) => {
             let (error, ag) = f(parameters, error, *ag);
-            (error, Link::LnkValue(ag, x.clone(), y.clone(), *value, position.clone()))
+            (
+                error,
+                Link::LnkValue(ag, x.clone(), y.clone(), *value, position.clone()),
+            )
         }
-        Link::LnkMissing | Link::Free | Link::LnkAny(_) | Link::LnkSome(_) | Link::LnkType(..) => (error, link.clone()),
+        Link::LnkMissing | Link::Free | Link::LnkAny(_) | Link::LnkSome(_) | Link::LnkType(..) => {
+            (error, link.clone())
+        }
     }
 }
 
@@ -469,7 +487,13 @@ pub fn rename_port(
     port: &Port,
 ) -> (Errors, Port) {
     let (error, port_link) = rename_link(parameters, error, f, &port.port_link);
-    (error, Port { port_link, ..port.clone() })
+    (
+        error,
+        Port {
+            port_link,
+            ..port.clone()
+        },
+    )
 }
 
 /// `rename_interface`
@@ -483,7 +507,10 @@ pub fn rename_interface(
         Interface::EmptyIntf => (error, Interface::EmptyIntf),
         Interface::CounterSep(counter, interface) => {
             let (error, interface) = rename_interface(parameters, error, f, interface);
-            (error, Interface::CounterSep(counter.clone(), Rc::new(interface)))
+            (
+                error,
+                Interface::CounterSep(counter.clone(), Rc::new(interface)),
+            )
         }
         Interface::PortSep(port, interface) => {
             let (error, port) = rename_port(parameters, error, f, port);
@@ -501,7 +528,13 @@ pub fn rename_agent(
     agent: &Agent,
 ) -> (Errors, Agent) {
     let (error, interface) = rename_interface(parameters, error, f, &agent.ag_intf);
-    (error, Agent { ag_intf: interface, ..agent.clone() })
+    (
+        error,
+        Agent {
+            ag_intf: interface,
+            ..agent.clone()
+        },
+    )
 }
 
 type IntMap<V> = BTreeMap<i64, V>;
@@ -573,11 +606,20 @@ pub fn rename_mixture(
                     };
                     let (error, mixture) = aux2(parameters, error, pos + 1, tail, dot, plus);
                     match (opt1, opt2) {
-                        (Some(_), Some(_)) => {
-                            warn(parameters, error, (FILE, 354), "", Exn::Exit, Mixture::Skip(Rc::new(mixture)))
+                        (Some(_), Some(_)) => warn(
+                            parameters,
+                            error,
+                            (FILE, 354),
+                            "",
+                            Exn::Exit,
+                            Mixture::Skip(Rc::new(mixture)),
+                        ),
+                        (Some(p), None) => {
+                            (error, Mixture::Dot(p, agent.clone(), Rc::new(mixture)))
                         }
-                        (Some(p), None) => (error, Mixture::Dot(p, agent.clone(), Rc::new(mixture))),
-                        (None, Some(p)) => (error, Mixture::Plus(p, agent.clone(), Rc::new(mixture))),
+                        (None, Some(p)) => {
+                            (error, Mixture::Plus(p, agent.clone(), Rc::new(mixture)))
+                        }
                         (None, None) => (error, Mixture::Comma(agent.clone(), Rc::new(mixture))),
                     }
                 } else {
@@ -598,7 +640,12 @@ fn link_eq(a: &Link, b: &Link) -> bool {
 }
 
 /// `join_link`
-pub fn join_link(parameters: &Parameters, error: Errors, link1: &Link, link2: &Link) -> (Errors, Link) {
+pub fn join_link(
+    parameters: &Parameters,
+    error: Errors,
+    link1: &Link,
+    link2: &Link,
+) -> (Errors, Link) {
     use Link::*;
     if link_eq(link1, link2) {
         return (error, link1.clone());
@@ -606,27 +653,68 @@ pub fn join_link(parameters: &Parameters, error: Errors, link1: &Link, link2: &L
     match (link1, link2) {
         (LnkAny(_) | LnkMissing, _) => (error, link2.clone()),
         (_, LnkAny(_) | LnkMissing) => (error, link1.clone()),
-        (Free, _) | (_, Free) => warn(parameters, error, (FILE, 377), "", Exn::Exit, LnkAny(Loc::dummy())),
+        (Free, _) | (_, Free) => warn(
+            parameters,
+            error,
+            (FILE, 377),
+            "",
+            Exn::Exit,
+            LnkAny(Loc::dummy()),
+        ),
         (LnkSome(_), _) => (error, link2.clone()),
         (_, LnkSome(_)) => (error, link1.clone()),
-        (LnkType((a, _), (b, _)), LnkType((a2, _), (b2, _))) if a == a2 && b == b2 => (error, link1.clone()),
-        (LnkType(..), LnkType(..)) => warn(parameters, error, (FILE, 384), "", Exn::Exit, LnkAny(Loc::dummy())),
-        (LnkValue(_, x, y, _, _), LnkType((a, _), (b, _))) if x == a && b == y => (error, link1.clone()),
-        (LnkType((a, _), (b, _)), LnkValue(_, x, y, _, _)) if x == a && b == y => (error, link2.clone()),
-        (LnkValue(ag, x, y, _, _), LnkValue(ag2, x2, y2, _, _)) if ag == ag2 && x == x2 && y == y2 => {
+        (LnkType((a, _), (b, _)), LnkType((a2, _), (b2, _))) if a == a2 && b == b2 => {
             (error, link1.clone())
         }
-        (LnkValue(..) | LnkType(..), LnkValue(..) | LnkType(..)) => {
-            warn(parameters, error, (FILE, 395), "", Exn::Exit, LnkAny(Loc::dummy()))
+        (LnkType(..), LnkType(..)) => warn(
+            parameters,
+            error,
+            (FILE, 384),
+            "",
+            Exn::Exit,
+            LnkAny(Loc::dummy()),
+        ),
+        (LnkValue(_, x, y, _, _), LnkType((a, _), (b, _))) if x == a && b == y => {
+            (error, link1.clone())
         }
+        (LnkType((a, _), (b, _)), LnkValue(_, x, y, _, _)) if x == a && b == y => {
+            (error, link2.clone())
+        }
+        (LnkValue(ag, x, y, _, _), LnkValue(ag2, x2, y2, _, _))
+            if ag == ag2 && x == x2 && y == y2 =>
+        {
+            (error, link1.clone())
+        }
+        (LnkValue(..) | LnkType(..), LnkValue(..) | LnkType(..)) => warn(
+            parameters,
+            error,
+            (FILE, 395),
+            "",
+            Exn::Exit,
+            LnkAny(Loc::dummy()),
+        ),
     }
 }
 
 /// `join_port`
-pub fn join_port(parameters: &Parameters, error: Errors, port1: &Port, port2: &Port) -> (Errors, Port) {
-    if port1.port_name == port2.port_name && port1.port_int == port2.port_int && port1.port_free == port2.port_free {
+pub fn join_port(
+    parameters: &Parameters,
+    error: Errors,
+    port1: &Port,
+    port2: &Port,
+) -> (Errors, Port) {
+    if port1.port_name == port2.port_name
+        && port1.port_int == port2.port_int
+        && port1.port_free == port2.port_free
+    {
         let (error, lnk) = join_link(parameters, error, &port1.port_link, &port2.port_link);
-        (error, Port { port_link: lnk, ..port1.clone() })
+        (
+            error,
+            Port {
+                port_link: lnk,
+                ..port1.clone()
+            },
+        )
     } else {
         warn(parameters, error, (FILE, 409), "", Exn::Exit, port1.clone())
     }
@@ -649,12 +737,37 @@ pub fn join_counter_test(
 }
 
 /// `join_counter`
-pub fn join_counter(parameters: &Parameters, error: Errors, counter1: &Counter, counter2: &Counter) -> (Errors, Counter) {
-    if counter1.counter_name == counter2.counter_name && counter1.counter_delta == counter2.counter_delta {
-        let (error, test) = join_counter_test(parameters, error, &counter1.counter_test, &counter2.counter_test);
-        (error, Counter { counter_test: test, ..counter1.clone() })
+pub fn join_counter(
+    parameters: &Parameters,
+    error: Errors,
+    counter1: &Counter,
+    counter2: &Counter,
+) -> (Errors, Counter) {
+    if counter1.counter_name == counter2.counter_name
+        && counter1.counter_delta == counter2.counter_delta
+    {
+        let (error, test) = join_counter_test(
+            parameters,
+            error,
+            &counter1.counter_test,
+            &counter2.counter_test,
+        );
+        (
+            error,
+            Counter {
+                counter_test: test,
+                ..counter1.clone()
+            },
+        )
     } else {
-        warn(parameters, error, (FILE, 430), "", Exn::Exit, counter1.clone())
+        warn(
+            parameters,
+            error,
+            (FILE, 430),
+            "",
+            Exn::Exit,
+            counter1.clone(),
+        )
     }
 }
 
@@ -705,7 +818,9 @@ pub fn join_interface(
     interface1: &Interface<Counter>,
     interface2: &Interface<Counter>,
 ) -> (Errors, Interface<Counter>) {
-    fn collect(interface: &Interface<Counter>) -> (BTreeMap<String, Port>, BTreeMap<String, Counter>) {
+    fn collect(
+        interface: &Interface<Counter>,
+    ) -> (BTreeMap<String, Port>, BTreeMap<String, Counter>) {
         let mut ports = BTreeMap::new();
         let mut counters = BTreeMap::new();
         let mut x = interface;
@@ -763,18 +878,42 @@ pub fn join_interface(
 }
 
 /// `join_agent`
-pub fn join_agent(parameters: &Parameters, error: Errors, agent1: &Agent, agent2: &Agent) -> (Errors, Agent) {
+pub fn join_agent(
+    parameters: &Parameters,
+    error: Errors,
+    agent1: &Agent,
+    agent2: &Agent,
+) -> (Errors, Agent) {
     if agent1.agent_name == agent2.agent_name {
-        let (error, interface) = join_interface(parameters, error, &agent1.ag_intf, &agent2.ag_intf);
-        (error, Agent { ag_intf: interface, ..agent1.clone() })
+        let (error, interface) =
+            join_interface(parameters, error, &agent1.ag_intf, &agent2.ag_intf);
+        (
+            error,
+            Agent {
+                ag_intf: interface,
+                ..agent1.clone()
+            },
+        )
     } else {
         let message = format!("{}{}", agent1.agent_name, agent2.agent_name);
-        warn(parameters, error, (FILE, 511), &message, Exn::Exit, dummy_agent())
+        warn(
+            parameters,
+            error,
+            (FILE, 511),
+            &message,
+            Exn::Exit,
+            dummy_agent(),
+        )
     }
 }
 
 /// `join_mixture`
-pub fn join_mixture(parameters: &Parameters, error: Errors, mixture1: &Mixture, mixture2: &Mixture) -> (Errors, Mixture) {
+pub fn join_mixture(
+    parameters: &Parameters,
+    error: Errors,
+    mixture1: &Mixture,
+    mixture2: &Mixture,
+) -> (Errors, Mixture) {
     use Mixture::*;
     match (mixture1, mixture2) {
         (EmptyMix, _) => (error, mixture2.clone()),
@@ -816,8 +955,17 @@ pub fn add_agent(
     mixture: &Mixture,
 ) -> (Errors, Mixture) {
     use Mixture::*;
-    let agent = Agent { agent_name: agent_name.to_string(), ..dummy_agent() };
-    fn aux(parameters: &Parameters, error: Errors, agent: &Agent, k: i64, mixture: &Mixture) -> (Errors, Mixture) {
+    let agent = Agent {
+        agent_name: agent_name.to_string(),
+        ..dummy_agent()
+    };
+    fn aux(
+        parameters: &Parameters,
+        error: Errors,
+        agent: &Agent,
+        k: i64,
+        mixture: &Mixture,
+    ) -> (Errors, Mixture) {
         match mixture {
             Skip(m) => {
                 let (error, m2) = aux(parameters, error, agent, k - 1, m);
@@ -829,7 +977,14 @@ pub fn add_agent(
             }
             Comma(a, m) => {
                 if k == 0 {
-                    warn(parameters, error, (FILE, 551), "", Exn::Exit, mixture.clone())
+                    warn(
+                        parameters,
+                        error,
+                        (FILE, 551),
+                        "",
+                        Exn::Exit,
+                        mixture.clone(),
+                    )
                 } else {
                     let (error, m2) = aux(parameters, error, agent, k - 1, m);
                     (error, Comma(a.clone(), Rc::new(m2)))
@@ -837,7 +992,14 @@ pub fn add_agent(
             }
             Dot(id, a, m) => {
                 if k == 0 {
-                    warn(parameters, error, (FILE, 558), "", Exn::Exit, mixture.clone())
+                    warn(
+                        parameters,
+                        error,
+                        (FILE, 558),
+                        "",
+                        Exn::Exit,
+                        mixture.clone(),
+                    )
                 } else {
                     let (error, m2) = aux(parameters, error, agent, k - 1, m);
                     (error, Dot(*id, a.clone(), Rc::new(m2)))
@@ -845,7 +1007,14 @@ pub fn add_agent(
             }
             Plus(id, a, m) => {
                 if k == 0 {
-                    warn(parameters, error, (FILE, 565), "", Exn::Exit, mixture.clone())
+                    warn(
+                        parameters,
+                        error,
+                        (FILE, 565),
+                        "",
+                        Exn::Exit,
+                        mixture.clone(),
+                    )
                 } else {
                     let (error, m2) = aux(parameters, error, agent, k - 1, m);
                     (error, Plus(*id, a.clone(), Rc::new(m2)))
@@ -886,7 +1055,14 @@ pub fn mod_agent_gen(
         match mixture {
             Skip(m) => {
                 if k == 0 {
-                    warn(parameters, error, (FILE, 589), "", Exn::Exit, mixture.clone())
+                    warn(
+                        parameters,
+                        error,
+                        (FILE, 589),
+                        "",
+                        Exn::Exit,
+                        mixture.clone(),
+                    )
                 } else {
                     let (error, m2) = aux(parameters, error, f, k - 1, m);
                     (error, Skip(Rc::new(m2)))
@@ -919,14 +1095,24 @@ pub fn mod_agent_gen(
                     (error, Plus(*id, a.clone(), Rc::new(m2)))
                 }
             }
-            EmptyMix => warn(parameters, error, (FILE, 618), "", Exn::Exit, mixture.clone()),
+            EmptyMix => warn(
+                parameters,
+                error,
+                (FILE, 618),
+                "",
+                Exn::Exit,
+                mixture.clone(),
+            ),
         }
     }
     aux(parameters, error, f, agent_id, mixture)
 }
 
 /// `has_site_condition`
-pub fn has_site_condition(condition: &dyn Fn(&Port) -> bool, interface: &Interface<Counter>) -> bool {
+pub fn has_site_condition(
+    condition: &dyn Fn(&Port) -> bool,
+    interface: &Interface<Counter>,
+) -> bool {
     let mut x = interface;
     loop {
         match x {
@@ -949,12 +1135,18 @@ pub fn has_site(x: &str, interface: &Interface<Counter>) -> bool {
 
 /// `has_free_site`
 pub fn has_free_site(x: &str, interface: &Interface<Counter>) -> bool {
-    has_site_condition(&|p| p.port_name == x && p.port_free != Some(false), interface)
+    has_site_condition(
+        &|p| p.port_name == x && p.port_free != Some(false),
+        interface,
+    )
 }
 
 /// `has_bound_site`
 pub fn has_bound_site(x: &str, interface: &Interface<Counter>) -> bool {
-    has_site_condition(&|p| p.port_name == x && p.port_free == Some(false), interface)
+    has_site_condition(
+        &|p| p.port_name == x && p.port_free == Some(false),
+        interface,
+    )
 }
 
 /// `has_counter` (upstream: after a port it looks for a *site* named `x`
@@ -990,7 +1182,13 @@ pub fn add_site(
                     port_free: None,
                 };
                 let interface = Interface::PortSep(port, Rc::new(agent.ag_intf.clone()));
-                (error, Agent { ag_intf: interface, ..agent.clone() })
+                (
+                    error,
+                    Agent {
+                        ag_intf: interface,
+                        ..agent.clone()
+                    },
+                )
             }
         },
         mixture,
@@ -999,7 +1197,10 @@ pub fn add_site(
 
 /// `modify_mixture f mixture` (`f` gets the head agent, if any, and the
 /// tail; returns the new head agent, if any, and the new tail)
-pub fn modify_mixture(f: &mut dyn FnMut(Option<&Agent>, &Mixture) -> (Option<Agent>, Mixture), mixture: &Mixture) -> Mixture {
+pub fn modify_mixture(
+    f: &mut dyn FnMut(Option<&Agent>, &Mixture) -> (Option<Agent>, Mixture),
+    mixture: &Mixture,
+) -> Mixture {
     use Mixture::*;
     match mixture {
         Skip(m) => {
@@ -1038,9 +1239,19 @@ pub fn add_counter(
             if has_counter(counter_name, &agent.ag_intf) {
                 (error, agent.clone())
             } else {
-                let counter = Counter { counter_name: counter_name.to_string(), counter_test: None, counter_delta: None };
+                let counter = Counter {
+                    counter_name: counter_name.to_string(),
+                    counter_test: None,
+                    counter_delta: None,
+                };
                 let interface = Interface::CounterSep(counter, Rc::new(agent.ag_intf.clone()));
-                (error, Agent { ag_intf: interface, ..agent.clone() })
+                (
+                    error,
+                    Agent {
+                        ag_intf: interface,
+                        ..agent.clone()
+                    },
+                )
             }
         },
         mixture,
@@ -1086,7 +1297,13 @@ pub fn mod_site_gen(
                 }
             }
             let (error, interface) = aux(parameters, error, site_name, f, &agent.ag_intf);
-            (error, Agent { ag_intf: interface, ..agent.clone() })
+            (
+                error,
+                Agent {
+                    ag_intf: interface,
+                    ..agent.clone()
+                },
+            )
         },
         mixture,
     )
@@ -1110,7 +1327,14 @@ pub fn add_binding_state(
         site_name,
         &mut |parameters, error, port| {
             if p(&port.port_link) {
-                (error, Port { port_link: state.clone(), port_free: bool_opt, ..port.clone() })
+                (
+                    error,
+                    Port {
+                        port_link: state.clone(),
+                        port_free: bool_opt,
+                        ..port.clone()
+                    },
+                )
             } else {
                 warn(parameters, error, (FILE, 735), "", Exn::Exit, port.clone())
             }
@@ -1120,7 +1344,13 @@ pub fn add_binding_state(
 }
 
 /// `add_free`
-pub fn add_free(parameters: &Parameters, error: Errors, agent_id: CAgentId, site_name: &str, mixture: &Mixture) -> (Errors, Mixture) {
+pub fn add_free(
+    parameters: &Parameters,
+    error: Errors,
+    agent_id: CAgentId,
+    site_name: &str,
+    mixture: &Mixture,
+) -> (Errors, Mixture) {
     add_binding_state(
         parameters,
         error,
@@ -1149,14 +1379,23 @@ pub fn add_binding_type(
         agent_id,
         site_name,
         &|lnk| matches!(lnk, Link::LnkMissing | Link::LnkSome(_) | Link::LnkAny(_)),
-        &Link::LnkType((agent_name2.to_string(), Loc::dummy()), (site_name2.to_string(), Loc::dummy())),
+        &Link::LnkType(
+            (agent_name2.to_string(), Loc::dummy()),
+            (site_name2.to_string(), Loc::dummy()),
+        ),
         Some(false),
         mixture,
     )
 }
 
 /// `add_bound`
-pub fn add_bound(parameters: &Parameters, error: Errors, agent_id: CAgentId, site_name: &str, mixture: &Mixture) -> (Errors, Mixture) {
+pub fn add_bound(
+    parameters: &Parameters,
+    error: Errors,
+    agent_id: CAgentId,
+    site_name: &str,
+    mixture: &Mixture,
+) -> (Errors, Mixture) {
     add_binding_state(
         parameters,
         error,
@@ -1191,7 +1430,13 @@ pub fn add_pointer(
             Link::LnkType((a, _), (s, _)) => a == agent_name2 && s == site_name2,
             Link::Free | Link::LnkValue(..) => false,
         },
-        &Link::LnkValue(agent_id2, agent_name2.to_string(), site_name2.to_string(), lnk_value, Loc::dummy()),
+        &Link::LnkValue(
+            agent_id2,
+            agent_name2.to_string(),
+            site_name2.to_string(),
+            lnk_value,
+            Loc::dummy(),
+        ),
         Some(false),
         mixture,
     )
@@ -1219,14 +1464,18 @@ pub fn get_agent_name(
                 k -= 1;
                 m = mm;
             }
-            Mixture::Comma(agent, mm) | Mixture::Dot(_, agent, mm) | Mixture::Plus(_, agent, mm) => {
+            Mixture::Comma(agent, mm)
+            | Mixture::Dot(_, agent, mm)
+            | Mixture::Plus(_, agent, mm) => {
                 if k == 0 {
                     return (error, agent.agent_name.clone());
                 }
                 k -= 1;
                 m = mm;
             }
-            Mixture::EmptyMix => return warn(parameters, error, (FILE, 789), "", Exn::Exit, String::new()),
+            Mixture::EmptyMix => {
+                return warn(parameters, error, (FILE, 789), "", Exn::Exit, String::new())
+            }
         }
     }
 }
@@ -1247,9 +1496,28 @@ pub fn add_link(
 ) -> (Errors, Mixture) {
     let (error, agent_name) = get_agent_name(agent_name, parameters, error, agent_id, mixture);
     let (error, agent_name2) = get_agent_name(agent_name2, parameters, error, agent_id2, mixture);
-    let (error, mixture) =
-        add_pointer(parameters, error, agent_id, site_name, agent_id2, &agent_name2, site_name2, lnk_value, mixture);
-    add_pointer(parameters, error, agent_id2, site_name2, agent_id, &agent_name, site_name, lnk_value, &mixture)
+    let (error, mixture) = add_pointer(
+        parameters,
+        error,
+        agent_id,
+        site_name,
+        agent_id2,
+        &agent_name2,
+        site_name2,
+        lnk_value,
+        mixture,
+    );
+    add_pointer(
+        parameters,
+        error,
+        agent_id2,
+        site_name2,
+        agent_id,
+        &agent_name,
+        site_name,
+        lnk_value,
+        &mixture,
+    )
 }
 
 /// `add_internal_state`
@@ -1268,7 +1536,13 @@ pub fn add_internal_state(
         site_name,
         &mut |parameters, error, port| {
             if port.port_int.is_empty() {
-                (error, Port { port_int: vec![Some(state.to_string())], ..port.clone() })
+                (
+                    error,
+                    Port {
+                        port_int: vec![Some(state.to_string())],
+                        ..port.clone()
+                    },
+                )
             } else {
                 warn(parameters, error, (FILE, 817), "", Exn::Exit, port.clone())
             }
@@ -1390,20 +1664,32 @@ pub type AgentsSiteStateSet = kappa_ds::set::Set<(CAgentId, CAgentName, CSiteNam
 /// `pair_of_states`
 pub type PairOfStates = (Option<CState>, Option<CState>);
 /// `AgentsSitePState_map_and_set`
-pub type AgentsSitePStateMap<V> = kappa_ds::map::Map<(CAgentId, CAgentName, CSiteName, PairOfStates), V>;
+pub type AgentsSitePStateMap<V> =
+    kappa_ds::map::Map<(CAgentId, CAgentName, CSiteName, PairOfStates), V>;
 pub type AgentsSitePStateSet = kappa_ds::set::Set<(CAgentId, CAgentName, CSiteName, PairOfStates)>;
 /// `PairAgentSite_map_and_set`
-pub type PairAgentSiteMap<V> = kappa_ds::map::Map<((CAgentName, CSiteName), (CAgentName, CSiteName)), V>;
+pub type PairAgentSiteMap<V> =
+    kappa_ds::map::Map<((CAgentName, CSiteName), (CAgentName, CSiteName)), V>;
 pub type PairAgentSiteSet = kappa_ds::set::Set<((CAgentName, CSiteName), (CAgentName, CSiteName))>;
 type AgentsSiteStateKey = (CAgentId, CAgentName, CSiteName, CState);
 /// `PairAgentsSiteState_map_and_set`
-pub type PairAgentsSiteStateMap<V> = kappa_ds::map::Map<(AgentsSiteStateKey, AgentsSiteStateKey), V>;
+pub type PairAgentsSiteStateMap<V> =
+    kappa_ds::map::Map<(AgentsSiteStateKey, AgentsSiteStateKey), V>;
 pub type PairAgentsSiteStateSet = kappa_ds::set::Set<(AgentsSiteStateKey, AgentsSiteStateKey)>;
 /// `PairAgentSiteState_map_and_set`
-pub type PairAgentSiteStateMap<V> =
-    kappa_ds::map::Map<((CAgentName, CSiteName, CState), (CAgentName, CSiteName, CState)), V>;
-pub type PairAgentSiteStateSet = kappa_ds::set::Set<((CAgentName, CSiteName, CState), (CAgentName, CSiteName, CState))>;
+pub type PairAgentSiteStateMap<V> = kappa_ds::map::Map<
+    (
+        (CAgentName, CSiteName, CState),
+        (CAgentName, CSiteName, CState),
+    ),
+    V,
+>;
+pub type PairAgentSiteStateSet = kappa_ds::set::Set<(
+    (CAgentName, CSiteName, CState),
+    (CAgentName, CSiteName, CState),
+)>;
 type AgentSitesStateKey = (CAgentName, CSiteName, CSiteName, CState);
 /// `PairAgentSitesState_map_and_set`
-pub type PairAgentSitesStateMap<V> = kappa_ds::map::Map<(AgentSitesStateKey, AgentSitesStateKey), V>;
+pub type PairAgentSitesStateMap<V> =
+    kappa_ds::map::Map<(AgentSitesStateKey, AgentSitesStateKey), V>;
 pub type PairAgentSitesStateSet = kappa_ds::set::Set<(AgentSitesStateKey, AgentSitesStateKey)>;

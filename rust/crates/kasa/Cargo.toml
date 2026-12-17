@@ -20,6 +20,7 @@ kappa-grammar = { path = "../kappa-grammar" }
 kappa-logging = { path = "../kappa-logging" }
 kappa-params = { path = "../kappa-params" }
 kappa-kasa = { path = "../kappa-kasa" }
+kappa-toolset = { path = "../kappa-toolset" }
 kappa-sim = { path = "../kappa-sim" }
 ocaml-compat = { path = "../ocaml-compat" }
 

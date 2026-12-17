@@ -3,9 +3,9 @@
 //! handler.
 
 use super::ckappa_sig::{
-    self as ck, AgentDic, AgentSiteStateStorage, AgentSiteStorage, AgentSpecification, CAgentId, CAgentName,
-    CGuardParameter, CSiteName, CState, DictionaryOfGuards, NearlyInf, Position, QuickNearlyInf, SiteDic, SiteMap,
-    SiteType, StateDic,
+    self as ck, AgentDic, AgentSiteStateStorage, AgentSiteStorage, AgentSpecification, CAgentId,
+    CAgentName, CGuardParameter, CSiteName, CState, DictionaryOfGuards, NearlyInf, Position,
+    QuickNearlyInf, SiteDic, SiteMap, SiteType, StateDic,
 };
 use crate::ok;
 use kappa_ds::loc::{Annoted, Loc};
@@ -101,7 +101,12 @@ pub enum Agent {
     /// agent with a site or state that never occurs in the rhs or an
     /// initial state, set of the undefined sites, map of sites with
     /// undefined internal states, map of sites with undefined binding states
-    DeadAgent(IntervalAgent, KaSimSiteSet, SiteMap<SiteType<Option<String>, (), ()>>, SiteMap<ck::Link>),
+    DeadAgent(
+        IntervalAgent,
+        KaSimSiteSet,
+        SiteMap<SiteType<Option<String>, (), ()>>,
+        SiteMap<ck::Link>,
+    ),
     UnknownAgent(String, CAgentId),
 }
 
@@ -180,7 +185,11 @@ pub enum ModifExpr {
 
 /// `perturbation`
 pub type Perturbation = (
-    (Annoted<BoolExpr<Mixture, String>>, Vec<ModifExpr>, Option<Annoted<BoolExpr<Mixture, String>>>),
+    (
+        Annoted<BoolExpr<Mixture, String>>,
+        Vec<ModifExpr>,
+        Option<Annoted<BoolExpr<Mixture, String>>>,
+    ),
     Position,
 );
 
@@ -250,7 +259,13 @@ pub fn dummy_init(parameters: &Parameters, error: Errors) -> (Errors, EnrichedIn
             e_init_factor: AlgExpr::Const(Nbr::I(0)),
             e_init_c_factor: AlgExpr::Const(Nbr::I(0)),
             e_init_mixture: ck::Mixture::EmptyMix,
-            e_init_c_mixture: Mixture { c_mixture: ck::Mixture::EmptyMix, views, bonds, plus: Vec::new(), dot: Vec::new() },
+            e_init_c_mixture: Mixture {
+                c_mixture: ck::Mixture::EmptyMix,
+                views,
+                bonds,
+                plus: Vec::new(),
+                dot: Vec::new(),
+            },
         },
     )
 }
@@ -267,7 +282,12 @@ pub fn state_equal<S: PartialEq>(a: &S, b: &S) -> bool {
 pub type IntervalPort = Port<Interval<CState>>;
 
 /// `join_port parameters error a b`
-pub fn join_port(parameters: &Parameters, error: Errors, a: &IntervalPort, b: &IntervalPort) -> (Errors, IntervalPort) {
+pub fn join_port(
+    parameters: &Parameters,
+    error: Errors,
+    a: &IntervalPort,
+    b: &IntervalPort,
+) -> (Errors, IntervalPort) {
     if a.site_name == b.site_name {
         let (error, site_free) = match (a.site_free, b.site_free) {
             (None, x) | (x, None) => (error, x),
@@ -278,19 +298,37 @@ pub fn join_port(parameters: &Parameters, error: Errors, a: &IntervalPort, b: &I
             min: std::cmp::max(a.site_state.min, b.site_state.min),
             max: std::cmp::min(a.site_state.max, b.site_state.max),
         };
-        (error, Port { site_free, site_state, ..a.clone() })
+        (
+            error,
+            Port {
+                site_free,
+                site_state,
+                ..a.clone()
+            },
+        )
     } else {
         warn(parameters, error, pos(283), "", Exn::Exit, a.clone())
     }
 }
 
 /// `join_interface'` (`KaSim_Site_map_and_set.Set.union`)
-pub fn join_interface2(parameters: &Parameters, error: Errors, s1: &KaSimSiteSet, s2: &KaSimSiteSet) -> (Errors, KaSimSiteSet) {
+pub fn join_interface2(
+    parameters: &Parameters,
+    error: Errors,
+    s1: &KaSimSiteSet,
+    s2: &KaSimSiteSet,
+) -> (Errors, KaSimSiteSet) {
     wset::union(parameters, error, s1, s2)
 }
 
 /// `Site_map_and_set.Map.add` as a `fold2` callback
-fn add_cb<V: Clone>(parameters: &Parameters, error: Errors, key: &CSiteName, v: &V, map: SiteMap<V>) -> (Errors, SiteMap<V>) {
+fn add_cb<V: Clone>(
+    parameters: &Parameters,
+    error: Errors,
+    key: &CSiteName,
+    v: &V,
+    map: SiteMap<V>,
+) -> (Errors, SiteMap<V>) {
     wmap::add(parameters, error, *key, v.clone(), &map)
 }
 
@@ -315,7 +353,13 @@ pub fn join_proper_agent(
             &agent2.agent_interface,
             SiteMap::empty(),
         );
-        (error, ProperAgent { agent_interface: map, ..agent1.clone() })
+        (
+            error,
+            ProperAgent {
+                agent_interface: map,
+                ..agent1.clone()
+            },
+        )
     } else {
         warn(parameters, error, pos(317), "", Exn::Exit, agent1.clone())
     }
@@ -380,7 +424,12 @@ pub fn join_bonds2(
 }
 
 /// `join_agent parameters error agent1 agent2`
-pub fn join_agent(parameters: &Parameters, error: Errors, agent1: &Agent, agent2: &Agent) -> (Errors, Agent) {
+pub fn join_agent(
+    parameters: &Parameters,
+    error: Errors,
+    agent1: &Agent,
+    agent2: &Agent,
+) -> (Errors, Agent) {
     match (agent1, agent2) {
         (Agent::Ghost, _) => (error, agent2.clone()),
         (_, Agent::Ghost) => (error, agent1.clone()),
@@ -388,7 +437,10 @@ pub fn join_agent(parameters: &Parameters, error: Errors, agent1: &Agent, agent2
             let (error, p) = join_proper_agent(parameters, error, p1, p2);
             (error, Agent::Agent(p))
         }
-        (Agent::DeadAgent(p1, intf1, props1, bonds1), Agent::DeadAgent(p2, intf2, props2, bonds2)) => {
+        (
+            Agent::DeadAgent(p1, intf1, props1, bonds1),
+            Agent::DeadAgent(p2, intf2, props2, bonds2),
+        ) => {
             let (error, p3) = join_proper_agent(parameters, error, p1, p2);
             let (error, intf3) = join_interface2(parameters, error, intf1, intf2);
             let (error, props3) = join_props(parameters, error, props1, props2);
@@ -398,27 +450,40 @@ pub fn join_agent(parameters: &Parameters, error: Errors, agent1: &Agent, agent2
         (Agent::DeadAgent(p1, intf1, props1, bonds1), Agent::Agent(p))
         | (Agent::Agent(p), Agent::DeadAgent(p1, intf1, props1, bonds1)) => {
             let (error, p) = join_proper_agent(parameters, error, p, p1);
-            (error, Agent::DeadAgent(p, intf1.clone(), props1.clone(), bonds1.clone()))
+            (
+                error,
+                Agent::DeadAgent(p, intf1.clone(), props1.clone(), bonds1.clone()),
+            )
         }
-        (Agent::UnknownAgent(s1, id1), Agent::UnknownAgent(s2, id2)) if s1 == s2 && id1 == id2 => (error, agent1.clone()),
-        (Agent::Agent(_) | Agent::DeadAgent(..) | Agent::UnknownAgent(..), Agent::Agent(_) | Agent::DeadAgent(..) | Agent::UnknownAgent(..)) => {
-            warn(parameters, error, pos(366), "", Exn::Exit, agent1.clone())
+        (Agent::UnknownAgent(s1, id1), Agent::UnknownAgent(s2, id2)) if s1 == s2 && id1 == id2 => {
+            (error, agent1.clone())
         }
+        (
+            Agent::Agent(_) | Agent::DeadAgent(..) | Agent::UnknownAgent(..),
+            Agent::Agent(_) | Agent::DeadAgent(..) | Agent::UnknownAgent(..),
+        ) => warn(parameters, error, pos(366), "", Exn::Exit, agent1.clone()),
     }
 }
 
 /// `join_views parameters error views1 views2`
-pub fn join_views(parameters: &Parameters, error: Errors, views1: &Views, views2: &Views) -> (Errors, Views) {
+pub fn join_views(
+    parameters: &Parameters,
+    error: Errors,
+    views1: &Views,
+    views2: &Views,
+) -> (Errors, Views) {
     ok(QuickNearlyInfImperatif::fold(
         parameters,
         error,
         &mut |parameters, error, id, agent1: Agent, v: Views| {
-            let (error, agent2) = QuickNearlyInfImperatif::unsafe_get(parameters, error, id, views2)?;
+            let (error, agent2) =
+                QuickNearlyInfImperatif::unsafe_get(parameters, error, id, views2)?;
             let (error, agent3) = match agent2 {
                 None => (error, agent1),
                 Some(agent2) => join_agent(parameters, error, &agent1, &agent2),
             };
-            let (error2, v) = QuickNearlyInfImperatif::set(parameters, error.clone(), id, agent3, v)?;
+            let (error2, v) =
+                QuickNearlyInfImperatif::set(parameters, error.clone(), id, agent3, v)?;
             let error = check_point(parameters, error, error2, pos(386), "", Exn::Exit);
             Ok((error, v))
         },
@@ -443,7 +508,8 @@ pub fn join_bonds(
                 None => (error, b1),
                 Some(b2) => join_equal(parameters, error, &b1, &b2, 412),
             };
-            let (error2, b) = QuickNearlyInfImperatif::set(parameters, error.clone(), id, bond3, b)?;
+            let (error2, b) =
+                QuickNearlyInfImperatif::set(parameters, error.clone(), id, bond3, b)?;
             let error = check_point(parameters, error, error2, pos(420), "", Exn::Exit);
             Ok((error, b))
         },
@@ -475,7 +541,10 @@ pub fn upgrade_interface<I, J>(ag: &ProperAgent<I>, agent_interface: J) -> Prope
 }
 
 /// `map_agent f ag`
-pub fn map_agent<S: Clone, T: Clone>(f: &mut dyn FnMut(&S) -> T, ag: &ProperAgent<Interface<S>>) -> ProperAgent<Interface<T>> {
+pub fn map_agent<S: Clone, T: Clone>(
+    f: &mut dyn FnMut(&S) -> T,
+    ag: &ProperAgent<Interface<S>>,
+) -> ProperAgent<Interface<T>> {
     upgrade_interface(
         ag,
         ag.agent_interface.map(&mut |port: &Port<S>| Port {
@@ -489,7 +558,11 @@ pub fn map_agent<S: Clone, T: Clone>(f: &mut dyn FnMut(&S) -> T, ag: &ProperAgen
 
 /// `build_address k agent site`
 pub fn build_address(k: CAgentId, agent: CAgentName, site: CSiteName) -> SiteAddress {
-    SiteAddress { agent_index: k, site, agent_type: agent }
+    SiteAddress {
+        agent_index: k,
+        site,
+        agent_type: agent,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -506,7 +579,13 @@ pub fn rename_proper_agent<I: Clone>(
     agent: &ProperAgent<I>,
 ) -> (Errors, ProperAgent<I>) {
     let (error, id) = f(parameters, error, agent.agent_kasim_id);
-    (error, ProperAgent { agent_kasim_id: id, ..agent.clone() })
+    (
+        error,
+        ProperAgent {
+            agent_kasim_id: id,
+            ..agent.clone()
+        },
+    )
 }
 
 /// `rename_site_address parameters error f site_address`
@@ -517,11 +596,22 @@ pub fn rename_site_address(
     site_address: &SiteAddress,
 ) -> (Errors, SiteAddress) {
     let (error, agent_index) = f(parameters, error, site_address.agent_index);
-    (error, SiteAddress { agent_index, ..*site_address })
+    (
+        error,
+        SiteAddress {
+            agent_index,
+            ..*site_address
+        },
+    )
 }
 
 /// `rename_agent parameters error f agent`
-pub fn rename_agent(parameters: &Parameters, error: Errors, f: &mut RenameF<'_>, agent: &Agent) -> (Errors, Agent) {
+pub fn rename_agent(
+    parameters: &Parameters,
+    error: Errors,
+    f: &mut RenameF<'_>,
+    agent: &Agent,
+) -> (Errors, Agent) {
     match agent {
         Agent::Ghost => (error, Agent::Ghost),
         Agent::Agent(p) => {
@@ -530,11 +620,17 @@ pub fn rename_agent(parameters: &Parameters, error: Errors, f: &mut RenameF<'_>,
         }
         Agent::DeadAgent(p, intf, props, bonds) => {
             let (error, p) = rename_proper_agent(parameters, error, f, p);
-            let (error, bonds) = bonds.fold((error, SiteMap::empty()), &mut |key, value, (error, map)| {
-                let (error, value) = ck::rename_link(parameters, error, f, value);
-                wmap::add(parameters, error, *key, value, &map)
-            });
-            (error, Agent::DeadAgent(p, intf.clone(), props.clone(), bonds))
+            let (error, bonds) = bonds.fold(
+                (error, SiteMap::empty()),
+                &mut |key, value, (error, map)| {
+                    let (error, value) = ck::rename_link(parameters, error, f, value);
+                    wmap::add(parameters, error, *key, value, &map)
+                },
+            );
+            (
+                error,
+                Agent::DeadAgent(p, intf.clone(), props.clone(), bonds),
+            )
         }
         Agent::UnknownAgent(s, id) => {
             let (error, id) = f(parameters, error, *id);
@@ -544,7 +640,12 @@ pub fn rename_agent(parameters: &Parameters, error: Errors, f: &mut RenameF<'_>,
 }
 
 /// `rename_views parameters error f views`
-pub fn rename_views(parameters: &Parameters, error: Errors, f: &mut RenameF<'_>, views: &Views) -> (Errors, Views) {
+pub fn rename_views(
+    parameters: &Parameters,
+    error: Errors,
+    f: &mut RenameF<'_>,
+    views: &Views,
+) -> (Errors, Views) {
     let (error, v_empty) = ok(QuickNearlyInfImperatif::create(parameters, error, 0));
     ok(QuickNearlyInfImperatif::fold(
         parameters,
@@ -552,7 +653,8 @@ pub fn rename_views(parameters: &Parameters, error: Errors, f: &mut RenameF<'_>,
         &mut |parameters, error, id, agent: Agent, v| {
             let (error, id) = f(parameters, error, id);
             let (error, agent) = rename_agent(parameters, error, f, &agent);
-            let (error2, v) = QuickNearlyInfImperatif::set(parameters, error.clone(), id, agent, v)?;
+            let (error2, v) =
+                QuickNearlyInfImperatif::set(parameters, error.clone(), id, agent, v)?;
             let error = check_point(parameters, error, error2, pos(513), "", Exn::Exit);
             Ok((error, v))
         },
@@ -574,11 +676,16 @@ pub fn rename_bonds(
         error,
         &mut |parameters, error, key, value: SiteMap<SiteAddress>, map| {
             let (error, key) = f(parameters, error, key);
-            let (error, value) = value.fold((error, SiteMap::empty()), &mut |site, site_address, (error, value)| {
-                let (error, site_address) = rename_site_address(parameters, error, f, site_address);
-                wmap::add(parameters, error, *site, site_address, &value)
-            });
-            let (error2, map) = QuickNearlyInfImperatif::set(parameters, error.clone(), key, value, map)?;
+            let (error, value) = value.fold(
+                (error, SiteMap::empty()),
+                &mut |site, site_address, (error, value)| {
+                    let (error, site_address) =
+                        rename_site_address(parameters, error, f, site_address);
+                    wmap::add(parameters, error, *site, site_address, &value)
+                },
+            );
+            let (error2, map) =
+                QuickNearlyInfImperatif::set(parameters, error.clone(), key, value, map)?;
             let error = check_point(parameters, error, error2, pos(544), "", Exn::Exit);
             Ok((error, map))
         },
@@ -607,13 +714,27 @@ pub fn rename_rel(
 }
 
 /// `rename_mixture parameters error f mixture`
-pub fn rename_mixture(parameters: &Parameters, error: Errors, f: &mut RenameF<'_>, mixture: &Mixture) -> (Errors, Mixture) {
+pub fn rename_mixture(
+    parameters: &Parameters,
+    error: Errors,
+    f: &mut RenameF<'_>,
+    mixture: &Mixture,
+) -> (Errors, Mixture) {
     let (error, c_mixture) = ck::rename_mixture(parameters, error, f, &mixture.c_mixture);
     let (error, views) = rename_views(parameters, error, f, &mixture.views);
     let (error, bonds) = rename_bonds(parameters, error, f, &mixture.bonds);
     let (error, plus) = rename_rel(parameters, error, f, &mixture.plus);
     let (error, dot) = rename_rel(parameters, error, f, &mixture.dot);
-    (error, Mixture { c_mixture, views, bonds, plus, dot })
+    (
+        error,
+        Mixture {
+            c_mixture,
+            views,
+            bonds,
+            plus,
+            dot,
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -628,12 +749,19 @@ pub fn join_mixture(
     mixture1: &Mixture,
     mixture2: &Mixture,
 ) -> (Errors, Mixture) {
-    let cp = |error: Errors, error2: Errors, line: i64| check_point(parameters, error, error2, pos(line), "", Exn::Exit);
+    let cp = |error: Errors, error2: Errors, line: i64| {
+        check_point(parameters, error, error2, pos(line), "", Exn::Exit)
+    };
     let (error2, mixture1) = rename_mixture(parameters, error.clone(), f, mixture1);
     let error = cp(error, error2, 575);
     let (error2, mixture2) = rename_mixture(parameters, error.clone(), g, mixture2);
     let error = cp(error, error2, 579);
-    let (error2, c_mixture) = ck::join_mixture(parameters, error.clone(), &mixture1.c_mixture, &mixture2.c_mixture);
+    let (error2, c_mixture) = ck::join_mixture(
+        parameters,
+        error.clone(),
+        &mixture1.c_mixture,
+        &mixture2.c_mixture,
+    );
     let error = cp(error, error2, 586);
     let (error2, views) = join_views(parameters, error.clone(), &mixture1.views, &mixture2.views);
     let error = cp(error, error2, 592);
@@ -643,7 +771,16 @@ pub fn join_mixture(
     let error = cp(error, error2, 602);
     let (error2, dot) = join_rel(error.clone(), &mixture1.dot, &mixture2.dot);
     let error = cp(error, error2, 606);
-    (error, Mixture { c_mixture, views, bonds, plus, dot })
+    (
+        error,
+        Mixture {
+            c_mixture,
+            views,
+            bonds,
+            plus,
+            dot,
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -654,7 +791,10 @@ pub fn empty_port(site: CSiteName) -> IntervalPort {
     Port {
         site_name: site,
         site_free: None,
-        site_state: Interval { min: Some(ck::DUMMY_STATE_INDEX), max: Some(ck::DUMMY_STATE_INDEX) },
+        site_state: Interval {
+            min: Some(ck::DUMMY_STATE_INDEX),
+            max: Some(ck::DUMMY_STATE_INDEX),
+        },
         site_position: Loc::dummy(),
     }
 }
@@ -709,10 +849,26 @@ pub fn add_port(
         if new_min == old_min && new_max == old_max {
             (error, port.clone())
         } else {
-            (error, Port { site_state: Interval { min: new_min, max: new_max }, ..port.clone() })
+            (
+                error,
+                Port {
+                    site_state: Interval {
+                        min: new_min,
+                        max: new_max,
+                    },
+                    ..port.clone()
+                },
+            )
         }
     } else {
-        warn(parameters, error, pos(669), "incompatible states", Exn::Exit, empty_port(site))
+        warn(
+            parameters,
+            error,
+            pos(669),
+            "incompatible states",
+            Exn::Exit,
+            empty_port(site),
+        )
     }
 }
 
@@ -735,7 +891,15 @@ pub fn add_agent_interface(
     agent_interface: &Interface<Interval<CState>>,
 ) -> (Errors, Interface<Interval<CState>>) {
     let (error, state) = get_state_port_interval(parameters, error, site, agent_interface);
-    let (error2, agent_interface) = wmap::add_or_overwrite(parameters, error.clone(), site, state, agent_interface);
-    let error = check_point(parameters, error, error2, pos(685), "this agent interface is already used", Exn::Exit);
+    let (error2, agent_interface) =
+        wmap::add_or_overwrite(parameters, error.clone(), site, state, agent_interface);
+    let error = check_point(
+        parameters,
+        error,
+        error2,
+        pos(685),
+        "this agent interface is already used",
+        Exn::Exit,
+    );
     (error, agent_interface)
 }

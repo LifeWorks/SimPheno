@@ -73,12 +73,39 @@ debug-safe|--reset-all --debugging-mode --no-unsafe-mode dangling.ka
 cm-safe|--reset-all --compute-contact-map --no-unsafe-mode dangling.ka
 # analyses that are not ported yet: the Rust KaSa must refuse them
 refuse-default|abc.ka
-refuse-im|--reset-all --compute-influence-map abc.ka
+im|--reset-all --compute-influence-map abc.ka
+refuse-im-high|--reset-all --compute-influence-map --influence-map-accuracy-level High abc.ka
+refuse-im-full|--reset-all --compute-influence-map --influence-map-accuracy-level Full abc.ka
+refuse-bd-inf-high|--reset-all --backdoor-dump-nbr-influences --influence-map-accuracy-level High abc.ka
 refuse-reach|--reset-all --compute-reachability-analysis abc.ka
 refuse-scc|--reset-all --compute-potential-cycles abc.ka
 refuse-cm-high|--reset-all --compute-contact-map --contact-map-accuracy-level High abc.ka
 refuse-sym|--reset-all --compute-symmetries abc.ka
 refuse-sep|--reset-all --compute-separating-transitions abc.ka
 refuse-traces|--reset-all --compute-local-traces abc.ka
-refuse-flow|--reset-all --compute-ODE-flow-of-information abc.ka
+flow-ode|--reset-all --compute-ODE-flow-of-information abc.ka
+flow-ode-dbg|--reset-all --compute-ODE-flow-of-information --debugging-mode abc.ka
+flow-ctmc|--reset-all --compute-stochastic-flow-of-information abc.ka
+flow-ctmc-dbg|--reset-all --compute-stochastic-flow-of-information --debugging-mode abc.ka
 refuse-backdoor|--reset-all --backdoor-dump-nbr-scc abc.ka
+# Phase 8b: influence map formats, accuracies, files, backdoor
+im-html|--reset-all --compute-influence-map --influence-map-format HTML abc.ka
+im-dim|--reset-all --compute-influence-map --influence-map-format DIM abc.ka
+im-gephi|--reset-all --compute-influence-map --influence-map-format GEPHI abc.ka
+im-low|--reset-all --compute-influence-map --influence-map-accuracy-level Low abc.ka
+im-low-dbg|--reset-all --compute-influence-map --influence-map-accuracy-level Low --debugging-mode abc.ka
+im-medium-dbg|--reset-all --compute-influence-map --influence-map-accuracy-level Medium --debugging-mode abc.ka
+im-indirect|--reset-all --compute-influence-map --influence-map-accuracy-level Indirect abc.ka
+im-direct|--reset-all --compute-influence-map --influence-map-accuracy-level Direct abc.ka
+im-file|--reset-all --compute-influence-map --output-influence-map im abc.ka
+im-dir|--reset-all --compute-influence-map --output-influence-map-directory imdir --output-influence-map im.dot abc.ka
+im-cm|--reset-all --compute-influence-map --compute-contact-map abc.ka
+im-noreach|abc.ka --no-compute-reachability-analysis
+im-noreach-dbg|abc.ka --no-compute-reachability-analysis --debugging-mode
+im-eff|--reset-all --compute-influence-map --print-efficiency abc.ka
+bd-inf|--reset-all --backdoor-dump-nbr-influences abc.ka
+bd-inf-low|--reset-all --backdoor-dump-nbr-influences --influence-map-accuracy-level Low abc.ka
+bd-inf-im|--reset-all --backdoor-dump-nbr-influences --compute-influence-map --backdoor-file bd abc.ka
+im-latin1|latin1.ka --no-compute-reachability-analysis
+im-latin1-html|latin1.ka --no-compute-reachability-analysis --influence-map-format HTML
+im-latin1-dim-dbg|latin1.ka --no-compute-reachability-analysis --influence-map-format DIM --debugging-mode

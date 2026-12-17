@@ -2,7 +2,9 @@
 //! functor, as instantiated by export_to_KaSa.ml) that Phase 8a needs:
 //! `init`, `get_gen`, the compilation chain (`get_compilation`,
 //! `get_refined_compil`, `get_prehandler`, `get_c_compilation`,
-//! `get_handler`), `dump_c_compil` and the raw (Low accuracy) contact map.
+//! `get_handler`), `dump_c_compil` and the raw (Low accuracy) contact map;
+//! Phase 8b: the quarks, the influence map at Low and Medium accuracy
+//! (`output_internal_influence_map`) and the flows of information.
 
 use crate::fe;
 use crate::get_option::{get_option, GetOption};
@@ -13,7 +15,13 @@ use kappa_grammar::driver::{self, ParseOutcome, Syntax};
 use kappa_kasa::frontend::cckappa_sig::{Compil, KappaHandler};
 use kappa_kasa::frontend::ckappa_sig::CkCompil;
 use kappa_kasa::public_data::AccuracyLevel;
-use kappa_kasa::remanent_state::{self as rs, Init, InternalContactMap, State};
+use kappa_kasa::flow::ode_fragmentation;
+use kappa_kasa::flow::ode_fragmentation_type::OdeFrag;
+use kappa_kasa::frontend::handler;
+use kappa_kasa::frontend::quark_type::Quarks;
+use kappa_kasa::influence_map::{algebraic_construction, influence_map, print_quarks, quark};
+use kappa_kasa::reachability_analysis::stochastic_classes;
+use kappa_kasa::remanent_state::{self as rs, Init, InternalContactMap, InternalInfluenceMap, State};
 use kappa_logging::loggers::{fprintf, print_newline};
 use kappa_params::exception::warn;
 use kappa_params::exn::Exn;
@@ -62,6 +70,7 @@ struct Gen {
     stack_title: Option<&'static str>,
     do_we_show_title: fn(&Parameters) -> bool,
     log_title: Option<&'static str>,
+    log_main_title: Option<&'static str>,
     log_prefix: Option<&'static str>,
     phase: Option<StepKind>,
 }
@@ -74,6 +83,7 @@ impl Default for Gen {
             stack_title: None,
             do_we_show_title: always,
             log_title: None,
+            log_main_title: None,
             log_prefix: None,
             phase: None,
         }
@@ -113,6 +123,12 @@ fn get_gen<T: Clone>(
         Some(prefix) => rp::set_prefix(&parameters2, prefix),
     };
     let state = State { parameters: parameters2.clone(), ..state };
+    if let Some(title) = g.log_main_title {
+        // printed on the logger of the old parameters, the newline on the
+        // new one's (both are the same logger)
+        fprintf(get_logger(&parameters), "%s", &mut [Arg::s(title)]);
+        print_newline(get_logger(&parameters2));
+    }
     let state = match &g.phase {
         None => state,
         Some(phase) => rs::add_event(phase.clone(), state),
@@ -346,4 +362,213 @@ pub fn output_internal_contact_map_low(state: State) -> Result<State, Fatal> {
         GraphFormat::Html | GraphFormat::Dim => warn(&parameters, error, (FILE, 1619), "", Exn::Exit, ()).0,
     };
     Ok(State { errors: error, ..state })
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8b: quarks, influence map (Low and Medium accuracy), flows
+
+/// `Quark.local_trace` and `Print_quarks.trace` (both `false`)
+const QUARK_LOCAL_TRACE: bool = false;
+const PRINT_QUARKS_TRACE: bool = false;
+
+/// `get_quark_map`
+pub fn get_quark_map(state: State) -> Result<(State, Rc<Quarks>), Fatal> {
+    get_gen(
+        Gen {
+            debug_mode: QUARK_LOCAL_TRACE,
+            stack_title: Some("Quark.quarkify"),
+            log_prefix: Some("Quarks:"),
+            ..Gen::default()
+        },
+        |s| s.quark_map.clone(),
+        |show, state| {
+            let parameters = state.parameters.clone();
+            let error = state.errors.clone();
+            let (state, c_compil) = get_c_compilation(state)?;
+            let (state, handler) = get_handler(state)?;
+            show(&state);
+            let (error, quark_map) = quark::quarkify(&parameters, error, &handler, &c_compil);
+            let error = if get_trace(&parameters) || PRINT_QUARKS_TRACE {
+                print_quarks::print_quarks(&parameters, error, &handler, &quark_map)
+            } else {
+                error
+            };
+            let quark_map = Rc::new(quark_map);
+            Ok((State { errors: error, quark_map: Some(quark_map.clone()), ..state }, quark_map))
+        },
+        None,
+        state,
+    )
+}
+
+fn im_accuracy(parameters: &Parameters) -> AccuracyLevel {
+    use kappa_params::remanent_parameters_sig::AccuracyLevel as A;
+    match rp::get_influence_map_accuracy_level(parameters) {
+        A::None | A::Low => AccuracyLevel::Low,
+        A::Medium => AccuracyLevel::Medium,
+        A::High | A::Full => AccuracyLevel::High,
+    }
+}
+
+fn get_cached_im(level: AccuracyLevel) -> impl Fn(&State) -> Option<Rc<InternalInfluenceMap>> {
+    move |s: &State| s.internal_influence_map.find_option(&level).cloned()
+}
+
+/// `compute_raw_internal_influence_map`
+fn compute_raw_internal_influence_map(show: Show<'_>, state: State) -> Result<(State, Rc<InternalInfluenceMap>), Fatal> {
+    let parameters = state.parameters.clone();
+    let (state, compil) = get_c_compilation(state)?;
+    let (state, quark_map) = get_quark_map(state)?;
+    let (state, handler) = get_handler(state)?;
+    let error = state.errors.clone();
+    let nrules = handler::nrules(&parameters, &error, &handler);
+    let nvars = handler::nvars(&parameters, &error, &handler);
+    let nodes: Vec<i64> = kappa_toolset::misc_sa::list_0_n(nrules + nvars - 1);
+    show(&state);
+    let (error, wake_up_map, inhibition_map) =
+        influence_map::compute_influence_map(&parameters, error, &handler, &quark_map, nrules);
+    let low = (get_trace(&parameters) || PRINT_QUARKS_TRACE)
+        && rp::get_influence_map_accuracy_level(&parameters) == kappa_params::remanent_parameters_sig::AccuracyLevel::Low;
+    let error = if low { print_quarks::print_wake_up_map(&parameters, error, &handler, &compil, &wake_up_map) } else { error };
+    let error =
+        if low { print_quarks::print_inhibition_map(&parameters, error, &handler, &compil, &inhibition_map) } else { error };
+    let im = Rc::new((nodes, wake_up_map, inhibition_map));
+    let internal_influence_map = state.internal_influence_map.add(AccuracyLevel::Low, im.clone());
+    Ok((State { errors: error, internal_influence_map, ..state }, im))
+}
+
+/// `get_raw_internal_influence_map`
+fn get_raw_internal_influence_map(state: State) -> Result<(State, Rc<InternalInfluenceMap>), Fatal> {
+    get_gen(
+        Gen {
+            do_we_show_title: title_only_in_kasa,
+            log_prefix: Some("Influence_map:"),
+            log_main_title: Some("Generating the raw influence map..."),
+            phase: Some(StepKind::InternalInfluenceMap("raw".into())),
+            ..Gen::default()
+        },
+        get_cached_im(AccuracyLevel::Low),
+        compute_raw_internal_influence_map,
+        None,
+        state,
+    )
+}
+
+/// `compute_intermediary_internal_influence_map`. The OCaml function also
+/// runs `compute_pos_of_rules_and_vars` and `convert_influence_map` (the
+/// `Public_data` views of the map, for the API): KaSa never reads them and
+/// their error logs are overwritten by the `error` taken before them
+/// (export.ml lines 409-454), so they have no observable effect and are
+/// not run here (they cannot raise either: every flattened id they
+/// convert is below `nrules + nvars`).
+fn compute_intermediary_internal_influence_map(
+    show: Show<'_>,
+    state: State,
+) -> Result<(State, Rc<InternalInfluenceMap>), Fatal> {
+    let (state, handler) = get_handler(state)?;
+    let (state, compil) = get_c_compilation(state)?;
+    let (state, raw) = get_raw_internal_influence_map(state)?;
+    let parameters = state.parameters.clone();
+    let error = state.errors.clone();
+    show(&state);
+    let (error, wake_up_map) =
+        algebraic_construction::filter_influence(&parameters, error, &handler, &compil, &raw.1, true);
+    let (error, inhibition_map) =
+        algebraic_construction::filter_influence(&parameters, error, &handler, &compil, &raw.2, false);
+    let im = Rc::new((raw.0.clone(), wake_up_map, inhibition_map));
+    let internal_influence_map = state.internal_influence_map.add(AccuracyLevel::Medium, im.clone());
+    let trace = get_trace(&parameters) || PRINT_QUARKS_TRACE;
+    let error = if trace { print_quarks::print_wake_up_map(&parameters, error, &handler, &compil, &im.1) } else { error };
+    let error = if trace { print_quarks::print_inhibition_map(&parameters, error, &handler, &compil, &im.2) } else { error };
+    Ok((State { errors: error, internal_influence_map, ..state }, im))
+}
+
+/// `get_intermediary_internal_influence_map`
+fn get_intermediary_internal_influence_map(state: State) -> Result<(State, Rc<InternalInfluenceMap>), Fatal> {
+    get_gen(
+        Gen {
+            log_prefix: Some("Influence_map:"),
+            log_title: Some("Refining the influence map"),
+            phase: Some(StepKind::InternalInfluenceMap("medium".into())),
+            ..Gen::default()
+        },
+        get_cached_im(AccuracyLevel::Medium),
+        compute_intermediary_internal_influence_map,
+        None,
+        state,
+    )
+}
+
+/// `get_internal_influence_map ~accuracy_level state` (High and Full need
+/// the reachability analysis: Phase 8c; `unported` refuses them first)
+pub fn get_internal_influence_map(level: AccuracyLevel, state: State) -> Result<(State, Rc<InternalInfluenceMap>), Fatal> {
+    match level {
+        AccuracyLevel::Low => get_raw_internal_influence_map(state),
+        AccuracyLevel::Medium => get_intermediary_internal_influence_map(state),
+        AccuracyLevel::High | AccuracyLevel::Full => Err(Fatal::Unported("the influence map at accuracy level High")),
+    }
+}
+
+/// `output_internal_influence_map ~accuracy_level state` (no `?logger`)
+pub fn output_internal_influence_map(level: AccuracyLevel, state: State) -> Result<State, Fatal> {
+    let parameters = state.parameters.clone();
+    let (state, influence_map) = get_internal_influence_map(level, state)?;
+    let (state, c_compil) = get_c_compilation(state)?;
+    let (state, handler) = get_handler(state)?;
+    let error = state.errors.clone();
+    let error = print_quarks::dot_of_influence_map(None, &parameters, error, &handler, &c_compil, &influence_map);
+    Ok(State { errors: error, ..state })
+}
+
+/// the accuracy KaSa.ml asks for (`get_influence_map_accuracy_level`)
+pub fn influence_map_accuracy(parameters: &Parameters) -> AccuracyLevel {
+    im_accuracy(parameters)
+}
+
+/// `get_ctmc_flow`
+pub fn get_ctmc_flow(state: State) -> Result<(State, Rc<stochastic_classes::Flow>), Fatal> {
+    get_gen(
+        Gen {
+            log_prefix: Some("Flow of information in the CTMC semantics:"),
+            log_title: Some("Flow of information in the CTMC semantcs:"),
+            ..Gen::default()
+        },
+        |s| s.ctmc_flow.clone(),
+        |show, state| {
+            let (state, c_compil) = get_c_compilation(state)?;
+            let (state, handler) = get_handler(state)?;
+            show(&state);
+            let parameters = state.parameters.clone();
+            let error = state.errors.clone();
+            let (error, output) = stochastic_classes::stochastic_classes(&parameters, error, &handler, &c_compil);
+            let output = Rc::new(output);
+            Ok((State { errors: error, ctmc_flow: Some(output.clone()), ..state }, output))
+        },
+        None,
+        state,
+    )
+}
+
+/// `get_ode_flow`
+pub fn get_ode_flow(state: State) -> Result<(State, Rc<OdeFrag>), Fatal> {
+    get_gen(
+        Gen {
+            log_prefix: Some("Flow of information in the ODE semantics:"),
+            log_title: Some("Flow of information in the ODE semantcs:"),
+            ..Gen::default()
+        },
+        |s| s.ode_flow.clone(),
+        |show, state| {
+            let (state, c_compil) = get_c_compilation(state)?;
+            let (state, handler) = get_handler(state)?;
+            show(&state);
+            let parameters = state.parameters.clone();
+            let error = state.errors.clone();
+            let (error, output) = ode_fragmentation::scan_rule_set(&parameters, error, &handler, &c_compil);
+            let output = Rc::new(output);
+            Ok((State { errors: error, ode_flow: Some(output.clone()), ..state }, output))
+        },
+        None,
+        state,
+    )
 }

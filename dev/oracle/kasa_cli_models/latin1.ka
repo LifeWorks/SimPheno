@@ -1,0 +1,5 @@
+%agent: A(x{u p})
+%var: 'vé' |A(x{p})|
+'régle' A(x{u}) -> A(x{p}) @ 1
+A(x{p}) -> A(x{u}) @ 'vé'
+%init: 10 A()

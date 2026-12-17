@@ -95,3 +95,11 @@
  (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa_grammar kappa_cli kappa_logging kappa_parameters kappa_errors kappa_kasa_kastor_toolset kappa_kasa_type_interface kappa_kasa_frontend)
  (flags
   (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_terms -open Kappa_grammar -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_kasa_kastor_toolset -open Kappa_kasa_type_interface -open Kappa_kasa_frontend)))
+
+; Phase 8b: quarks, influence maps, flow of information (oracle_kasa_influence.ml header).
+(executable
+ (name oracle_kasa_influence)
+ (modules oracle_kasa_influence)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa_grammar kappa_cli kappa_logging kappa_parameters kappa_errors kappa_kasa_kastor_toolset kappa_kasa_type_interface kappa_kasa_frontend kappa_kasa_remanent_state kappa_influence_map kappa_flow_analysis kappa_reachability)
+ (flags
+  (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_terms -open Kappa_grammar -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_kasa_kastor_toolset -open Kappa_kasa_type_interface -open Kappa_kasa_frontend -open Kappa_kasa_remanent_state -open Kappa_influence_map -open Kappa_flow_analysis -open Kappa_reachability)))

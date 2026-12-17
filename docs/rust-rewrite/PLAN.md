@@ -1228,7 +1228,7 @@ the long link_passing traces: +1% on lp3 3 000, equal on lp3 4 000, and
 +9% to +21% with `--strong` alone on link_passing_strong1 4 000 (1.70 GB
 vs 1.40-1.56 GB, job 311814).
 
-#### Phase 8: KaSa — in progress (started 2026-12-16)
+#### Phase 8: KaSa — in progress (started 2026-12-16; 8a, 8b done)
 Sub-phases, in the dependency order of `core/KaSa_rep/*/dune` (each keeps
 every earlier gate green). Every KaSa integration kind runs the default
 analyses, and the defaults include the influence map (Direct = Medium,
@@ -1261,13 +1261,24 @@ the OCaml `KaSa` for the KaSa kinds.
   `--debugging-mode`, both syntaxes), and on a CLI case list (help,
   option errors, `--version`, `--reset-all`, missing files); clippy 0
   warnings, `cargo test --release`, the Phase 7 gates.
-- **8b, influence map and flow** (`frontend/quark_type`, `influence_map/`
-  (quarks, Low / Medium accuracy, local / bidirectional views, DOT / HTML
-  / DIM output), `flow/` (site dependencies), `classical_graphs` parts
-  used by them). Gates: oracle dumps of quarks and influence maps;
-  binary identical with `--no-compute-reachability-analysis` on the
-  integration commands, examples and fuzz models (contact map + influence
-  map, every format).
+- **8b, influence map and flow** (`frontend/quark_type`,
+  `frontend/influence_labels`, `influence_map/` (quarks, Low / Medium
+  accuracy, local / bidirectional views, DOT / HTML / DIM output; not
+  `filter_influence_high`, which needs the reachability analysis: 8c),
+  `flow/` (site dependencies, the ODE flow of information), and, refined
+  at the start of 8b from the real dependencies,
+  `reachability_analysis/stochastic_classes.ml` (the CTMC flow of
+  information: it needs only the frontend and `Site_union_find`, not the
+  abstract domains), the `Handler` printers they use, the `Export` glue
+  (`get_quark_map`, raw / intermediary influence maps, `get_ode_flow`,
+  `get_ctmc_flow`, the `--backdoor-dump-nbr-influences` count) and
+  `Remanent_parameters.open_influence_map_file`; `classical_graphs` was
+  ported in Phase 7 (`kappa-logging` graph loggers, Matrix included).
+  Gates: oracle dumps of quarks and influence maps
+  (`oracle_kasa_influence.ml`); binary identical with
+  `--no-compute-reachability-analysis` on the integration commands,
+  examples and fuzz models (contact map + influence map, every format,
+  both flows).
 - **8c, reachability** (`mvbdu`, `numerical_domains`, `reachability/`
   with every domain, `backend`, `kasa site_graphs`, `remanent_state` in
   full, High accuracy contact / influence maps, potential cycles and SCC,
@@ -1331,3 +1342,65 @@ User decisions 2026-12-16: the parser memory gap on big models (kappa-grammar AS
   Open: Rust uses more memory on big models. The extra is the
   kappa-grammar AST from Phase 1 (`Site` 256 bytes, `Loc` 80 bytes);
   the n_phos peak is 83 MB of heap, all of it during parsing.
+
+#### Phase 8b: influence map and flow — done (2026-12-17)
+Coordinator rerun of gates.sh: job 313684, all green. The n_phos_sites_10 time gap (0.33 s vs 0.29 s) is the parser's (identical with the influence map off, 8a job 313456): folded into the deferred shared-AST redesign after Phase 8, with the parser memory gap.
+
+
+- **Ported:** in `kappa-kasa`: `frontend/influence_labels` and
+  `frontend/quark_type`; `influence_map/` (`quark`, `print_quarks` (DOT,
+  HTML, DIM, GEPHI and the text maps), `influence_map` (Low),
+  `algebraic_construction` (Medium; `filter_influence_high` stays for 8c),
+  `bidirectional_influence_map`, `local_influence_map`); `flow/`
+  (`ode_fragmentation_type`, `ode_fragmentation`, its printer);
+  `reachability_analysis/stochastic_classes` (CTMC flow); the `Handler`
+  printers they use (`print_rule_*`, `print_var_*`, `print_labels`, the
+  influence-node helpers) and the `Public_data` influence-map types; in
+  `kasa`, the `Export` glue (`get_quark_map`, raw / intermediary influence
+  maps, `output_internal_influence_map`, `get_ode_flow`, `get_ctmc_flow`)
+  and `--backdoor-dump-nbr-influences`. About 4.6k new lines in
+  `kappa-kasa`. `classical_graphs` was already in `kappa-logging` (Phase 7).
+  Export's `compute_pos_of_rules_and_vars` / `convert_influence_map` are
+  not run: their error logs are overwritten (export.ml 409-454) and they
+  cannot raise, so they are not observable.
+- **Refusals lifted:** the influence map at Low / Medium (also
+  `indirect` / `direct`), both flows of information, the influence-count
+  backdoor. Still refused (8c): the influence map at High / Full
+  (`realisable`, `realizable`), the backdoor at High, reachability, High
+  contact map, cycles, symmetries, polymers.
+- **Oracles and tests:** `dev/oracle/oracle_kasa_influence.ml` (stages
+  frontend, quarks, low, medium, bidirectional, local, ode_flow,
+  ctmc_flow; variants DOT, trace, HTML, DIM, full definitions),
+  `kappa-kasa/tests/oracle_influence.rs`, `kasa_influence_oracle.sh`;
+  `kasa_compare.py` now runs with `--no-compute-reachability-analysis`
+  and extra option sets (html, dim, Low, Low + debugging, flows,
+  flows + debugging, backdoor); 26 new CLI cases (104 in all), including
+  Latin-1 rule and variable labels (`kasa_cli_models/latin1.ka`).
+- **Gates (job 313644, batch, 48 cores, all green):** release build;
+  clippy 0 warnings; `cargo test --release` green; integration 159/159
+  (also with `KaSa` listed); KaSa CLI 104/104; frontend oracle 1512 +
+  12000 runs, 0 failures; influence oracle corpus 1890 runs + 15000 fuzz
+  runs (3000 models x 5 variants), 0 failures; `kasa_compare` (8b flags)
+  integration 122 SAME + 35 UNPORTED (all 8c), examples 1562, CLI 59,
+  kafuzz 9000, 0 DIFF; `kasa_compare` with the 8a flags integration 125
+  SAME + 32 UNPORTED, CLI 59, 0 DIFF; mixed 45/45; lockstep 57/57;
+  interactive 124/124; agents all green. Earlier runs: 313485, 313487,
+  313523, 313533-313537, 313539-313542 (module oracles, 0 failures over
+  ~37k runs), 313558 (CLI + `kasa_compare` 10779 cases, 0 DIFF).
+- **Upstream bugs reproduced:** UB-103..110. Deviations: none.
+- **Shared-crate edits:** `kappa-params` (`open_influence_map_file`,
+  rule / variable / wake-up / inhibition shape and colour getters,
+  `get_do_ode_flow_of_information`, `get_do_stochastic_flow_of_information`);
+  `kasa/Cargo.toml` depends on `kappa-toolset`.
+- **Performance (job 313571, 3 runs, time / max RSS, Rust vs OCaml):**
+  | model, mode | OCaml | Rust |
+  |---|---|---|
+  | big_1 `-syntax 3`, default IM | 2.33 s / 420 MB | 2.29 s / 587 MB |
+  | big_1, no IM | 2.33 s / 420 MB | 2.29 s / 587 MB |
+  | n_phos_sites_10 | 0.29 s / 66 MB | 0.33 s / 117 MB |
+  | obs_pheromone_peak_ensemble2, default | 0.11 s / 27 MB | 0.10 s / 28 MB |
+  | NTactivationTGF, default | 0.13 s / 17 MB | 0.10 s / 14 MB |
+  | NTactivationTGF, flows | 0.17 s / 18 MB | 0.10 s / 14 MB |
+  The influence map's own memory: NTactivationTGF +6.1 MB (OCaml +5.6),
+  obs_pheromone +1.0 MB (OCaml +2.5); the big-model gap is the deferred
+  parser/AST gap from 8a (identical with the influence map off).

@@ -17,21 +17,26 @@ of profiling.html (timings) is not compared, only its existence.
 Case sources (--sources, default all four):
   integration  every "${KAPPABIN}"KaSa command of tests/integration/*/*/README,
                run in a copy of its test directory (symlinks), with
-               --no-compute-influence-map --no-compute-reachability-analysis
-               appended (Phase 8a: what the Rust KaSa ports)
+               --no-compute-reachability-analysis appended (Phase 8b: what
+               the Rust KaSa ports; 8a appended --no-compute-influence-map too)
   examples     every examples/**/*.ka (syntax 4, or 3 when OCaml says the
                file does not parse in 4), option sets: default, --debugging-mode,
-               --contact-map-format GEPHI, --no-unsafe-mode (all with the two
-               --no flags)
+               --contact-map-format GEPHI, --no-unsafe-mode, the influence
+               map in HTML and DIM, at accuracy Low, --debugging-mode at
+               accuracy Low, the ODE and stochastic flows of information
+               (with and without --debugging-mode), and
+               --backdoor-dump-nbr-influences (all with the --no flags)
   cli          help, version, option errors, --reset-all, missing and
                malformed files
   fuzz         the model sets of --models FILE (lines "SYNTAX<TAB>FILES",
                see kasa_fuzz_models.py / kasa_models.py) and of --fuzz
                SEED0:N (generated into DIR/fuzz-models), option sets:
-               default and --debugging-mode (+ the two --no flags)
---extra-flags replaces the two --no flags appended to every case
-(e.g. --extra-flags=--no-compute-reachability-analysis once the influence
-map is ported, --extra-flags= for everything).
+               default and --debugging-mode, plus one of the examples'
+               extra sets in turn (model i gets extra set i mod k)
+--extra-flags replaces the --no flags appended to every case
+(default --no-compute-reachability-analysis; the Phase 8a runs used
+"--no-compute-influence-map --no-compute-reachability-analysis",
+--extra-flags= for everything).
 
 A Rust run that says "KaSa (Rust): ... is not ported yet" is UNPORTED: a
 failure, except for integration cases (unported options there, e.g.
@@ -56,7 +61,7 @@ import tempfile
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 INTEG = os.path.join(REPO, "tests", "integration")
-NOFLAGS = ["--no-compute-influence-map", "--no-compute-reachability-analysis"]
+NOFLAGS = ["--no-compute-reachability-analysis"]
 UNPORTED = b"is not ported yet"
 
 LAUNCH_RE = re.compile(rb"^.*Analysis launched at .*$\n?", re.M)
@@ -100,17 +105,29 @@ def integration_cases(extra):
     return cases
 
 
-def option_sets(src):
+EXTRA_SETS = [
+    ("html", ["--influence-map-format", "HTML"]),
+    ("dim", ["--influence-map-format", "DIM"]),
+    ("imlow", ["--influence-map-accuracy-level", "Low"]),
+    ("dbglow", ["--debugging-mode", "--influence-map-accuracy-level", "Low"]),
+    ("flow", ["--compute-ODE-flow-of-information", "--compute-stochastic-flow-of-information"]),
+    ("dbgflow", ["--debugging-mode", "--compute-ODE-flow-of-information",
+                 "--compute-stochastic-flow-of-information"]),
+    ("bdinf", ["--backdoor-dump-nbr-influences"]),
+]
+
+
+def option_sets(src, i=0):
     if src == "examples":
         return [("def", []), ("dbg", ["--debugging-mode"]), ("gephi", ["--contact-map-format", "GEPHI"]),
-                ("safe", ["--no-unsafe-mode"])]
-    return [("def", []), ("dbg", ["--debugging-mode"])]
+                ("safe", ["--no-unsafe-mode"])] + EXTRA_SETS
+    return [("def", []), ("dbg", ["--debugging-mode"]), EXTRA_SETS[i % len(EXTRA_SETS)]]
 
 
 def model_cases(src, sets, extra):
     cases = []
     for i, (syn, files) in enumerate(sets):
-        for name, opts in option_sets(src):
+        for name, opts in option_sets(src, i):
             cases.append({"id": "%s-%05d-%s" % (src, i, name), "src": src,
                           "args": files + ["-syntax", syn] + opts + extra, "cwd": None,
                           "files": files, "syntax": syn})
@@ -143,6 +160,28 @@ def cli_cases(scratch, extra):
         [abc, "-syntax", "3"] + extra, [abc, abc] + extra, [abc, "--print-efficiency"] + extra,
         [abc, "--debugging-mode", "--no-unsafe-mode"] + extra,
         ["--version", abc], ["-h", abc],
+        # Phase 8b: influence map and flow options
+        [abc, "--influence-map-format", "HTML"] + extra, [abc, "--influence-map-format", "DIM"] + extra,
+        [abc, "--influence-map-format", "GEPHI"] + extra,
+        [abc, "--influence-map-accuracy-level", "Low"] + extra,
+        [abc, "--influence-map-accuracy-level", "Medium"] + extra,
+        [abc, "--influence-map-accuracy-level", "Indirect"] + extra,
+        [abc, "--output-influence-map", "im"] + extra,
+        [abc, "--output-influence-map-directory", "imdir", "--output-influence-map", "im.dot"] + extra,
+        [abc, "--output-directory", "out4", "--output-influence-map", "im"] + extra,
+        [abc, "--no-compute-contact-map", "--influence-map-format", "HTML"] + extra,
+        [abc, "--compute-ODE-flow-of-information"] + extra,
+        [abc, "--compute-stochastic-flow-of-information", "--debugging-mode"] + extra,
+        [abc, "--backdoor-dump-nbr-influences"] + extra,
+        [abc, "--backdoor-dump-nbr-influences", "--backdoor-file", "bd.txt"] + extra,
+        [abc, "--backdoor-dump-nbr-influences", "--influence-map-accuracy-level", "Low",
+         "--backdoor-dump-nbr-rules"] + extra,
+        [abc, "--debugging-mode", "--print-efficiency"] + extra,
+        [dangling, "--influence-map-format", "DIM"] + extra,
+        [dangling, "--debugging-mode", "--influence-map-accuracy-level", "Low"] + extra,
+        ["--reset-all", "--compute-influence-map", abc],
+        ["--reset-all", "--compute-influence-map", "--influence-map-format", "HTML", abc],
+        ["--reset-all", "--compute-ODE-flow-of-information", "--debugging-mode", abc],
     ]
     return [{"id": "cli-%03d" % i, "src": "cli", "args": a, "cwd": None} for i, a in enumerate(l)]
 

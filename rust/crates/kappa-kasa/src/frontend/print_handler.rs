@@ -3,7 +3,10 @@
 //! in dot and gexf.
 
 use super::cckappa_sig::KappaHandler;
-use super::ckappa_sig::{get_agent_color, get_agent_shape, AgentDic, CBindingState, SiteDic, SiteType, StateDic, StateP, DUMMY_SITE_NAME};
+use super::ckappa_sig::{
+    get_agent_color, get_agent_shape, AgentDic, CBindingState, SiteDic, SiteType, StateDic, StateP,
+    DUMMY_SITE_NAME,
+};
 use super::handler;
 use crate::ok;
 use kappa_logging::graph_loggers::{dot_color_encoding, shape_in_dot};
@@ -13,7 +16,9 @@ use kappa_params::exception::{raise, warn};
 use kappa_params::exception_without_parameter::Errors;
 use kappa_params::exn::Exn;
 use kappa_params::headers;
-use kappa_params::remanent_parameters::{get_contact_map, get_logger, get_prefix, open_contact_map_file, set_logger, update_prefix};
+use kappa_params::remanent_parameters::{
+    get_contact_map, get_logger, get_prefix, open_contact_map_file, set_logger, update_prefix,
+};
 use kappa_params::remanent_parameters_sig::Parameters;
 use kappa_toolset::int_storage::{
     NearlyInfImperatif, NearlyInfIntIntIntStorageImperatifImperatifImperatif,
@@ -82,7 +87,13 @@ pub fn print_handler(parameters: &Parameters, error: Errors, handler: &KappaHand
         error,
         &mut |_parameters, error, i, agent_name, _, _| {
             let logger = get_logger(&parameters_agent);
-            lfprintf!(logger, "%sagent_type:%s:%s", get_prefix(&parameters_agent), i.to_string().as_str(), agent_name.as_str());
+            lfprintf!(
+                logger,
+                "%sagent_type:%s:%s",
+                get_prefix(&parameters_agent),
+                i.to_string().as_str(),
+                agent_name.as_str()
+            );
             print_newline(logger);
             error
         },
@@ -164,7 +175,12 @@ fn contact_map_parameters(loggers: Option<&Logger>, parameters: &Parameters) -> 
 ///
 /// (the errors of the agent and dual iterations are dropped, as in OCaml:
 /// the result is `error`)
-pub fn dot_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
+pub fn dot_of_contact_map(
+    loggers: Option<&Logger>,
+    parameters: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+) -> Errors {
     let parameters_dot = contact_map_parameters(loggers, parameters);
     let logger = get_logger(&parameters_dot).clone();
     for x in headers::head(&parameters_dot) {
@@ -182,9 +198,24 @@ pub fn dot_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, err
         &mut |parameters_dot, error, i, agent_name, _, _| {
             let logger = get_logger(parameters_dot).clone();
             lfprintf!(&logger, "subgraph cluster%s {\n", i.to_string().as_str());
-            let (error, site_dic) = misc_sa::unsome(ok(NearlyInfImperatif::get(parameters_dot, error, i, &handler.sites)), |error| {
-                warn(parameters_dot, error, pos(233), "", Exn::Exit, SiteDic::init())
-            });
+            let (error, site_dic) = misc_sa::unsome(
+                ok(NearlyInfImperatif::get(
+                    parameters_dot,
+                    error,
+                    i,
+                    &handler.sites,
+                )),
+                |error| {
+                    warn(
+                        parameters_dot,
+                        error,
+                        pos(233),
+                        "",
+                        Exn::Exit,
+                        SiteDic::init(),
+                    )
+                },
+            );
             let error = SiteDic::iter(
                 parameters_dot,
                 error,
@@ -241,7 +272,11 @@ pub fn dot_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, err
             );
             let (error, n_sites) = SiteDic::last_entry(parameters_dot, error, &site_dic);
             if n_sites < DUMMY_SITE_NAME {
-                lfprintf!(&logger, "   %s.0 [shape = plaintext label = \"\"]", i.to_string().as_str());
+                lfprintf!(
+                    &logger,
+                    "   %s.0 [shape = plaintext label = \"\"]",
+                    i.to_string().as_str()
+                );
                 print_newline(&logger);
             }
             let color = get_agent_color(n_sites, parameters_dot);
@@ -301,7 +336,12 @@ pub fn print_list_of_lines(parameters: &Parameters, list: &[&str]) {
 /// Upstream bug reproduced (UB-90): the edges from an agent to its sites
 /// use the agent number (`string_of_agent_name` of the dictionary key) as
 /// agent name, while the nodes use the agent name.
-pub fn gexf_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
+pub fn gexf_of_contact_map(
+    loggers: Option<&Logger>,
+    parameters: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+) -> Errors {
     let parameters_gexf = contact_map_parameters(loggers, parameters);
     print_list_of_lines(
         &parameters_gexf,
@@ -332,9 +372,24 @@ pub fn gexf_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, er
                     "     </node>",
                 ],
             );
-            let (error, site_dic) = misc_sa::unsome(ok(NearlyInfImperatif::get(parameters_gexf, error, i, &handler.sites)), |error| {
-                warn(parameters_gexf, error, pos(438), "", Exn::Exit, SiteDic::init())
-            });
+            let (error, site_dic) = misc_sa::unsome(
+                ok(NearlyInfImperatif::get(
+                    parameters_gexf,
+                    error,
+                    i,
+                    &handler.sites,
+                )),
+                |error| {
+                    warn(
+                        parameters_gexf,
+                        error,
+                        pos(438),
+                        "",
+                        Exn::Exit,
+                        SiteDic::init(),
+                    )
+                },
+            );
             SiteDic::iter(
                 parameters_gexf,
                 error,
@@ -365,10 +420,24 @@ pub fn gexf_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, er
     let (error, counter) = AgentDic::fold(
         &mut |_, _, agent_name, (error, counter): (Errors, i64)| {
             let string_name = agent_name.to_string();
-            let (error, site_dic) =
-                misc_sa::unsome(ok(NearlyInfImperatif::get(&parameters_gexf, error, agent_name, &handler.sites)), |error| {
-                    warn(&parameters_gexf, error, pos(478), "", Exn::Exit, SiteDic::init())
-                });
+            let (error, site_dic) = misc_sa::unsome(
+                ok(NearlyInfImperatif::get(
+                    &parameters_gexf,
+                    error,
+                    agent_name,
+                    &handler.sites,
+                )),
+                |error| {
+                    warn(
+                        &parameters_gexf,
+                        error,
+                        pos(478),
+                        "",
+                        Exn::Exit,
+                        SiteDic::init(),
+                    )
+                },
+            );
             SiteDic::fold(
                 &mut |j, _, _, (error, counter): (Errors, i64)| match j {
                     SiteType::Counter(_) | SiteType::Internal(_) => (error, counter),
@@ -406,9 +475,14 @@ pub fn gexf_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, er
                 );
                 let (error, site) = handler::translate_site(parameters_gexf, error, handler, i, j);
                 let (error, site_name) = match site {
-                    SiteType::Internal(_) | SiteType::Counter(_) => {
-                        warn(parameters_gexf, error, pos(518), "", Exn::Exit, String::new())
-                    }
+                    SiteType::Internal(_) | SiteType::Counter(_) => warn(
+                        parameters_gexf,
+                        error,
+                        pos(518),
+                        "",
+                        Exn::Exit,
+                        String::new(),
+                    ),
                     SiteType::Binding(site_name) => (error, site_name),
                 };
                 let (error, agent_name2) = handler::translate_agent_gen(
@@ -420,11 +494,17 @@ pub fn gexf_of_contact_map(loggers: Option<&Logger>, parameters: &Parameters, er
                     handler,
                     i2,
                 );
-                let (error, site2) = handler::translate_site(parameters_gexf, error, handler, i2, j2);
+                let (error, site2) =
+                    handler::translate_site(parameters_gexf, error, handler, i2, j2);
                 let (error, site_name2) = match site2 {
-                    SiteType::Internal(_) | SiteType::Counter(_) => {
-                        warn(parameters_gexf, error, pos(532), "", Exn::Exit, String::new())
-                    }
+                    SiteType::Internal(_) | SiteType::Counter(_) => warn(
+                        parameters_gexf,
+                        error,
+                        pos(532),
+                        "",
+                        Exn::Exit,
+                        String::new(),
+                    ),
                     SiteType::Binding(site_name) => (error, site_name),
                 };
                 print_list_of_lines(

@@ -13,10 +13,17 @@
 //!   function arguments right to left: the ports keep that order wherever
 //!   it is observable (logs, warnings, dictionary allocations).
 
-#![allow(clippy::type_complexity, clippy::only_used_in_recursion, clippy::too_many_arguments)]
+#![allow(
+    clippy::type_complexity,
+    clippy::only_used_in_recursion,
+    clippy::too_many_arguments
+)]
 
+pub mod flow;
 pub mod frontend;
+pub mod influence_map;
 pub mod public_data;
+pub mod reachability_analysis;
 pub mod remanent_state;
 
 use kappa_params::exn::Exn;

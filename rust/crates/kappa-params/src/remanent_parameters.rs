@@ -578,6 +578,16 @@ pub fn get_do_reachability_analysis(p: &Parameters) -> bool {
     p.marshalisable_parameters.do_reachability_analysis || get_compute_local_traces(p)
 }
 
+/// `get_do_ODE_flow_of_information`
+pub fn get_do_ode_flow_of_information(p: &Parameters) -> bool {
+    p.marshalisable_parameters.do_ode_flow_of_information
+}
+
+/// `get_do_stochastic_flow_of_information`
+pub fn get_do_stochastic_flow_of_information(p: &Parameters) -> bool {
+    p.marshalisable_parameters.do_stochastic_flow_of_information
+}
+
 // ---- setters (new records, as OCaml's `{ p with ... }`) ----
 
 fn upgrade(p: &Parameters, f: impl FnOnce(&mut MarshalisableParameters)) -> Parameters {
@@ -766,6 +776,58 @@ pub fn open_contact_map_file(parameters: &Parameters) -> Result<Parameters, Exn>
         (Some(a), Some(d), ext) => open_out(&format!("{d}{a}"), ext)?,
     };
     Ok(set_logger(parameters, loggers::open_logger_from_channel(None, &channel)))
+}
+
+/// `get_rule_shape`
+pub fn get_rule_shape(p: &Parameters) -> kappa_logging::graph_loggers_sig::Shape {
+    get_influence_map(p).rule_shape
+}
+/// `get_rule_color`
+pub fn get_rule_color(p: &Parameters) -> kappa_logging::graph_loggers_sig::Color {
+    get_influence_map(p).rule_color
+}
+/// `get_variable_shape`
+pub fn get_variable_shape(p: &Parameters) -> kappa_logging::graph_loggers_sig::Shape {
+    get_influence_map(p).variable_shape
+}
+/// `get_variable_color`
+pub fn get_variable_color(p: &Parameters) -> kappa_logging::graph_loggers_sig::Color {
+    get_influence_map(p).variable_color
+}
+/// `get_wake_up_color`
+pub fn get_wake_up_color(p: &Parameters) -> kappa_logging::graph_loggers_sig::Color {
+    get_influence_map(p).wake_up_color
+}
+/// `get_inhibition_color`
+pub fn get_inhibition_color(p: &Parameters) -> kappa_logging::graph_loggers_sig::Color {
+    get_influence_map(p).inhibition_color
+}
+/// `get_wake_up_arrow`
+pub fn get_wake_up_arrow(p: &Parameters) -> kappa_logging::graph_loggers_sig::Headkind {
+    get_influence_map(p).wake_up_arrow
+}
+/// `get_inhibition_arrow`
+pub fn get_inhibition_arrow(p: &Parameters) -> kappa_logging::graph_loggers_sig::Headkind {
+    get_influence_map(p).inhibition_arrow
+}
+
+/// `open_influence_map_file parameters` (`Err`: the `Sys_error` of
+/// `open_out`): a logger in the mode of the format (DOT, HTML_Graph,
+/// Matrix, GEPHI)
+pub fn open_influence_map_file(parameters: &Parameters) -> Result<Parameters, Exn> {
+    let im = get_influence_map(parameters);
+    let channel = match (&im.im_file, &im.im_directory, ext_format(im.im_format)) {
+        (None, _, _) => OutChannel::stdout(),
+        (Some(a), None, ext) => open_out(a, ext)?,
+        (Some(a), Some(d), ext) => open_out(&format!("{d}{a}"), ext)?,
+    };
+    let mode = match im.im_format {
+        GraphFormat::Dot => Encoding::Dot,
+        GraphFormat::Html => Encoding::HtmlGraph,
+        GraphFormat::Dim => Encoding::Matrix,
+        GraphFormat::Gephi => Encoding::Gephi,
+    };
+    Ok(set_logger(parameters, loggers::open_logger_from_channel(Some(mode), &channel)))
 }
 
 /// `persistent_mode`

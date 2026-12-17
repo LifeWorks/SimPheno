@@ -121,6 +121,14 @@ input, a latent bug, or a performance issue.
 | UB-100 | Low (latent) | `Preprocess.translate_view` | The dead (undeclared) states of a view are computed and discarded |
 | UB-101 | Low (latent) | `Preprocess.set_released_sites` | An lhs-only site resets the released-site set to its initial value |
 | UB-102 | Low | `Print_cckappa.print_removed_counters` | A removed counter's missing upper bound is printed with the minus-infinity symbol |
+| UB-103 | Low (latent) | `Quark.clean_bound_modif` | A side-effect label `l` is mapped to agent `1 - l` instead of `-1 - l` |
+| UB-104 | Low | `Quark.scan_rule` | The lhs bound-site tests and dead agents/sites/states are computed but not stored in the record (`dead_agent` stays empty) |
+| UB-105 | Low | `Quark.scan_var` | Only a variable that is a bare `|mixture|` is scanned, and only positively |
+| UB-106 | Low (latent) | `Algebraic_construction.filter_influence` | `get_var` returns the initial error log, dropping errors logged for earlier pairs |
+| UB-107 | Low | `Algebraic_construction.check` | The local exception `False` escapes on unknown agents and stops KaSa |
+| UB-108 | Low | `Algebraic_construction.check_interface` | For two dead agents the result of `deal_with` is ignored |
+| UB-109 | Low | `Local_influence_map.visit` | Backward negative influences are explored with the forward distance |
+| UB-110 | Low (latent) | `Ode_fragmentation` / `Stochastic_classes` | The flow traces drop the error log of their prints |
 
 ---
 
@@ -1053,6 +1061,62 @@ input, a latent bug, or a performance issue.
 - **OCaml:** core/KaSa_rep/frontend/print_cckappa.ml lines 758-760.
 - **Rust:** reproduced (`kappa_kasa::frontend::print_cckappa`, `print_removed_counters`).
 - **Fix:** `get_plus_infinity_symbol` for `max = None`.
+
+## UB-103: `Quark.clean_bound_modif` maps a side-effect label to agent `1 - l` (Low, latent)
+
+- **Symptom:** `agent_id_of_label` turns a side-effect label `l < 0` (the label `-1 - i` of agent `i`) into `1 - l` (= `i + 2`) instead of `-1 - l` (= `i`), so the common-prefix filter misclassifies the half-bond-breaking entries of the agents `prefix - 2` and `prefix - 1`. Latent: the filtered sets are only subtracted from the other set, and the "plus" set only holds direct (non-negative) labels, so the misclassified entries can never match.
+- **OCaml:** core/KaSa_rep/influence_map/quark.ml lines 577-585 (`clean_bound_modif`).
+- **Rust:** reproduced (`kappa_kasa::influence_map::quark::clean_bound_modif`). Pinned by the 8b influence oracle (`quarks` and `low` stages).
+- **Fix:** `-1 - l`.
+
+## UB-104: `Quark.scan_rule` drops the lhs bound-site tests and the dead agents/sites/states tested by rules (Low)
+
+- **Symptom:** the lhs fold computes `site_bound_test`, `dead_agents`, `dead_sites` and `dead_states` but binds them to `_site_bound_test`, `_dead_agents`, `_dead_sites`, `_dead_states`, and the returned record keeps the values from before the rule. The imperative storages (`site_test_bound`, `dead_sites`, `dead_states`) still receive the updates, which are made in place on shared arrays; the persistent `dead_agent` string map does not, so `dead_agent` is always empty and the `dead_agent**:` section of the quark dump (`--debugging-mode`) never prints anything.
+- **OCaml:** core/KaSa_rep/influence_map/quark.ml lines 909-1100 (`scan_rule`, the lhs fold and the final record).
+- **Rust:** reproduced, including the in-place updates (`kappa_kasa::influence_map::quark::scan_rule`; Rc-shared imperative storages). Pinned by the 8b influence oracle (`quarks` stage, trace variant).
+- **Fix:** bind the fold results and store them in the record.
+
+## UB-105: `Quark.scan_var` only scans a variable that is a bare Kappa instance, positively (Low)
+
+- **Symptom:** a variable contributes quarks only when its whole expression is `|mixture|` (`KAPPA_INSTANCE` at the root): a mixture under an arithmetic operator (`2 * |A()|`, `|A()| + |B()|`) is ignored. `scan_mixture_in_var` is only called with `true`, so the `agent_var_minus`/`site_var_minus`/`site_bound_var_minus`/`dead_*_minus`-from-variables quarks stay empty and the `agent_var--**:`/`site_vars--**:` sections never print. Possibly intended as a simplification; recorded because the influence map then lacks the edges to such variables.
+- **OCaml:** core/KaSa_rep/influence_map/quark.ml lines 828-855 (`scan_var`, marked "to do").
+- **Rust:** reproduced (`kappa_kasa::influence_map::quark::scan_var`). Pinned by the 8b influence oracle (`quarks`, `low`).
+- **Fix:** fold over the expression's Kappa instances (with the sign of their contribution).
+
+## UB-106: `Algebraic_construction.filter_influence` drops the error log on variables (Low, latent)
+
+- **Symptom:** the local `get_var` closes over the `error` argument of `filter_influence` and returns it (with the "Composite observable" warning when the variable is not a bare Kappa instance), so every influence towards a variable resets the error log to the one `filter_influence` was called with: the errors logged for the previous pairs of the fold are lost.
+- **OCaml:** core/KaSa_rep/influence_map/algebraic_construction.ml lines 295-307 (`get_var`) and 377 (its use); same pattern in `filter_influence_high` (line 411).
+- **Rust:** reproduced (`kappa_kasa::influence_map::algebraic_construction::filter_influence`). Pinned by the 8b influence oracle (`medium` stage, error log).
+- **Fix:** pass the current `error` to `get_var`.
+
+## UB-107: `Algebraic_construction.check` lets `False` escape on unknown agents (Low)
+
+- **Symptom:** `check_interface` raises the local exception `False` for an `Unknown_agent` on either side (and for a dead agent when `allow_dead_agent` is false), outside of the `try ... with False` of `deal_with`: the exception escapes `check`, `filter_influence` and the Medium influence map, and KaSa stops with `Kappa_influence_map.Algebraic_construction.False(_)` instead of discarding the influence.
+- **OCaml:** core/KaSa_rep/influence_map/algebraic_construction.ml lines 160-260 (`check_interface`).
+- **Rust:** reproduced (the exception is raised as `Exn::Other("Kappa_influence_map.Algebraic_construction.False(_)")`). Pinned by the 8b influence oracle (`medium` stage, rules with unknown agents).
+- **Fix:** return `(false, ...)` (or catch `False` in `check`).
+
+## UB-108: `Algebraic_construction.check_interface` ignores the result for two dead agents (Low)
+
+- **Symptom:** when both agents are `Dead_agent`, the boolean returned by `deal_with` is bound to `_bool` and `true` is returned: incompatible interfaces or bonds of two dead agents never cut the influence (the injections of a failed `deal_with`, i.e. the old ones, are kept).
+- **OCaml:** core/KaSa_rep/influence_map/algebraic_construction.ml lines 181-208.
+- **Rust:** reproduced (`check_interface`). Pinned by the 8b influence oracle (`medium` stage).
+- **Fix:** return the boolean of `deal_with`.
+
+## UB-109: `Local_influence_map.visit` explores the backward negative influences with the forward distance (Low)
+
+- **Symptom:** the backward positive influences are explored with `distance_prev` (`bwd + 1`), the backward negative ones with `distance_next` (`fwd + 1`): with `--bwd`/`--fwd` bounds on the local influence map, the predecessors through inhibition arcs are reached according to the forward budget.
+- **OCaml:** core/KaSa_rep/influence_map/local_influence_map.ml lines 199-206 (`visit`).
+- **Rust:** reproduced (`kappa_kasa::influence_map::local_influence_map`). Pinned by the 8b influence oracle (`local` stage).
+- **Fix:** `distance_prev`.
+
+## UB-110: the flow-of-information traces drop their error logs (Low, latent)
+
+- **Symptom:** `Ode_fragmentation.scan_rule_set` binds the result of the per-rule trace print (`Handler.string_of_rule`, with its `try ... with _ -> Exception.warn`) to `_`, and `Stochastic_classes.stochastic_classes` does the same with `print_stochastic_class`: the errors logged while printing (e.g. by a handler printer) are lost.
+- **OCaml:** core/KaSa_rep/flow/ode_fragmentation.ml lines 1158-1176; core/KaSa_rep/reachability_analysis/stochastic_classes.ml lines 270-273.
+- **Rust:** reproduced (`flow::ode_fragmentation::scan_rule_set`, `reachability_analysis::stochastic_classes::stochastic_classes`). Pinned by the 8b influence oracle (`ode_flow`, `ctmc_flow` stages, trace variant).
+- **Fix:** thread the returned error.
 
 ### Not bugs (recorded so they are not "fixed" by mistake)
 

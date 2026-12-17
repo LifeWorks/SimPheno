@@ -16,17 +16,16 @@
 //! * `Ast.split_mixture` reverses the sites of each agent (its inner
 //!   `fold_left`), as OCaml.
 
-use std::rc::Rc;
 use super::ckappa_sig::{
-    self as ck, has_bound_site, has_free_site, has_site, modify_mixture, CAgentId, CLinkValue, CkCompil,
-    CounterSig, Interface, LnkIdMap, LnkIdSet, Mixture, Port,
+    self as ck, has_bound_site, has_free_site, has_site, modify_mixture, CAgentId, CLinkValue,
+    CkCompil, CounterSig, Interface, LnkIdMap, LnkIdSet, Mixture, Port,
 };
 use kappa_ds::loc::{Annoted, Loc};
 use kappa_ds::logical_formulae::Formula;
 use kappa_ds::nbr::Nbr;
 use kappa_grammar::ast::{
-    self, print_ast_rule, print_rule_content, AgentMod, ArrowNotation, InitT, ParametricAgent, ParsingCompil,
-    RuleContent, Site,
+    self, print_ast_rule, print_rule_content, AgentMod, ArrowNotation, InitT, ParametricAgent,
+    ParsingCompil, RuleContent, Site,
 };
 use kappa_params::exception::{raise, warn, warn_gen};
 use kappa_params::exception_without_parameter::Errors;
@@ -38,6 +37,7 @@ use kappa_terms::lkappa::{Guard, Link as LLink};
 use kappa_terms::primitives::PrintExpr;
 use kappa_toolset::map_wrapper::{map, set};
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 pub const FILE: &str = "core/KaSa_rep/frontend/prepreprocess.ml";
 
@@ -57,7 +57,13 @@ type CkAlg = AlgExpr<Mixture, String>;
 type AstAlg = AlgExpr<AstMixture, String>;
 
 /// `check_freshness`
-pub fn check_freshness(parameters: &Parameters, error: Errors, str_: &str, id: &str, id_set: StringSet) -> (Errors, StringSet) {
+pub fn check_freshness(
+    parameters: &Parameters,
+    error: Errors,
+    str_: &str,
+    id: &str,
+    id_set: StringSet,
+) -> (Errors, StringSet) {
     if id_set.contains(id) {
         let message = format!("{str_} '{id}' is already used");
         warn(parameters, error, (FILE, 21), &message, Exn::Exit, id_set)
@@ -69,7 +75,14 @@ pub fn check_freshness(parameters: &Parameters, error: Errors, str_: &str, id: &
 }
 
 /// `add_entry_link`
-fn add_entry_link(parameters: &Parameters, id: CLinkValue, agent: &str, site: &str, index: CAgentId, (error, m): (Errors, LMap)) -> (Errors, LMap) {
+fn add_entry_link(
+    parameters: &Parameters,
+    id: CLinkValue,
+    agent: &str,
+    site: &str,
+    index: CAgentId,
+    (error, m): (Errors, LMap),
+) -> (Errors, LMap) {
     let (error, old_list) = map::find_default_without_logs(parameters, error, Vec::new(), &id, &m);
     let mut l = vec![(agent.to_string(), site.to_string(), index)];
     l.extend(old_list);
@@ -77,21 +90,47 @@ fn add_entry_link(parameters: &Parameters, id: CLinkValue, agent: &str, site: &s
 }
 
 /// `pop_entry`
-fn pop_entry(parameters: &Parameters, error: Errors, id: CLinkValue, (m, s): &(LMap, LnkIdSet)) -> (Errors, (Option<Occ>, LMap)) {
+fn pop_entry(
+    parameters: &Parameters,
+    error: Errors,
+    id: CLinkValue,
+    (m, s): &(LMap, LnkIdSet),
+) -> (Errors, (Option<Occ>, LMap)) {
     let (error, list) = map::find_option(parameters, error, &id, m);
     let ib = "internal bug, link id is ignored";
     if set::mem(&id, s) {
         match list.as_deref() {
             Some([_]) => {
                 let (error, m) = crate::ok(map::remove(parameters, error, &id, m));
-                warn(parameters, error, (FILE, 72), "dangling bond detected", Exn::Exit, (None, m))
+                warn(
+                    parameters,
+                    error,
+                    (FILE, 72),
+                    "dangling bond detected",
+                    Exn::Exit,
+                    (None, m),
+                )
             }
-            Some([]) => warn(parameters, error, (FILE, 75), ib, Exn::Exit, (None, m.clone())),
+            Some([]) => warn(
+                parameters,
+                error,
+                (FILE, 75),
+                ib,
+                Exn::Exit,
+                (None, m.clone()),
+            ),
             Some([_, t @ ..]) => {
                 let (error, m) = map::overwrite(parameters, error, id, t.to_vec(), m);
                 warn(parameters, error, (FILE, 81), ib, Exn::Exit, (None, m))
             }
-            None => warn(parameters, error, (FILE, 84), ib, Exn::Exit, (None, m.clone())),
+            None => warn(
+                parameters,
+                error,
+                (FILE, 84),
+                ib,
+                Exn::Exit,
+                (None, m.clone()),
+            ),
         }
     } else {
         match list.as_deref() {
@@ -114,8 +153,22 @@ fn pop_entry(parameters: &Parameters, error: Errors, id: CLinkValue, (m, s): &(L
                     (None, m),
                 )
             }
-            Some([]) => warn(parameters, error, (FILE, 107), "internal bug, link identifier", Exn::Exit, (None, m.clone())),
-            None => warn(parameters, error, (FILE, 109), "", Exn::Exit, (None, m.clone())),
+            Some([]) => warn(
+                parameters,
+                error,
+                (FILE, 107),
+                "internal bug, link identifier",
+                Exn::Exit,
+                (None, m.clone()),
+            ),
+            None => warn(
+                parameters,
+                error,
+                (FILE, 109),
+                "",
+                Exn::Exit,
+                (None, m.clone()),
+            ),
         }
     }
 }
@@ -147,16 +200,25 @@ fn scan_interface<C: CounterName>(
     for site in interface {
         match site {
             Site::Counter(counter) => {
-                let (e, s) = check_freshness(parameters, error, "Counter", counter.counter_name(), set_counters);
+                let (e, s) = check_freshness(
+                    parameters,
+                    error,
+                    "Counter",
+                    counter.counter_name(),
+                    set_counters,
+                );
                 error = e;
                 set_counters = s;
             }
             Site::Port(port) => {
-                let (e, s) = check_freshness(parameters, error, "Site", &port.port_name.0, set_sites);
+                let (e, s) =
+                    check_freshness(parameters, error, "Site", &port.port_name.0, set_sites);
                 set_sites = s;
                 let remanent = (e, a);
                 let (e, m) = match port.port_link.as_slice() {
-                    [(LLink::LnkValue(i, ()), _)] => add_entry_link(parameters, *i, agent, &port.port_name.0, k, remanent),
+                    [(LLink::LnkValue(i, ()), _)] => {
+                        add_entry_link(parameters, *i, agent, &port.port_name.0, k, remanent)
+                    }
                     _ => remanent,
                 };
                 error = e;
@@ -168,11 +230,23 @@ fn scan_interface<C: CounterName>(
 }
 
 /// `scan_agent`
-fn scan_agent<C: CounterName>(parameters: &Parameters, k: CAgentId, ag: &ParametricAgent<C>, remanent: (Errors, LMap)) -> (Errors, LMap) {
+fn scan_agent<C: CounterName>(
+    parameters: &Parameters,
+    k: CAgentId,
+    ag: &ParametricAgent<C>,
+    remanent: (Errors, LMap),
+) -> (Errors, LMap) {
     match ag {
         ParametricAgent::Absent(_) => remanent,
         ParametricAgent::Present((name, _), intf, _) => {
-            scan_interface(parameters, k, name, intf, (remanent, (StringSet::new(), StringSet::new()))).0
+            scan_interface(
+                parameters,
+                k,
+                name,
+                intf,
+                (remanent, (StringSet::new(), StringSet::new())),
+            )
+            .0
         }
     }
 }
@@ -196,7 +270,14 @@ fn collect_binding_label(
             if let Some((error, (mm, s))) = acc.take() {
                 let (error, mm) = crate::ok(map::remove(parameters, error, x, &mm));
                 let (error, s) = set::add(parameters, error, *x, &s);
-                acc = Some(warn(parameters, error, (FILE, 177), "dangling bond detected", Exn::Exit, (mm, s)));
+                acc = Some(warn(
+                    parameters,
+                    error,
+                    (FILE, 177),
+                    "dangling bond detected",
+                    Exn::Exit,
+                    (mm, s),
+                ));
             }
         }
     });
@@ -207,7 +288,11 @@ fn collect_binding_label(
 }
 
 /// `translate_link_state`
-fn translate_link_state(parameters: &Parameters, lnk_state: &[Annoted<ast::PortLink>], remanent: Remanent) -> (ck::Link, Remanent) {
+fn translate_link_state(
+    parameters: &Parameters,
+    lnk_state: &[Annoted<ast::PortLink>],
+    remanent: Remanent,
+) -> (ck::Link, Remanent) {
     match lnk_state {
         [(LLink::LnkValue(id, ()), pos)] => {
             let (error, remanent) = remanent;
@@ -230,10 +315,14 @@ fn translate_link_state(parameters: &Parameters, lnk_state: &[Annoted<ast::PortL
                 Some((agent, site, index)) => {
                     if agent.is_empty() && site.is_empty() && index == ck::DUMMY_AGENT_ID {
                         let s = ck::Link::LnkSome(pos.clone());
-                        let remanent = warn(parameters, error, (FILE, 206), "", Exn::Exit, remanent);
+                        let remanent =
+                            warn(parameters, error, (FILE, 206), "", Exn::Exit, remanent);
                         (s, remanent)
                     } else {
-                        (ck::Link::LnkValue(index, agent, site, *id, pos.clone()), (error, (m, remanent.1)))
+                        (
+                            ck::Link::LnkValue(index, agent, site, *id, pos.clone()),
+                            (error, (m, remanent.1)),
+                        )
                     }
                 }
             }
@@ -264,9 +353,21 @@ fn translate_link_state(parameters: &Parameters, lnk_state: &[Annoted<ast::PortL
 }
 
 /// `translate_port`
-fn translate_port(parameters: &Parameters, is_signature: bool, int_set: &StringSet, port: &ast::Port, remanent: Remanent) -> (Port, Remanent) {
+fn translate_port(
+    parameters: &Parameters,
+    is_signature: bool,
+    int_set: &StringSet,
+    port: &ast::Port,
+    remanent: Remanent,
+) -> (Port, Remanent) {
     let (error, m) = remanent;
-    let (error, _) = check_freshness(parameters, error, "Site", &port.port_name.0, int_set.clone());
+    let (error, _) = check_freshness(
+        parameters,
+        error,
+        "Site",
+        &port.port_name.0,
+        int_set.clone(),
+    );
     let is_free = match port.port_link.as_slice() {
         [(LLink::LnkFree | LLink::AnyFree, _)] => Some(true),
         [] => match get_syntax_version(parameters) {
@@ -306,20 +407,39 @@ fn translate_counter_test(test: &ast::CounterTest) -> ck::CounterTest {
 /// The translation of the counters of mixtures and signatures
 pub trait TranslateCounter: CounterName + Sized {
     type Out: Clone;
-    fn translate(parameters: &Parameters, error: Errors, int_set: &StringSet, c: &Self) -> (Errors, Self::Out);
+    fn translate(
+        parameters: &Parameters,
+        error: Errors,
+        int_set: &StringSet,
+        c: &Self,
+    ) -> (Errors, Self::Out);
 }
 
 impl TranslateCounter for ast::Counter {
     type Out = ck::Counter;
     /// `translate_counter`
-    fn translate(parameters: &Parameters, error: Errors, int_set: &StringSet, counter: &Self) -> (Errors, ck::Counter) {
-        let (error, _) = check_freshness(parameters, error, "Counters", &counter.counter_name.0, int_set.clone());
+    fn translate(
+        parameters: &Parameters,
+        error: Errors,
+        int_set: &StringSet,
+        counter: &Self,
+    ) -> (Errors, ck::Counter) {
+        let (error, _) = check_freshness(
+            parameters,
+            error,
+            "Counters",
+            &counter.counter_name.0,
+            int_set.clone(),
+        );
         let a = counter.counter_delta.0;
         (
             error,
             ck::Counter {
                 counter_name: counter.counter_name.0.clone(),
-                counter_test: counter.counter_test.as_ref().map(|(t, _)| translate_counter_test(t)),
+                counter_test: counter
+                    .counter_test
+                    .as_ref()
+                    .map(|(t, _)| translate_counter_test(t)),
                 counter_delta: if a == 0 { None } else { Some(a) },
             },
         )
@@ -329,8 +449,19 @@ impl TranslateCounter for ast::Counter {
 impl TranslateCounter for kappa_terms::counters_info::CounterSig {
     type Out = CounterSig;
     /// `translate_counter_sig`
-    fn translate(parameters: &Parameters, error: Errors, int_set: &StringSet, counter: &Self) -> (Errors, CounterSig) {
-        let (error, _) = check_freshness(parameters, error, "Counters", &counter.counter_sig_name.0, int_set.clone());
+    fn translate(
+        parameters: &Parameters,
+        error: Errors,
+        int_set: &StringSet,
+        counter: &Self,
+    ) -> (Errors, CounterSig) {
+        let (error, _) = check_freshness(
+            parameters,
+            error,
+            "Counters",
+            &counter.counter_sig_name.0,
+            int_set.clone(),
+        );
         (
             error,
             CounterSig {
@@ -357,12 +488,14 @@ fn translate_interface<C: TranslateCounter>(
         [Site::Counter(counter), interface @ ..] => {
             let (error, a) = remanent;
             let (error, counter) = C::translate(parameters, error, &empty, counter);
-            let (interface, remanent) = translate_interface(parameters, is_signature, interface, (error, a));
+            let (interface, remanent) =
+                translate_interface(parameters, is_signature, interface, (error, a));
             (Interface::CounterSep(counter, Rc::new(interface)), remanent)
         }
         [Site::Port(port), interface @ ..] => {
             let (port, remanent) = translate_port(parameters, is_signature, &empty, port, remanent);
-            let (interface, remanent) = translate_interface(parameters, is_signature, interface, remanent);
+            let (interface, remanent) =
+                translate_interface(parameters, is_signature, interface, remanent);
             (Interface::PortSep(port, Rc::new(interface)), remanent)
         }
     }
@@ -378,9 +511,14 @@ fn translate_agent<C: TranslateCounter>(
     match ag {
         ParametricAgent::Absent(_) => (None, remanent),
         ParametricAgent::Present((agent_name, agent_name_pos), intf, _) => {
-            let (interface, remanent) = translate_interface(parameters, is_signature, intf, remanent);
+            let (interface, remanent) =
+                translate_interface(parameters, is_signature, intf, remanent);
             (
-                Some(ck::ParametricAgent { agent_name: agent_name.clone(), ag_intf: interface, agent_name_pos: agent_name_pos.clone() }),
+                Some(ck::ParametricAgent {
+                    agent_name: agent_name.clone(),
+                    ag_intf: interface,
+                    agent_name_pos: agent_name_pos.clone(),
+                }),
                 remanent,
             )
         }
@@ -407,12 +545,18 @@ fn add_agent_opt(agent_opt: Option<ck::Agent>, mixture: Mixture) -> Mixture {
 }
 
 /// `translate_mixture_zero_zero`
-fn translate_mixture_zero_zero(parameters: &Parameters, mixture: &[AstAgent], remanent: Remanent, tail_size: i64) -> (Mixture, Remanent) {
+fn translate_mixture_zero_zero(
+    parameters: &Parameters,
+    mixture: &[AstAgent],
+    remanent: Remanent,
+    tail_size: i64,
+) -> (Mixture, Remanent) {
     match mixture {
         [] => (build_skip(tail_size, Mixture::EmptyMix), remanent),
         [agent, mixture @ ..] => {
             let (agent_opt, remanent) = translate_agent(parameters, false, agent, remanent);
-            let (mixture, remanent) = translate_mixture_zero_zero(parameters, mixture, remanent, tail_size);
+            let (mixture, remanent) =
+                translate_mixture_zero_zero(parameters, mixture, remanent, tail_size);
             (add_agent_opt(agent_opt, mixture), remanent)
         }
     }
@@ -428,15 +572,22 @@ fn translate_mixture_in_rule(
     tail_size: i64,
 ) -> (Mixture, Remanent) {
     if prefix_size == 0 {
-        let (tail, remanent) = translate_mixture_zero_zero(parameters, mixture, remanent, tail_size);
+        let (tail, remanent) =
+            translate_mixture_zero_zero(parameters, mixture, remanent, tail_size);
         (build_skip(empty_size, tail), remanent)
     } else {
         match mixture {
             [] => (Mixture::EmptyMix, remanent),
             [agent, mixture @ ..] => {
                 let (agent_opt, remanent) = translate_agent(parameters, false, agent, remanent);
-                let (mixture, remanent) =
-                    translate_mixture_in_rule(parameters, mixture, remanent, prefix_size - 1, empty_size, tail_size);
+                let (mixture, remanent) = translate_mixture_in_rule(
+                    parameters,
+                    mixture,
+                    remanent,
+                    prefix_size - 1,
+                    empty_size,
+                    tail_size,
+                );
                 (add_agent_opt(agent_opt, mixture), remanent)
             }
         }
@@ -444,7 +595,11 @@ fn translate_mixture_in_rule(
 }
 
 /// `translate_mixture`
-fn translate_mixture(parameters: &Parameters, mixture: &[AstAgent], remanent: Remanent) -> (Mixture, Remanent) {
+fn translate_mixture(
+    parameters: &Parameters,
+    mixture: &[AstAgent],
+    remanent: Remanent,
+) -> (Mixture, Remanent) {
     match mixture {
         [] => (Mixture::EmptyMix, remanent),
         [agent, mixture @ ..] => {
@@ -488,7 +643,11 @@ fn longuest_prefix(mixture1: &[AstAgent], mixture2: &[AstAgent]) -> (i64, i64, i
     while k < mixture1.len() && k < mixture2.len() && compatible_agent(&mixture1[k], &mixture2[k]) {
         k += 1;
     }
-    (k as i64, (mixture1.len() - k) as i64, (mixture2.len() - k) as i64)
+    (
+        k as i64,
+        (mixture1.len() - k) as i64,
+        (mixture2.len() - k) as i64,
+    )
 }
 
 /// `refine_mixture_in_rule`
@@ -500,14 +659,37 @@ fn refine_mixture_in_rule(
     tail_size: i64,
     mixture: &[AstAgent],
 ) -> (Errors, Mixture) {
-    let f = |i: CAgentId| if i > prefix_size - 1 { i + empty_size } else { i };
-    let remanent = collect_binding_label(parameters, mixture, &f, ck::DUMMY_AGENT_ID, (error, LMap::empty()));
-    let (mixture, (error, _)) = translate_mixture_in_rule(parameters, mixture, remanent, prefix_size, empty_size, tail_size);
+    let f = |i: CAgentId| {
+        if i > prefix_size - 1 {
+            i + empty_size
+        } else {
+            i
+        }
+    };
+    let remanent = collect_binding_label(
+        parameters,
+        mixture,
+        &f,
+        ck::DUMMY_AGENT_ID,
+        (error, LMap::empty()),
+    );
+    let (mixture, (error, _)) = translate_mixture_in_rule(
+        parameters,
+        mixture,
+        remanent,
+        prefix_size,
+        empty_size,
+        tail_size,
+    );
     (error, mixture)
 }
 
 /// `refine_mixture`
-pub fn refine_mixture(parameters: &Parameters, error: Errors, mixture: &AstMixture) -> (Errors, Mixture) {
+pub fn refine_mixture(
+    parameters: &Parameters,
+    error: Errors,
+    mixture: &AstMixture,
+) -> (Errors, Mixture) {
     // `List.flatten` shares the agents: no copy when there is one group
     let flat: std::borrow::Cow<'_, [AstAgent]> = match mixture.as_slice() {
         [] => std::borrow::Cow::Borrowed(&[]),
@@ -515,7 +697,13 @@ pub fn refine_mixture(parameters: &Parameters, error: Errors, mixture: &AstMixtu
         _ => std::borrow::Cow::Owned(mixture.iter().flatten().cloned().collect()),
     };
     let mixture: &[AstAgent] = &flat;
-    let remanent = collect_binding_label(parameters, mixture, &|i| i, ck::DUMMY_AGENT_ID, (error, LMap::empty()));
+    let remanent = collect_binding_label(
+        parameters,
+        mixture,
+        &|i| i,
+        ck::DUMMY_AGENT_ID,
+        (error, LMap::empty()),
+    );
     let (mixture, (error, _)) = translate_mixture(parameters, mixture, remanent);
     (error, mixture)
 }
@@ -528,7 +716,14 @@ pub fn alg_map(f: &mut MixF<'_>, error: Errors, alg: &AstAlg) -> (Errors, CkAlg)
         AlgExpr::BinAlgOp(op, m1, m2) => {
             let (error, m1b) = alg_map(f, error, &m1.0);
             let (error, m2b) = alg_map(f, error, &m2.0);
-            (error, AlgExpr::BinAlgOp(*op, Box::new((m1b, m1.1.clone())), Box::new((m2b, m2.1.clone()))))
+            (
+                error,
+                AlgExpr::BinAlgOp(
+                    *op,
+                    Box::new((m1b, m1.1.clone())),
+                    Box::new((m2b, m2.1.clone())),
+                ),
+            )
         }
         AlgExpr::UnAlgOp(op, m1) => {
             let (error, m1b) = alg_map(f, error, &m1.0);
@@ -537,11 +732,17 @@ pub fn alg_map(f: &mut MixF<'_>, error: Errors, alg: &AstAlg) -> (Errors, CkAlg)
         AlgExpr::DiffKappaInstance(m1, pattern) => {
             let (error, m1b) = alg_map(f, error, &m1.0);
             let (error, p) = f(error, pattern);
-            (error, AlgExpr::DiffKappaInstance(Box::new((m1b, m1.1.clone())), p))
+            (
+                error,
+                AlgExpr::DiffKappaInstance(Box::new((m1b, m1.1.clone())), p),
+            )
         }
         AlgExpr::DiffToken(m1, token) => {
             let (error, m1b) = alg_map(f, error, &m1.0);
-            (error, AlgExpr::DiffToken(Box::new((m1b, m1.1.clone())), token.clone()))
+            (
+                error,
+                AlgExpr::DiffToken(Box::new((m1b, m1.1.clone())), token.clone()),
+            )
         }
         AlgExpr::StateAlgOp(s) => (error, AlgExpr::StateAlgOp(*s)),
         AlgExpr::AlgVar(s) => (error, AlgExpr::AlgVar(s.clone())),
@@ -557,14 +758,22 @@ pub fn alg_map(f: &mut MixF<'_>, error: Errors, alg: &AstAlg) -> (Errors, CkAlg)
             let (error, n) = alg_map(f, error, &no.0);
             (
                 error,
-                AlgExpr::If(Box::new((c, cond.1.clone())), Box::new((y, yes.1.clone())), Box::new((n, no.1.clone()))),
+                AlgExpr::If(
+                    Box::new((c, cond.1.clone())),
+                    Box::new((y, yes.1.clone())),
+                    Box::new((n, no.1.clone())),
+                ),
             )
         }
     }
 }
 
 /// `bool_map`
-pub fn bool_map(f: &mut MixF<'_>, error: Errors, alg: &BoolExpr<AstMixture, String>) -> (Errors, BoolExpr<Mixture, String>) {
+pub fn bool_map(
+    f: &mut MixF<'_>,
+    error: Errors,
+    alg: &BoolExpr<AstMixture, String>,
+) -> (Errors, BoolExpr<Mixture, String>) {
     match alg {
         BoolExpr::True => (error, BoolExpr::True),
         BoolExpr::False => (error, BoolExpr::False),
@@ -575,18 +784,36 @@ pub fn bool_map(f: &mut MixF<'_>, error: Errors, alg: &BoolExpr<AstMixture, Stri
         BoolExpr::BinBoolOp(op, b1, b2) => {
             let (error, x) = bool_map(f, error, &b1.0);
             let (error, y) = bool_map(f, error, &b2.0);
-            (error, BoolExpr::BinBoolOp(*op, Box::new((x, b1.1.clone())), Box::new((y, b2.1.clone()))))
+            (
+                error,
+                BoolExpr::BinBoolOp(
+                    *op,
+                    Box::new((x, b1.1.clone())),
+                    Box::new((y, b2.1.clone())),
+                ),
+            )
         }
         BoolExpr::CompareOp(op, m1, m2) => {
             let (error, x) = alg_map(f, error, &m1.0);
             let (error, y) = alg_map(f, error, &m2.0);
-            (error, BoolExpr::CompareOp(*op, Box::new((x, m1.1.clone())), Box::new((y, m2.1.clone()))))
+            (
+                error,
+                BoolExpr::CompareOp(
+                    *op,
+                    Box::new((x, m1.1.clone())),
+                    Box::new((y, m2.1.clone())),
+                ),
+            )
         }
     }
 }
 
 /// `print_expr_map`
-fn print_expr_map(f: &mut MixF<'_>, error: Errors, alg: &PrintExpr<AstAlg>) -> (Errors, PrintExpr<CkAlg>) {
+fn print_expr_map(
+    f: &mut MixF<'_>,
+    error: Errors,
+    alg: &PrintExpr<AstAlg>,
+) -> (Errors, PrintExpr<CkAlg>) {
     match alg {
         PrintExpr::StrPexpr(s) => (error, PrintExpr::StrPexpr(s.clone())),
         PrintExpr::AlgPexpr((alg, pos)) => {
@@ -598,7 +825,11 @@ fn print_expr_map(f: &mut MixF<'_>, error: Errors, alg: &PrintExpr<AstAlg>) -> (
 
 /// `List.fold_left (fun (error, list) elt -> ... elt' :: list) (error, [])
 /// (List.rev l)`: the elements are mapped last first
-fn print_expr_list_map(f: &mut MixF<'_>, error: Errors, l: &[PrintExpr<AstAlg>]) -> (Errors, Vec<PrintExpr<CkAlg>>) {
+fn print_expr_list_map(
+    f: &mut MixF<'_>,
+    error: Errors,
+    l: &[PrintExpr<AstAlg>],
+) -> (Errors, Vec<PrintExpr<CkAlg>>) {
     let mut error = error;
     let mut out = Vec::with_capacity(l.len());
     for x in l.iter().rev() {
@@ -611,7 +842,11 @@ fn print_expr_list_map(f: &mut MixF<'_>, error: Errors, l: &[PrintExpr<AstAlg>])
 }
 
 /// `alg_with_pos_map`
-fn alg_with_pos_map(f: &mut MixF<'_>, error: Errors, (x, pos): &Annoted<AstAlg>) -> (Errors, Annoted<CkAlg>) {
+fn alg_with_pos_map(
+    f: &mut MixF<'_>,
+    error: Errors,
+    (x, pos): &Annoted<AstAlg>,
+) -> (Errors, Annoted<CkAlg>) {
     let (error, y) = alg_map(f, error, x);
     (error, (y, pos.clone()))
 }
@@ -627,7 +862,11 @@ fn bool_with_pos_map(
 }
 
 /// `refine_token`
-fn refine_token(parameters: &Parameters, error: Errors, token: &Annoted<String>) -> (Errors, Annoted<String>) {
+fn refine_token(
+    parameters: &Parameters,
+    error: Errors,
+    token: &Annoted<String>,
+) -> (Errors, Annoted<String>) {
     match get_called_from(parameters) {
         CalledFrom::KaSa => warn(
             parameters,
@@ -642,7 +881,11 @@ fn refine_token(parameters: &Parameters, error: Errors, token: &Annoted<String>)
 }
 
 /// `refine_init_t`
-fn refine_init_t(parameters: &Parameters, error: Errors, init: &InitT<AstMixture, String>) -> (Errors, InitT<Mixture, String>) {
+fn refine_init_t(
+    parameters: &Parameters,
+    error: Errors,
+    init: &InitT<AstMixture, String>,
+) -> (Errors, InitT<Mixture, String>) {
     match init {
         InitT::InitMix((mixture, pos)) => {
             let (error, mixture) = refine_mixture(parameters, error, mixture);
@@ -672,10 +915,18 @@ fn refine_agent_sig(
 ) -> (Errors, StringSet, Option<ck::AgentSig>) {
     let (error, agent_set) = match agent {
         ParametricAgent::Absent(_) => (error, agent_set),
-        ParametricAgent::Present((name, _), _, _) => check_freshness(parameters, error, "Agent", name, agent_set),
+        ParametricAgent::Present((name, _), _, _) => {
+            check_freshness(parameters, error, "Agent", name, agent_set)
+        }
     };
-    let (error, m) = scan_agent(parameters, ck::DUMMY_AGENT_ID, agent, (error, LMap::empty()));
-    let (agent, (error, _)) = translate_agent(parameters, true, agent, (error, (m, LnkIdSet::empty())));
+    let (error, m) = scan_agent(
+        parameters,
+        ck::DUMMY_AGENT_ID,
+        agent,
+        (error, LMap::empty()),
+    );
+    let (agent, (error, _)) =
+        translate_agent(parameters, true, agent, (error, (m, LnkIdSet::empty())));
     (error, agent_set, agent)
 }
 
@@ -689,7 +940,11 @@ fn refine_var(
     let ((string, pos), (alg, pos2)) = var;
     let (error, id_set) = check_freshness(parameters, error, "Label", string, id_set);
     let (error, alg2) = alg_map(&mut |e, m| refine_mixture(parameters, e, m), error, alg);
-    (error, id_set, ((string.clone(), pos.clone()), (alg2, pos2.clone())))
+    (
+        error,
+        id_set,
+        ((string.clone(), pos.clone()), (alg2, pos2.clone())),
+    )
 }
 
 /// `dump_rule`
@@ -723,10 +978,18 @@ fn split_mixture(m: &AstMixture) -> (AstMixture, AstMixture) {
                     match modif {
                         AgentMod::Create => {
                             ll.push(ParametricAgent::Absent(pos.clone()));
-                            rr.push(ParametricAgent::Present(na.clone(), intf.clone(), AgentMod::NoMod));
+                            rr.push(ParametricAgent::Present(
+                                na.clone(),
+                                intf.clone(),
+                                AgentMod::NoMod,
+                            ));
                         }
                         AgentMod::Erase => {
-                            ll.push(ParametricAgent::Present(na.clone(), intf.clone(), AgentMod::NoMod));
+                            ll.push(ParametricAgent::Present(
+                                na.clone(),
+                                intf.clone(),
+                                AgentMod::NoMod,
+                            ));
                             rr.push(ParametricAgent::Absent(pos.clone()));
                         }
                         AgentMod::NoMod => {
@@ -747,13 +1010,17 @@ fn split_mixture(m: &AstMixture) -> (AstMixture, AstMixture) {
                                             port_name: p.port_name.clone(),
                                             port_int: match &p.port_int_mod {
                                                 None => p.port_int.clone(),
-                                                Some((x, pos)) => vec![(Some(x.clone()), pos.clone())],
+                                                Some((x, pos)) => {
+                                                    vec![(Some(x.clone()), pos.clone())]
+                                                }
                                             },
                                             port_int_mod: None,
                                             port_link: match &p.port_link_mod {
                                                 None => p.port_link.clone(),
                                                 Some(None) => vec![(LLink::LnkFree, Loc::dummy())],
-                                                Some(Some((i, pos))) => vec![(LLink::LnkValue(*i, ()), pos.clone())],
+                                                Some(Some((i, pos))) => {
+                                                    vec![(LLink::LnkValue(*i, ()), pos.clone())]
+                                                }
                                             },
                                             port_link_mod: None,
                                         }));
@@ -763,7 +1030,10 @@ fn split_mixture(m: &AstMixture) -> (AstMixture, AstMixture) {
                                             counter_delta: (0, Loc::dummy()),
                                             ..c.clone()
                                         }));
-                                        intfr.push(Site::Counter(ast::Counter { counter_test: None, ..c.clone() }));
+                                        intfr.push(Site::Counter(ast::Counter {
+                                            counter_test: None,
+                                            ..c.clone()
+                                        }));
                                     }
                                 }
                             }
@@ -783,7 +1053,12 @@ fn split_mixture(m: &AstMixture) -> (AstMixture, AstMixture) {
 // DUPLICATE RULES FOR POTENTIAL CONFLICTS OR SEQUENTIAL BINDING
 
 /// `conflict_between_sites`
-fn conflict_between_sites(site1: &str, site2: &str, interface1: &Interface<ck::Counter>, interface2: &Interface<ck::Counter>) -> bool {
+fn conflict_between_sites(
+    site1: &str,
+    site2: &str,
+    interface1: &Interface<ck::Counter>,
+    interface2: &Interface<ck::Counter>,
+) -> bool {
     has_free_site(site1, interface1)
         && has_bound_site(site1, interface2)
         && !has_site(site2, interface1)
@@ -798,13 +1073,24 @@ fn add_conflict_site_to_agents(
     agent1: &ck::Agent,
     agent2: &ck::Agent,
 ) -> (Errors, ck::Agent, ck::Agent) {
-    let new_port = Port { port_name: new_port_name.to_string(), port_link: port_link.clone(), port_int: Vec::new(), port_free: Some(true) };
+    let new_port = Port {
+        port_name: new_port_name.to_string(),
+        port_link: port_link.clone(),
+        port_int: Vec::new(),
+        port_free: Some(true),
+    };
     let interface1 = Interface::PortSep(new_port.clone(), Rc::new(agent1.ag_intf.clone()));
     let interface2 = Interface::PortSep(new_port, Rc::new(agent2.ag_intf.clone()));
     (
         error,
-        ck::Agent { ag_intf: interface1, ..agent1.clone() },
-        ck::Agent { ag_intf: interface2, ..agent2.clone() },
+        ck::Agent {
+            ag_intf: interface1,
+            ..agent1.clone()
+        },
+        ck::Agent {
+            ag_intf: interface2,
+            ..agent2.clone()
+        },
     )
 }
 
@@ -817,7 +1103,10 @@ fn traverse_rule_and_add_site(
     lhs: &Mixture,
     rhs: &Mixture,
     agent: &str,
-    there_is_a_potential_conflict: &dyn Fn(&Interface<ck::Counter>, &Interface<ck::Counter>) -> bool,
+    there_is_a_potential_conflict: &dyn Fn(
+        &Interface<ck::Counter>,
+        &Interface<ck::Counter>,
+    ) -> bool,
     add_conflict_site: &dyn Fn(Errors, &ck::Agent, &ck::Agent) -> (Errors, ck::Agent, ck::Agent),
     is_not_allowed: &dyn Fn(&Interface<ck::Counter>) -> bool,
 ) -> (Errors, Traversed) {
@@ -832,14 +1121,25 @@ fn traverse_rule_and_add_site(
     let _ = tail;
     let skip_pair = matches!(
         (lhs, rhs),
-        (Skip(_), Skip(_) | Comma(..) | Dot(..) | Plus(..)) | (Comma(..) | Dot(..) | Plus(..), Skip(_))
+        (Skip(_), Skip(_) | Comma(..) | Dot(..) | Plus(..))
+            | (Comma(..) | Dot(..) | Plus(..), Skip(_))
     );
     if skip_pair {
         let (l2, r2) = match (lhs, rhs) {
-            (Skip(l) | Comma(_, l) | Dot(_, _, l) | Plus(_, _, l), Skip(r) | Comma(_, r) | Dot(_, _, r) | Plus(_, _, r)) => {
-                (l, r)
+            (
+                Skip(l) | Comma(_, l) | Dot(_, _, l) | Plus(_, _, l),
+                Skip(r) | Comma(_, r) | Dot(_, _, r) | Plus(_, _, r),
+            ) => (l, r),
+            _ => {
+                return warn(
+                    parameters,
+                    error,
+                    (FILE, 816),
+                    "",
+                    Exn::Exit,
+                    (lhs.clone(), rhs.clone(), false, false),
+                )
             }
-            _ => return warn(parameters, error, (FILE, 816), "", Exn::Exit, (lhs.clone(), rhs.clone(), false, false)),
         };
         let (error, (l3, r3, was_changed, not_allowed)) = traverse_rule_and_add_site(
             parameters,
@@ -862,7 +1162,9 @@ fn traverse_rule_and_add_site(
         );
     }
     let same = match (lhs, rhs) {
-        (Comma(a1, l), Comma(a2, r)) | (Dot(_, a1, l), Dot(_, a2, r)) | (Plus(_, a1, l), Plus(_, a2, r))
+        (Comma(a1, l), Comma(a2, r))
+        | (Dot(_, a1, l), Dot(_, a2, r))
+        | (Plus(_, a1, l), Plus(_, a2, r))
             if a1.agent_name == a2.agent_name =>
         {
             Some((a1, l, a2, r))
@@ -883,10 +1185,16 @@ fn traverse_rule_and_add_site(
         let ((error, agent1, agent2), was_changed, not_allowed) =
             if agent == agent1.agent_name && is_not_allowed(&agent2.ag_intf) {
                 ((error, agent1.clone(), agent2.clone()), was_changed, true)
-            } else if agent == agent1.agent_name && there_is_a_potential_conflict(&agent1.ag_intf, &agent2.ag_intf) {
+            } else if agent == agent1.agent_name
+                && there_is_a_potential_conflict(&agent1.ag_intf, &agent2.ag_intf)
+            {
                 (add_conflict_site(error, agent1, agent2), true, not_allowed)
             } else {
-                ((error, agent1.clone(), agent2.clone()), was_changed, not_allowed)
+                (
+                    (error, agent1.clone(), agent2.clone()),
+                    was_changed,
+                    not_allowed,
+                )
             };
         return (
             error,
@@ -899,8 +1207,17 @@ fn traverse_rule_and_add_site(
         );
     }
     match (lhs, rhs) {
-        (EmptyMix, EmptyMix) | (Skip(_), _) | (_, Skip(_)) => (error, (lhs.clone(), rhs.clone(), false, false)),
-        _ => warn(parameters, error, (FILE, 816), "", Exn::Exit, (lhs.clone(), rhs.clone(), false, false)),
+        (EmptyMix, EmptyMix) | (Skip(_), _) | (_, Skip(_)) => {
+            (error, (lhs.clone(), rhs.clone(), false, false))
+        }
+        _ => warn(
+            parameters,
+            error,
+            (FILE, 816),
+            "",
+            Exn::Exit,
+            (lhs.clone(), rhs.clone(), false, false),
+        ),
     }
 }
 
@@ -915,14 +1232,21 @@ fn add_conflict_site_to_rule(
     site2: &str,
     rule: &CkRule,
 ) -> (Errors, CkRule, bool, bool) {
-    let there_is_a_potential_conflict = |i1: &Interface<ck::Counter>, i2: &Interface<ck::Counter>| {
-        conflict_between_sites(site1, site2, i1, i2) || conflict_between_sites(site2, site1, i1, i2)
-    };
+    let there_is_a_potential_conflict =
+        |i1: &Interface<ck::Counter>, i2: &Interface<ck::Counter>| {
+            conflict_between_sites(site1, site2, i1, i2)
+                || conflict_between_sites(site2, site1, i1, i2)
+        };
     let add_conflict_site = |error: Errors, agent1: &ck::Agent, agent2: &ck::Agent| {
-        let new_port_name = if has_site(site1, &agent1.ag_intf) { site2 } else { site1 };
+        let new_port_name = if has_site(site1, &agent1.ag_intf) {
+            site2
+        } else {
+            site1
+        };
         add_conflict_site_to_agents(new_port_name, &ck::Link::Free, error, agent1, agent2)
     };
-    let is_not_allowed = |i: &Interface<ck::Counter>| has_bound_site(site1, i) && has_bound_site(site2, i);
+    let is_not_allowed =
+        |i: &Interface<ck::Counter>| has_bound_site(site1, i) && has_bound_site(site2, i);
     let (error, (lhs, rhs, was_changed, is_not_allowed)) = traverse_rule_and_add_site(
         parameters,
         error,
@@ -933,7 +1257,16 @@ fn add_conflict_site_to_rule(
         &add_conflict_site,
         &is_not_allowed,
     );
-    (error, CkRule { lhs, rhs, ..rule.clone() }, was_changed, is_not_allowed)
+    (
+        error,
+        CkRule {
+            lhs,
+            rhs,
+            ..rule.clone()
+        },
+        was_changed,
+        is_not_allowed,
+    )
 }
 
 /// `add_sequential_site_to_rule`
@@ -945,13 +1278,35 @@ fn add_sequential_site_to_rule(
     site2: &str,
     rule: &CkRule,
 ) -> (Errors, CkRule, bool, bool) {
-    let is_not_allowed = |i: &Interface<ck::Counter>| has_free_site(site1, i) && has_bound_site(site2, i);
-    let conflict = |i1: &Interface<ck::Counter>, i2: &Interface<ck::Counter>| conflict_between_sites(site2, site1, i1, i2);
+    let is_not_allowed =
+        |i: &Interface<ck::Counter>| has_free_site(site1, i) && has_bound_site(site2, i);
+    let conflict = |i1: &Interface<ck::Counter>, i2: &Interface<ck::Counter>| {
+        conflict_between_sites(site2, site1, i1, i2)
+    };
     let some = ck::Link::LnkSome(Loc::dummy());
-    let add = |error: Errors, a1: &ck::Agent, a2: &ck::Agent| add_conflict_site_to_agents(site1, &some, error, a1, a2);
-    let (error, (lhs, rhs, was_changed, is_not_allowed)) =
-        traverse_rule_and_add_site(parameters, error, &rule.lhs, &rule.rhs, agent, &conflict, &add, &is_not_allowed);
-    (error, CkRule { lhs, rhs, ..rule.clone() }, was_changed, is_not_allowed)
+    let add = |error: Errors, a1: &ck::Agent, a2: &ck::Agent| {
+        add_conflict_site_to_agents(site1, &some, error, a1, a2)
+    };
+    let (error, (lhs, rhs, was_changed, is_not_allowed)) = traverse_rule_and_add_site(
+        parameters,
+        error,
+        &rule.lhs,
+        &rule.rhs,
+        agent,
+        &conflict,
+        &add,
+        &is_not_allowed,
+    );
+    (
+        error,
+        CkRule {
+            lhs,
+            rhs,
+            ..rule.clone()
+        },
+        was_changed,
+        is_not_allowed,
+    )
 }
 
 /// `conflicts_guard_p_name`
@@ -975,7 +1330,11 @@ fn add_param_to_guard(
     guard_p_name: fn(&str, &str, &str) -> String,
 ) -> Option<Guard<String>> {
     let guardp = Formula::P((guard_p_name(agent, site1, site2), loc.clone()));
-    let guardp = if negate { Formula::Not(Box::new(guardp)) } else { guardp };
+    let guardp = if negate {
+        Formula::Not(Box::new(guardp))
+    } else {
+        guardp
+    };
     match guard_opt {
         None => Some(guardp),
         Some(guard) => Some(Formula::And(Box::new(guard.clone()), Box::new(guardp))),
@@ -983,7 +1342,11 @@ fn add_param_to_guard(
 }
 
 /// `(label, guard, (rule, pos))`
-type CkRuleDef = (Option<Annoted<String>>, Option<Guard<String>>, Annoted<CkRule>);
+type CkRuleDef = (
+    Option<Annoted<String>>,
+    Option<Guard<String>>,
+    Annoted<CkRule>,
+);
 type SiteTriple = (Annoted<String>, Annoted<String>, Annoted<String>);
 type AddSite = fn(&Parameters, Errors, &str, &str, &str, &CkRule) -> (Errors, CkRule, bool, bool);
 
@@ -997,7 +1360,10 @@ fn add_rules_with_conflicts_and_sequential(
     index_conflict: i64,
     index_seq: i64,
 ) -> (Errors, Vec<CkRuleDef>, i64, i64) {
-    let rename_rule = |rule_string_opt: &Option<Annoted<String>>, suffix: &str, i: i64| -> Option<Annoted<String>> {
+    let rename_rule = |rule_string_opt: &Option<Annoted<String>>,
+                       suffix: &str,
+                       i: i64|
+     -> Option<Annoted<String>> {
         let suffix = format!("'{suffix}_{i}");
         match rule_string_opt {
             None => Some((suffix, Loc::dummy())),
@@ -1021,11 +1387,13 @@ fn add_rules_with_conflicts_and_sequential(
                 let (e, new_rule, was_changed, is_not_allowed) =
                     add_site_to_rule(parameters, error, agent, site1, site2, &rule);
                 error = e;
-                let guard_og_rule = add_param_to_guard(&guard, agent, site1, site2, true, &p, guard_p_name);
+                let guard_og_rule =
+                    add_param_to_guard(&guard, agent, site1, site2, true, &p, guard_p_name);
                 if is_not_allowed {
                     out.push((id, guard_og_rule, (rule, p)));
                 } else if was_changed {
-                    let guard_new_rule = add_param_to_guard(&guard, agent, site1, site2, false, &p, guard_p_name);
+                    let guard_new_rule =
+                        add_param_to_guard(&guard, agent, site1, site2, false, &p, guard_p_name);
                     let renamed = rename_rule(&id, suffix, i);
                     // (og :: new :: rules): new pushed first (deeper)
                     out.push((renamed, guard_new_rule, (new_rule, p.clone())));
@@ -1062,7 +1430,11 @@ fn add_rules_with_conflicts_and_sequential(
 }
 
 /// `translate_rule` of `translate_compil`
-fn translate_rule(parameters: &Parameters, error: Errors, (rule, pos): (&ast::Rule, &Loc)) -> (Errors, Option<CkRule>) {
+fn translate_rule(
+    parameters: &Parameters,
+    error: Errors,
+    (rule, pos): (&ast::Rule, &Loc),
+) -> (Errors, Option<CkRule>) {
     let ((ast_lhs, ast_rhs), (prefix, tail_lhs, tail_rhs)) = match &rule.rewrite {
         RuleContent::Edit(e) => {
             let (l, r) = split_mixture(&e.mix);
@@ -1102,7 +1474,10 @@ fn translate_rule(parameters: &Parameters, error: Errors, (rule, pos): (&ast::Ru
     };
     let original_ast = dump_rule(rule);
     let original_ast_no_rate = dump_rule_no_rate(rule);
-    let rule_direct = ast::Rule { bidirectional: false, ..rule.clone() };
+    let rule_direct = ast::Rule {
+        bidirectional: false,
+        ..rule.clone()
+    };
     let direct_ast = dump_rule(&rule_direct);
     let direct_ast_no_rate = dump_rule_no_rate(&rule_direct);
     (
@@ -1126,7 +1501,11 @@ fn translate_rule(parameters: &Parameters, error: Errors, (rule, pos): (&ast::Ru
 }
 
 /// `translate_compil`
-pub fn translate_compil(parameters: &Parameters, error: Errors, compil: &ParsingCompil) -> (Errors, CkCompil) {
+pub fn translate_compil(
+    parameters: &Parameters,
+    error: Errors,
+    compil: &ParsingCompil,
+) -> (Errors, CkCompil) {
     let mut rf = |e: Errors, m: &AstMixture| refine_mixture(parameters, e, m);
     // variables
     let mut error = error;
@@ -1182,7 +1561,9 @@ pub fn translate_compil(parameters: &Parameters, error: Errors, compil: &Parsing
         let Some(direct) = direct else { continue };
         if rule.bidirectional {
             let rewrite = match &rule.rewrite {
-                RuleContent::Edit(_) => raise(Exn::Failure("bidirectional edit rules are impossible".into())),
+                RuleContent::Edit(_) => raise(Exn::Failure(
+                    "bidirectional edit rules are impossible".into(),
+                )),
                 RuleContent::Arrow(a) => RuleContent::Arrow(ArrowNotation {
                     lhs: a.rhs.clone(),
                     rhs: a.lhs.clone(),

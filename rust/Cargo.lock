@@ -365,6 +365,7 @@ dependencies = [
  "kappa-logging",
  "kappa-params",
  "kappa-sim",
+ "kappa-toolset",
  "libc",
  "mimalloc",
  "ocaml-compat",

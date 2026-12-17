@@ -1,15 +1,17 @@
 //! Port of core/KaSa_rep/frontend/print_ckappa.ml (`Print_ckappa`): the
 //! ckappa printers (on the logger of the parameters).
 
-use super::ckappa_sig::{self as ck, string_of_agent_id, string_of_c_link_value, BindingState, Interface, Mixture};
+use super::ckappa_sig::{
+    self as ck, string_of_agent_id, string_of_c_link_value, BindingState, Interface, Mixture,
+};
 use kappa_logging::lfprintf;
-use ocaml_compat::format::Arg;
 use kappa_logging::loggers::{self, formatter_of_logger, print_binding_type};
 use kappa_params::exception_without_parameter::Errors;
 use kappa_params::remanent_parameters::{get_link_mode, get_logger, get_symbols};
 use kappa_params::remanent_parameters_sig::{LinkMode, Parameters};
 use kappa_terms::alg_expr::{AlgExpr, BoolExpr};
 use kappa_toolset::misc_sa::print_comma;
+use ocaml_compat::format::Arg;
 
 /// `local_trace`
 pub const LOCAL_TRACE: bool = false;
@@ -37,7 +39,11 @@ pub fn print_internal_state(parameter: &Parameters, error: Errors, internal_stat
 }
 
 /// `print_binding_state`
-pub fn print_binding_state(parameter: &Parameters, error: Errors, binding_state: &BindingState) -> Errors {
+pub fn print_binding_state(
+    parameter: &Parameters,
+    error: Errors,
+    binding_state: &BindingState,
+) -> Errors {
     match binding_state {
         BindingState::Free => error,
         BindingState::LnkType(agent_name, site_name) => {
@@ -58,48 +64,89 @@ pub fn print_link_state(parameter: &Parameters, error: Errors, link: &ck::Link) 
     let sy = get_symbols(parameter);
     let logger = get_logger(parameter);
     match link {
-        ck::Link::LnkValue(agent_index, agent_name, site_name, link_index, _) => match get_link_mode(parameter) {
-            LinkMode::BoundIndices => {
-                let l = string_of_c_link_value(*link_index);
-                lfprintf!(logger, "%s%s%s%s", sy.open_binding_state, sy.bound, l.as_str(), sy.close_binding_state);
-                error
+        ck::Link::LnkValue(agent_index, agent_name, site_name, link_index, _) => {
+            match get_link_mode(parameter) {
+                LinkMode::BoundIndices => {
+                    let l = string_of_c_link_value(*link_index);
+                    lfprintf!(
+                        logger,
+                        "%s%s%s%s",
+                        sy.open_binding_state,
+                        sy.bound,
+                        l.as_str(),
+                        sy.close_binding_state
+                    );
+                    error
+                }
+                LinkMode::SiteAddress => {
+                    let i = string_of_agent_id(*agent_index);
+                    lfprintf!(
+                        logger,
+                        "%s%s(%s,%s)%s%s",
+                        sy.open_binding_state,
+                        sy.bound,
+                        agent_name.as_str(),
+                        i.as_str(),
+                        sy.at,
+                        site_name.as_str()
+                    );
+                    error
+                }
+                LinkMode::BoundType => {
+                    let s = string_of_binding_type(sy.btype_sep, agent_name, site_name);
+                    lfprintf!(
+                        logger,
+                        "%s%s%s%s",
+                        sy.open_binding_state,
+                        sy.bound,
+                        s.as_str(),
+                        sy.close_binding_state
+                    );
+                    error
+                }
             }
-            LinkMode::SiteAddress => {
-                let i = string_of_agent_id(*agent_index);
-                lfprintf!(
-                    logger,
-                    "%s%s(%s,%s)%s%s",
-                    sy.open_binding_state,
-                    sy.bound,
-                    agent_name.as_str(),
-                    i.as_str(),
-                    sy.at,
-                    site_name.as_str()
-                );
-                error
-            }
-            LinkMode::BoundType => {
-                let s = string_of_binding_type(sy.btype_sep, agent_name, site_name);
-                lfprintf!(logger, "%s%s%s%s", sy.open_binding_state, sy.bound, s.as_str(), sy.close_binding_state);
-                error
-            }
-        },
+        }
         ck::Link::Free => {
-            lfprintf!(logger, "%s%s%s", sy.open_binding_state, sy.free, sy.close_binding_state);
+            lfprintf!(
+                logger,
+                "%s%s%s",
+                sy.open_binding_state,
+                sy.free,
+                sy.close_binding_state
+            );
             error
         }
         ck::Link::LnkAny(_) => {
-            lfprintf!(logger, "%s%s%s", sy.open_binding_state, sy.link_to_any, sy.close_binding_state);
+            lfprintf!(
+                logger,
+                "%s%s%s",
+                sy.open_binding_state,
+                sy.link_to_any,
+                sy.close_binding_state
+            );
             error
         }
         ck::Link::LnkMissing => error,
         ck::Link::LnkSome(_) => {
-            lfprintf!(logger, "%s%s%s", sy.open_binding_state, sy.link_to_some, sy.close_binding_state);
+            lfprintf!(
+                logger,
+                "%s%s%s",
+                sy.open_binding_state,
+                sy.link_to_some,
+                sy.close_binding_state
+            );
             error
         }
         ck::Link::LnkType((agent_name, _), (site_name, _)) => {
             let s = string_of_binding_type(sy.btype_sep, agent_name, site_name);
-            lfprintf!(logger, "%s%s%s%s", sy.open_binding_state, sy.bound, s.as_str(), sy.close_binding_state);
+            lfprintf!(
+                logger,
+                "%s%s%s%s",
+                sy.open_binding_state,
+                sy.bound,
+                s.as_str(),
+                sy.close_binding_state
+            );
             error
         }
     }
@@ -115,7 +162,14 @@ pub fn print_port(parameter: &Parameters, error: Errors, port: &ck::Port) -> Err
             Some(x) => x.as_str(),
             None => "#",
         };
-        lfprintf!(logger, "%s%s%s%s", sy.open_internal_state, sy.internal_state_symbol, s, sy.close_internal_state);
+        lfprintf!(
+            logger,
+            "%s%s%s%s",
+            sy.open_internal_state,
+            sy.internal_state_symbol,
+            s,
+            sy.close_internal_state
+        );
     }
     print_link_state(parameter, error, &port.port_link)
 }
@@ -127,20 +181,48 @@ pub fn print_counter(parameter: &Parameters, error: Errors, counter: &ck::Counte
     lfprintf!(logger, "%s", counter.counter_name.as_str());
     match &counter.counter_test {
         Some(ck::CounterTest::Ceq(n)) => {
-            lfprintf!(logger, "%s%s%i%s", sy.open_counterceq, sy.counterceq_symbol, Arg::I(*n), sy.close_counterceq)
+            lfprintf!(
+                logger,
+                "%s%s%i%s",
+                sy.open_counterceq,
+                sy.counterceq_symbol,
+                Arg::I(*n),
+                sy.close_counterceq
+            )
         }
         Some(ck::CounterTest::Cgte(n)) => {
-            lfprintf!(logger, "%s%s%i%s", sy.open_countercgte, sy.countercgte_symbol, Arg::I(*n), sy.close_countercgte)
+            lfprintf!(
+                logger,
+                "%s%s%i%s",
+                sy.open_countercgte,
+                sy.countercgte_symbol,
+                Arg::I(*n),
+                sy.close_countercgte
+            )
         }
         Some(ck::CounterTest::Cvar(s)) => {
-            lfprintf!(logger, "%s%s%s%s", sy.open_countercvar, sy.countercvar_symbol, s.as_str(), sy.close_countercvar)
+            lfprintf!(
+                logger,
+                "%s%s%s%s",
+                sy.open_countercvar,
+                sy.countercvar_symbol,
+                s.as_str(),
+                sy.close_countercvar
+            )
         }
         Some(ck::CounterTest::Unknown) | None => {}
     }
     match counter.counter_delta {
         Some(0) | None => {}
         Some(n) if n > 0 => {
-            lfprintf!(logger, "%s%s%i%s", sy.open_counterdelta, sy.counterdeltaplus_symbol, Arg::I(n), sy.close_counterdelta)
+            lfprintf!(
+                logger,
+                "%s%s%i%s",
+                sy.open_counterdelta,
+                sy.counterdeltaplus_symbol,
+                Arg::I(n),
+                sy.close_counterdelta
+            )
         }
         // upstream: closed with the `CVAR` closing symbol
         Some(n) => lfprintf!(
@@ -156,7 +238,11 @@ pub fn print_counter(parameter: &Parameters, error: Errors, counter: &ck::Counte
 }
 
 /// `print_interface`
-pub fn print_interface(parameter: &Parameters, error: Errors, interface: &Interface<ck::Counter>) -> Errors {
+pub fn print_interface(
+    parameter: &Parameters,
+    error: Errors,
+    interface: &Interface<ck::Counter>,
+) -> Errors {
     let comma = get_symbols(parameter).site_sep.0;
     let mut error = error;
     let mut bool_ = false;
@@ -183,7 +269,12 @@ pub fn print_interface(parameter: &Parameters, error: Errors, interface: &Interf
 /// `print_agent`
 pub fn print_agent(parameter: &Parameters, error: Errors, agent: &ck::Agent) -> Errors {
     let sy = get_symbols(parameter);
-    lfprintf!(get_logger(parameter), "%s%s", agent.agent_name.as_str(), sy.agent_open);
+    lfprintf!(
+        get_logger(parameter),
+        "%s%s",
+        agent.agent_name.as_str(),
+        sy.agent_open
+    );
     let error = print_interface(parameter, error, &agent.ag_intf);
     lfprintf!(get_logger(parameter), "%s", sy.agent_close);
     error
@@ -214,7 +305,11 @@ pub fn print_mixture(parameter: &Parameters, error: Errors, mixture: &Mixture) -
                 m = mm;
             }
             Mixture::Dot(i, agent, mm) | Mixture::Plus(i, agent, mm) => {
-                let sep = if matches!(m, Mixture::Dot(..)) { sy.agent_sep_dot.0 } else { sy.agent_sep_plus.0 };
+                let sep = if matches!(m, Mixture::Dot(..)) {
+                    sy.agent_sep_dot.0
+                } else {
+                    sy.agent_sep_plus.0
+                };
                 if bool_ {
                     let i = string_of_agent_id(*i);
                     lfprintf!(logger, "%s%s", sep, i.as_str());
@@ -228,11 +323,19 @@ pub fn print_mixture(parameter: &Parameters, error: Errors, mixture: &Mixture) -
 }
 
 fn open_sym(parameter: &Parameters) {
-    lfprintf!(get_logger(parameter), "%s", get_symbols(parameter).agent_open);
+    lfprintf!(
+        get_logger(parameter),
+        "%s",
+        get_symbols(parameter).agent_open
+    );
 }
 
 fn close_sym(parameter: &Parameters) {
-    lfprintf!(get_logger(parameter), "%s", get_symbols(parameter).agent_close);
+    lfprintf!(
+        get_logger(parameter),
+        "%s",
+        get_symbols(parameter).agent_close
+    );
 }
 
 /// prints on the formatter of the logger, if it has one
@@ -341,6 +444,10 @@ pub fn print_bool(parameter: &Parameters, error: Errors, b: &BoolExpr<Mixture, S
 /// `print_rule`
 pub fn print_rule(parameter: &Parameters, error: Errors, rule: &ck::Rule<Mixture>) -> Errors {
     let error = print_mixture(parameter, error, &rule.lhs);
-    lfprintf!(get_logger(parameter), "%s", get_symbols(parameter).uni_arrow);
+    lfprintf!(
+        get_logger(parameter),
+        "%s",
+        get_symbols(parameter).uni_arrow
+    );
     print_mixture(parameter, error, &rule.rhs)
 }

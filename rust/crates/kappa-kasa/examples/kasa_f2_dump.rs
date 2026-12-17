@@ -11,7 +11,9 @@ use kappa_kasa::frontend::print_handler;
 use kappa_logging::lfprintf;
 use kappa_logging::loggers::print_newline;
 use kappa_params::exception::catch;
-use kappa_params::exception_without_parameter::{empty_exceptions_caught_and_uncaught, to_json, Errors};
+use kappa_params::exception_without_parameter::{
+    empty_exceptions_caught_and_uncaught, to_json, Errors,
+};
 use kappa_params::remanent_parameters::{get_logger, get_parameters, update_prefix};
 use kappa_params::remanent_parameters_sig::{CalledFrom, MarshalisableParameters, Parameters, Tm};
 use ocaml_compat::stdio;
@@ -21,14 +23,24 @@ fn det(p: Parameters) -> Parameters {
     let m = MarshalisableParameters {
         command_line: Rc::from(vec!["KaSa".to_string(), "oracle".to_string()]),
         // Unix.gmtime 0.
-        launching_date: Tm { tm_sec: 0, tm_min: 0, tm_hour: 0, tm_mday: 1, tm_mon: 0, tm_year: 70 },
+        launching_date: Tm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 1,
+            tm_mon: 0,
+            tm_year: 70,
+        },
         time_shift: 0,
         hostname: "host".into(),
         version: "VERSION".into(),
         tk_interface: false,
         ..(*p.marshalisable_parameters).clone()
     };
-    Parameters { marshalisable_parameters: Rc::new(m), ..p }
+    Parameters {
+        marshalisable_parameters: Rc::new(m),
+        ..p
+    }
 }
 
 fn queries(p: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
@@ -67,11 +79,20 @@ fn queries(p: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
         h::nrules(p, &error, handler),
         h::nvars(p, &error, handler)
     ));
-    let join = |l: &[i64]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+    let join = |l: &[i64]| {
+        l.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     for a in 0..=nagents {
         let pa = format!("agent {a}");
-        q(&mut error, format!("{pa} string_of_agent"), &mut |e| h::string_of_agent(p, e, handler, a));
-        q(&mut error, format!("{pa} translate_agent"), &mut |e| h::translate_agent(p, e, handler, a));
+        q(&mut error, format!("{pa} string_of_agent"), &mut |e| {
+            h::string_of_agent(p, e, handler, a)
+        });
+        q(&mut error, format!("{pa} translate_agent"), &mut |e| {
+            h::translate_agent(p, e, handler, a)
+        });
         q(&mut error, format!("{pa} translate_agent_pos"), &mut |e| {
             h::translate_agent_gen(Some(("f2", 1)), None, "msg", p, e, handler, a)
         });
@@ -81,13 +102,18 @@ fn queries(p: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
             (e, format!("{n} {k} [{}]", l.join("; ")))
         });
         let e0 = error.clone();
-        let (e, last) = catch(|| h::last_site_of_agent(p, e0.clone(), handler, a)).unwrap_or((error.clone(), -2));
+        let (e, last) = catch(|| h::last_site_of_agent(p, e0.clone(), handler, a))
+            .unwrap_or((error.clone(), -2));
         error = e;
         line(&format!("{pa} last_site {last}"));
-        q(&mut error, format!("{pa} complementary_interface"), &mut |e| {
-            let (e, l) = h::complementary_interface(p, e, handler, a, &[0, 2]);
-            (e, join(&l))
-        });
+        q(
+            &mut error,
+            format!("{pa} complementary_interface"),
+            &mut |e| {
+                let (e, l) = h::complementary_interface(p, e, handler, a, &[0, 2]);
+                (e, join(&l))
+            },
+        );
         for s in 0..=last + 1 {
             let ps = format!("{pa} site {s}");
             q(&mut error, format!("{ps} translate_site"), &mut |e| {
@@ -106,16 +132,28 @@ fn queries(p: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
                 let (e, x) = h::is_counter(p, e, handler, a, s);
                 (e, x.to_string())
             });
-            q(&mut error, format!("{ps} string_of_site"), &mut |e| h::string_of_site(p, e, handler, None, false, a, s));
-            q(&mut error, format!("{ps} string_of_site_p"), &mut |e| h::string_of_site(p, e, handler, None, true, a, s));
-            q(&mut error, format!("{ps} string_of_site_state0"), &mut |e| {
-                h::string_of_site(p, e, handler, Some(0), false, a, s)
+            q(&mut error, format!("{ps} string_of_site"), &mut |e| {
+                h::string_of_site(p, e, handler, None, false, a, s)
             });
-            q(&mut error, format!("{ps} string_of_site_contact_map"), &mut |e| {
-                h::string_of_site_contact_map(p, e, handler, a, s)
+            q(&mut error, format!("{ps} string_of_site_p"), &mut |e| {
+                h::string_of_site(p, e, handler, None, true, a, s)
             });
-            q(&mut error, format!("{ps} file_name"), &mut |e| h::string_of_site_in_file_name(p, e, handler, a, s));
-            q(&mut error, format!("{ps} update_views"), &mut |e| h::string_of_site_update_views(p, e, handler, a, s));
+            q(
+                &mut error,
+                format!("{ps} string_of_site_state0"),
+                &mut |e| h::string_of_site(p, e, handler, Some(0), false, a, s),
+            );
+            q(
+                &mut error,
+                format!("{ps} string_of_site_contact_map"),
+                &mut |e| h::string_of_site_contact_map(p, e, handler, a, s),
+            );
+            q(&mut error, format!("{ps} file_name"), &mut |e| {
+                h::string_of_site_in_file_name(p, e, handler, a, s)
+            });
+            q(&mut error, format!("{ps} update_views"), &mut |e| {
+                h::string_of_site_update_views(p, e, handler, a, s)
+            });
             q(&mut error, format!("{ps} has_a_binding_state"), &mut |e| {
                 let (e, x) = h::has_a_binding_state(p, e, handler, a, s);
                 (e, x.to_string())
@@ -125,8 +163,8 @@ fn queries(p: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
                 (e, join(&l))
             });
             let e0 = error.clone();
-            let (e, last_st) =
-                catch(|| h::last_state_of_site(p, e0.clone(), handler, a, s)).unwrap_or((error.clone(), -2));
+            let (e, last_st) = catch(|| h::last_state_of_site(p, e0.clone(), handler, a, s))
+                .unwrap_or((error.clone(), -2));
             error = e;
             line(&format!("{ps} last_state {last_st}"));
             for st in 0..=last_st + 1 {
@@ -135,7 +173,9 @@ fn queries(p: &Parameters, error: Errors, handler: &KappaHandler) -> Errors {
                     let (e, x) = h::translate_state(p, e, handler, a, s, st);
                     (e, state_str(&x))
                 });
-                q(&mut error, format!("{pst} string_of_state"), &mut |e| h::string_of_state(p, e, handler, a, s, st));
+                q(&mut error, format!("{pst} string_of_state"), &mut |e| {
+                    h::string_of_state(p, e, handler, a, s, st)
+                });
                 q(&mut error, format!("{pst} fully"), &mut |e| {
                     h::string_of_state_fully_deciphered(p, e, handler, a, s, st)
                 });
@@ -189,7 +229,11 @@ fn run() -> i32 {
             return 2;
         }
     };
-    let sv = if matches!(syntax.as_str(), "3" | "v3" | "V3") { Syntax::V3 } else { Syntax::V4 };
+    let sv = if matches!(syntax.as_str(), "3" | "v3" | "V3") {
+        Syntax::V3
+    } else {
+        Syntax::V4
+    };
     let compil = match parse_files_logged(
         sv,
         &files,
@@ -209,7 +253,8 @@ fn run() -> i32 {
     };
     let log = get_logger(&p).clone();
     let r = catch(|| {
-        let (error, refined) = translate_compil(&p, empty_exceptions_caught_and_uncaught(), &compil);
+        let (error, refined) =
+            translate_compil(&p, empty_exceptions_caught_and_uncaught(), &compil);
         let (error, handler) = scan_compil(&p, error, &refined);
         let error = print_handler::print_handler(&update_prefix(&p, "Signature:"), error, &handler);
         let error = queries(&p, error, &handler);
@@ -226,6 +271,10 @@ fn run() -> i32 {
 }
 
 fn main() {
-    let code = std::thread::Builder::new().stack_size(1 << 30).spawn(run).map(|h| h.join().unwrap_or(3)).unwrap_or(3);
+    let code = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .map(|h| h.join().unwrap_or(3))
+        .unwrap_or(3);
     std::process::exit(code);
 }

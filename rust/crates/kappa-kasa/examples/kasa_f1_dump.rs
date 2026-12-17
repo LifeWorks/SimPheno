@@ -1,15 +1,17 @@
 //! Rust mirror of dev/oracle/oracle_kasa_f1.ml (`Prepreprocess` dump):
 //! `kasa_f1_dump SYNTAX FILE...`.
 
+use kappa_ds::logical_formulae::Formula;
+use kappa_grammar::ast::{InitT, ModifExpr};
 use kappa_grammar::driver::{parse_files_logged, Syntax};
 use kappa_kasa::frontend::ckappa_sig::{Interface, Mixture};
 use kappa_kasa::frontend::prepreprocess::translate_compil;
 use kappa_kasa::frontend::print_ckappa::{print_alg, print_bool, print_rule};
-use kappa_ds::logical_formulae::Formula;
-use kappa_grammar::ast::{InitT, ModifExpr};
 use kappa_logging::lfprintf;
 use kappa_logging::loggers::{fprintf, print_newline};
-use kappa_params::exception_without_parameter::{empty_exceptions_caught_and_uncaught, to_json, Errors};
+use kappa_params::exception_without_parameter::{
+    empty_exceptions_caught_and_uncaught, to_json, Errors,
+};
 use kappa_params::remanent_parameters::{get_logger, get_parameters};
 use kappa_params::remanent_parameters_sig::{CalledFrom, Parameters};
 use kappa_terms::alg_expr::AlgExpr;
@@ -60,7 +62,10 @@ fn dump(p: &Parameters, error: Errors, c: &kappa_kasa::frontend::ckappa_sig::CkC
         line(&format!("ast: {}", rule.ast));
         line(&format!("ast_no_rate: {}", rule.ast_no_rate));
         line(&format!("original_ast: {}", rule.original_ast));
-        line(&format!("original_ast_no_rate: {}", rule.original_ast_no_rate));
+        line(&format!(
+            "original_ast_no_rate: {}",
+            rule.original_ast_no_rate
+        ));
         error = print_rule(p, error, rule);
         print_newline(log);
         error = print_alg(p, error, &rule.k_def.0);
@@ -83,7 +88,11 @@ fn dump(p: &Parameters, error: Errors, c: &kappa_kasa::frontend::ckappa_sig::CkC
             match i {
                 Interface::EmptyIntf => break,
                 Interface::PortSep(port, j) => {
-                    let ints: Vec<&str> = port.port_int.iter().map(|x| x.as_deref().unwrap_or("#")).collect();
+                    let ints: Vec<&str> = port
+                        .port_int
+                        .iter()
+                        .map(|x| x.as_deref().unwrap_or("#"))
+                        .collect();
                     let ints = ints.join(",");
                     let f = match port.port_free {
                         None => "?",
@@ -103,7 +112,12 @@ fn dump(p: &Parameters, error: Errors, c: &kappa_kasa::frontend::ckappa_sig::CkC
                     fprintf(
                         log,
                         " %s{%i,%s,%s}",
-                        &mut [Arg::s(c.counter_sig_name.as_str()), Arg::I(c.counter_sig_default), Arg::s(mn.as_str()), Arg::s(mx.as_str())],
+                        &mut [
+                            Arg::s(c.counter_sig_name.as_str()),
+                            Arg::I(c.counter_sig_default),
+                            Arg::s(mn.as_str()),
+                            Arg::s(mx.as_str()),
+                        ],
                     );
                     i = j;
                 }
@@ -122,7 +136,11 @@ fn dump(p: &Parameters, error: Errors, c: &kappa_kasa::frontend::ckappa_sig::CkC
         lfprintf!(log, " ");
         match init {
             InitT::InitMix((m, _)) => {
-                error = print_alg(p, error, &AlgExpr::<Mixture, String>::KappaInstance(m.clone()));
+                error = print_alg(
+                    p,
+                    error,
+                    &AlgExpr::<Mixture, String>::KappaInstance(m.clone()),
+                );
             }
             InitT::InitTok(l) => {
                 for (t, _) in l {
@@ -185,7 +203,11 @@ fn run() -> i32 {
             return 2;
         }
     };
-    let sv = if matches!(syntax.as_str(), "3" | "v3" | "V3") { Syntax::V3 } else { Syntax::V4 };
+    let sv = if matches!(syntax.as_str(), "3" | "v3" | "V3") {
+        Syntax::V3
+    } else {
+        Syntax::V4
+    };
     let compil = match parse_files_logged(
         sv,
         &files,
@@ -204,7 +226,8 @@ fn run() -> i32 {
         }
     };
     let r = kappa_params::exception::catch(|| {
-        let (error, refined) = translate_compil(&p, empty_exceptions_caught_and_uncaught(), &compil);
+        let (error, refined) =
+            translate_compil(&p, empty_exceptions_caught_and_uncaught(), &compil);
         dump(&p, error, &refined)
     });
     stdio::with_out(|f| f.print_flush());
@@ -217,6 +240,10 @@ fn run() -> i32 {
 }
 
 fn main() {
-    let code = std::thread::Builder::new().stack_size(1 << 30).spawn(run).map(|h| h.join().unwrap_or(3)).unwrap_or(3);
+    let code = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .map(|h| h.join().unwrap_or(3))
+        .unwrap_or(3);
     std::process::exit(code);
 }

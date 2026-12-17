@@ -16,12 +16,12 @@
 //! * `dot_of_contact_map` drops the errors of its second fold.
 
 use super::cckappa_sig::{
-    self as cc, CounterAction, EnrichedInit, EnrichedRule, EnrichedVariable, IntervalAgent, KaSimSiteSet,
-    KappaHandler, Port, ProperAgent, SiteAddress,
+    self as cc, CounterAction, EnrichedInit, EnrichedRule, EnrichedVariable, IntervalAgent,
+    KaSimSiteSet, KappaHandler, Port, ProperAgent, SiteAddress,
 };
 use super::ckappa_sig::{
-    self as ck, CAgentId, CAgentName, CGuardParameter, CSiteName, CState, CkCompil, CounterTest, Interface,
-    Interval, Link, SiteMap, SiteType, StateDic,
+    self as ck, CAgentId, CAgentName, CGuardParameter, CSiteName, CState, CkCompil, CounterTest,
+    Interface, Interval, Link, SiteMap, SiteType, StateDic,
 };
 use crate::ok;
 use kappa_ds::loc::{Annoted, Loc};
@@ -36,8 +36,8 @@ use kappa_params::exception_without_parameter::Errors;
 use kappa_params::exn::Exn;
 use kappa_params::headers;
 use kappa_params::remanent_parameters::{
-    get_called_from, get_contact_map, get_logger, get_pure_contact, get_syntax_version, open_contact_map_file,
-    set_logger,
+    get_called_from, get_contact_map, get_logger, get_pure_contact, get_syntax_version,
+    open_contact_map_file, set_logger,
 };
 use kappa_params::remanent_parameters_sig::{CalledFrom, Parameters, SyntaxVersion};
 use kappa_terms::alg_expr::{AlgExpr, BoolExpr};
@@ -62,8 +62,24 @@ fn w<T>(p: &Parameters, e: Errors, line: i64, message: &str, default: T) -> (Err
     warn(p, e, (FILE, line), message, Exn::Exit, default)
 }
 
-fn w_pos<T>(p: &Parameters, e: Errors, line: i64, message: &str, pos: &Loc, default: T) -> (Errors, T) {
-    warn_gen(p, e, None, (FILE, line), message, Some(pos), Exn::Exit, default)
+fn w_pos<T>(
+    p: &Parameters,
+    e: Errors,
+    line: i64,
+    message: &str,
+    pos: &Loc,
+    default: T,
+) -> (Errors, T) {
+    warn_gen(
+        p,
+        e,
+        None,
+        (FILE, line),
+        message,
+        Some(pos),
+        Exn::Exit,
+        default,
+    )
 }
 
 /// `Exception.check_point Exception.warn parameters error error' __POS__
@@ -138,7 +154,14 @@ fn alg_map(f: &mut MixF<'_>, error: Errors, alg: &CAlg) -> (Errors, CcAlg) {
         AlgExpr::BinAlgOp(op, m1, m2) => {
             let (error, m1p) = alg_map(f, error, &m1.0);
             let (error, m2p) = alg_map(f, error, &m2.0);
-            (error, AlgExpr::BinAlgOp(*op, Box::new((m1p, m1.1.clone())), Box::new((m2p, m2.1.clone()))))
+            (
+                error,
+                AlgExpr::BinAlgOp(
+                    *op,
+                    Box::new((m1p, m1.1.clone())),
+                    Box::new((m2p, m2.1.clone())),
+                ),
+            )
         }
         AlgExpr::UnAlgOp(op, m1) => {
             let (error, m1p) = alg_map(f, error, &m1.0);
@@ -147,11 +170,17 @@ fn alg_map(f: &mut MixF<'_>, error: Errors, alg: &CAlg) -> (Errors, CcAlg) {
         AlgExpr::DiffKappaInstance(m1, pattern) => {
             let (error, m1p) = alg_map(f, error, &m1.0);
             let (error, pp) = f(error, pattern);
-            (error, AlgExpr::DiffKappaInstance(Box::new((m1p, m1.1.clone())), pp))
+            (
+                error,
+                AlgExpr::DiffKappaInstance(Box::new((m1p, m1.1.clone())), pp),
+            )
         }
         AlgExpr::DiffToken(m1, token) => {
             let (error, m1p) = alg_map(f, error, &m1.0);
-            (error, AlgExpr::DiffToken(Box::new((m1p, m1.1.clone())), token.clone()))
+            (
+                error,
+                AlgExpr::DiffToken(Box::new((m1p, m1.1.clone())), token.clone()),
+            )
         }
         AlgExpr::StateAlgOp(s) => (error, AlgExpr::StateAlgOp(*s)),
         AlgExpr::AlgVar(s) => (error, AlgExpr::AlgVar(s.clone())),
@@ -167,7 +196,11 @@ fn alg_map(f: &mut MixF<'_>, error: Errors, alg: &CAlg) -> (Errors, CcAlg) {
             let (error, np) = alg_map(f, error, &n.0);
             (
                 error,
-                AlgExpr::If(Box::new((cp_, c.1.clone())), Box::new((yp, y.1.clone())), Box::new((np, n.1.clone()))),
+                AlgExpr::If(
+                    Box::new((cp_, c.1.clone())),
+                    Box::new((yp, y.1.clone())),
+                    Box::new((np, n.1.clone())),
+                ),
             )
         }
     }
@@ -180,23 +213,44 @@ fn bool_map(f: &mut MixF<'_>, error: Errors, b: &CBool) -> (Errors, CcBool) {
         BoolExpr::False => (error, BoolExpr::False),
         BoolExpr::UnBoolOp(op, b1) => {
             let (error, b1p) = bool_map(f, error, &b1.0);
-            (error, BoolExpr::UnBoolOp(*op, Box::new((b1p, b1.1.clone()))))
+            (
+                error,
+                BoolExpr::UnBoolOp(*op, Box::new((b1p, b1.1.clone()))),
+            )
         }
         BoolExpr::BinBoolOp(op, b1, b2) => {
             let (error, b1p) = bool_map(f, error, &b1.0);
             let (error, b2p) = bool_map(f, error, &b2.0);
-            (error, BoolExpr::BinBoolOp(*op, Box::new((b1p, b1.1.clone())), Box::new((b2p, b2.1.clone()))))
+            (
+                error,
+                BoolExpr::BinBoolOp(
+                    *op,
+                    Box::new((b1p, b1.1.clone())),
+                    Box::new((b2p, b2.1.clone())),
+                ),
+            )
         }
         BoolExpr::CompareOp(op, m1, m2) => {
             let (error, m1p) = alg_map(f, error, &m1.0);
             let (error, m2p) = alg_map(f, error, &m2.0);
-            (error, BoolExpr::CompareOp(*op, Box::new((m1p, m1.1.clone())), Box::new((m2p, m2.1.clone()))))
+            (
+                error,
+                BoolExpr::CompareOp(
+                    *op,
+                    Box::new((m1p, m1.1.clone())),
+                    Box::new((m2p, m2.1.clone())),
+                ),
+            )
         }
     }
 }
 
 /// `Prepreprocess.print_expr_map f error alg`
-fn print_expr_map(f: &mut MixF<'_>, error: Errors, e: &PExpr<ck::Mixture, String>) -> (Errors, PExpr<CM, String>) {
+fn print_expr_map(
+    f: &mut MixF<'_>,
+    error: Errors,
+    e: &PExpr<ck::Mixture, String>,
+) -> (Errors, PExpr<CM, String>) {
     match e {
         PrintExpr::StrPexpr(s) => (error, PrintExpr::StrPexpr(s.clone())),
         PrintExpr::AlgPexpr((alg, pos)) => {
@@ -282,7 +336,16 @@ fn modif_map(
 pub fn empty_mixture(p: &Parameters, error: Errors) -> (Errors, CM) {
     let (error, views) = ok(QS::create(p, error, 0));
     let (error, bonds) = ok(QS::create(p, error, 0));
-    (error, CM { views, bonds, plus: Vec::new(), dot: Vec::new(), c_mixture: ck::Mixture::EmptyMix })
+    (
+        error,
+        CM {
+            views,
+            bonds,
+            plus: Vec::new(),
+            dot: Vec::new(),
+            c_mixture: ck::Mixture::EmptyMix,
+        },
+    )
 }
 
 /// `empty_rule handler error`
@@ -313,7 +376,10 @@ pub fn length_mixture(mixture: &ck::Mixture) -> i64 {
     loop {
         match m {
             ck::Mixture::EmptyMix => return size,
-            ck::Mixture::Comma(_, m2) | ck::Mixture::Dot(_, _, m2) | ck::Mixture::Plus(_, _, m2) | ck::Mixture::Skip(m2) => {
+            ck::Mixture::Comma(_, m2)
+            | ck::Mixture::Dot(_, _, m2)
+            | ck::Mixture::Plus(_, _, m2)
+            | ck::Mixture::Skip(m2) => {
                 m = m2;
                 size += 1;
             }
@@ -339,8 +405,17 @@ fn add_bond(
         (_, None) => Map::empty(),
         (_, Some(i)) => i,
     };
-    let (error2, updated) =
-        map::add(p, error.clone(), site, SiteAddress { agent_index: id_agent2, agent_type: agent2, site: site2 }, &old);
+    let (error2, updated) = map::add(
+        p,
+        error.clone(),
+        site,
+        SiteAddress {
+            agent_index: id_agent2,
+            agent_type: agent2,
+            site: site2,
+        },
+        &old,
+    );
     let error = cp(p, error, error2, 153);
     ok(QS::set(p, error, id_agent, updated, bond_list))
 }
@@ -356,7 +431,8 @@ pub fn translate_agent_sig(
     kasim_id: CAgentId,
     map0: CounterDefault,
 ) -> (Errors, cc::AgentSig, CounterDefault) {
-    let (error, (b, output)) = allocate_bool(p, error, agent.agent_name.clone(), &handler.agents_dic);
+    let (error, (b, output)) =
+        allocate_bool(p, error, agent.agent_name.clone(), &handler.agents_dic);
     let (error, agent_name) = match (b, output) {
         (_, None) | (true, _) => w(p, error, 168, "", ck::DUMMY_AGENT_NAME),
         (_, Some(i)) => (error, i),
@@ -373,8 +449,12 @@ pub fn translate_agent_sig(
         match interface {
             Interface::EmptyIntf => break,
             Interface::CounterSep(counter, rest) => {
-                let (e, (b, output)) =
-                    allocate_bool(p, error, SiteType::Counter(counter.counter_sig_name.clone()), &site_dic);
+                let (e, (b, output)) = allocate_bool(
+                    p,
+                    error,
+                    SiteType::Counter(counter.counter_sig_name.clone()),
+                    &site_dic,
+                );
                 let (e, counter_name) = match (b, output) {
                     (_, None) | (true, _) => w(
                         p,
@@ -390,7 +470,12 @@ pub fn translate_agent_sig(
                     p,
                     e.clone(),
                     counter_name,
-                    Port { site_name: counter_name, site_position: Loc::dummy(), site_state: test.clone(), site_free: None },
+                    Port {
+                        site_name: counter_name,
+                        site_position: Loc::dummy(),
+                        site_state: test.clone(),
+                        site_free: None,
+                    },
                     &c_interface,
                 );
                 c_interface = ci;
@@ -404,18 +489,26 @@ pub fn translate_agent_sig(
             Interface::PortSep(port, rest) => {
                 // internal states
                 if !port.port_int.is_empty() {
-                    let (e, (b, output)) =
-                        allocate_bool(p, error, SiteType::Internal(port.port_name.clone()), &site_dic);
+                    let (e, (b, output)) = allocate_bool(
+                        p,
+                        error,
+                        SiteType::Internal(port.port_name.clone()),
+                        &site_dic,
+                    );
                     let (e, site_name) = match (b, output) {
-                        (_, None) | (true, _) => {
-                            w(p, e, 249, &format!("{} {}", agent.agent_name, port.port_name), ck::DUMMY_SITE_NAME)
-                        }
+                        (_, None) | (true, _) => w(
+                            p,
+                            e,
+                            249,
+                            &format!("{} {}", agent.agent_name, port.port_name),
+                            ck::DUMMY_SITE_NAME,
+                        ),
                         (_, Some(i)) => (e, i),
                     };
-                    let (e, state_dic) =
-                        misc_sa::unsome(ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)), |e| {
-                            w(p, e, 262, "", Dictionary::init())
-                        });
+                    let (e, state_dic) = misc_sa::unsome(
+                        ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)),
+                        |e| w(p, e, 262, "", Dictionary::init()),
+                    );
                     let mut e = e;
                     let mut internal_list: Vec<CState> = Vec::new();
                     for state in &port.port_int {
@@ -426,9 +519,12 @@ pub fn translate_agent_sig(
                                 internal_list = l;
                             }
                             Some(a) => {
-                                let (e2, (b, output)) = allocate_bool(p, e, SiteType::Internal(a.clone()), &state_dic);
+                                let (e2, (b, output)) =
+                                    allocate_bool(p, e, SiteType::Internal(a.clone()), &state_dic);
                                 let (e2, internal) = match (b, output) {
-                                    (_, None) | (true, _) => w(p, e2, 280, "", ck::DUMMY_STATE_INDEX),
+                                    (_, None) | (true, _) => {
+                                        w(p, e2, 280, "", ck::DUMMY_STATE_INDEX)
+                                    }
                                     (_, Some(i)) => (e2, i),
                                 };
                                 e = e2;
@@ -440,7 +536,12 @@ pub fn translate_agent_sig(
                         p,
                         e.clone(),
                         site_name,
-                        Port { site_name, site_position: Loc::dummy(), site_state: internal_list, site_free: port.port_free },
+                        Port {
+                            site_name,
+                            site_position: Loc::dummy(),
+                            site_state: internal_list,
+                            site_free: port.port_free,
+                        },
                         &c_interface,
                     );
                     c_interface = ci;
@@ -452,8 +553,12 @@ pub fn translate_agent_sig(
                         error = w(p, error, 307, "", ()).0;
                     }
                     Link::Free => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Binding(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Binding(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (_, None) | (true, _) => error = e,
                             (_, Some(site_name)) => {
@@ -504,8 +609,18 @@ fn interval(min: Option<CState>, max: Option<CState>) -> Interval<CState> {
     Interval { min, max }
 }
 
-fn iport(site_name: CSiteName, site_free: Option<bool>, min: Option<CState>, max: Option<CState>) -> Port<Interval<CState>> {
-    Port { site_name, site_position: Loc::dummy(), site_free, site_state: interval(min, max) }
+fn iport(
+    site_name: CSiteName,
+    site_free: Option<bool>,
+    min: Option<CState>,
+    max: Option<CState>,
+) -> Port<Interval<CState>> {
+    Port {
+        site_name,
+        site_position: Loc::dummy(),
+        site_free,
+        site_state: interval(min, max),
+    }
 }
 
 /// `translate_view parameters error handler k kasim_id ~creation agent
@@ -523,14 +638,27 @@ pub fn translate_view(
     question_marks: QuestionMarks,
     delta: Delta,
 ) -> (Errors, Bonds, QuestionMarks, Delta, cc::Agent) {
-    let (error, (b, output)) = allocate_bool(p, error, agent.agent_name.clone(), &handler.agents_dic);
+    let (error, (b, output)) =
+        allocate_bool(p, error, agent.agent_name.clone(), &handler.agents_dic);
     let agent_name = match (b, output) {
         (_, None) => {
-            let (error, ag) = w(p, error, 367, "", cc::Agent::UnknownAgent(agent.agent_name.clone(), kasim_id));
+            let (error, ag) = w(
+                p,
+                error,
+                367,
+                "",
+                cc::Agent::UnknownAgent(agent.agent_name.clone(), kasim_id),
+            );
             return (error, bond_list, question_marks, delta, ag);
         }
         (true, _) => {
-            return (error, bond_list, question_marks, delta, cc::Agent::UnknownAgent(agent.agent_name.clone(), kasim_id))
+            return (
+                error,
+                bond_list,
+                question_marks,
+                delta,
+                cc::Agent::UnknownAgent(agent.agent_name.clone(), kasim_id),
+            )
         }
         (_, Some(a)) => a,
     };
@@ -552,15 +680,30 @@ pub fn translate_view(
         match interface {
             Interface::EmptyIntf => break,
             Interface::CounterSep(counter, rest) => {
-                let (e, (b, output)) =
-                    allocate_bool(p, error, SiteType::Counter(counter.counter_name.clone()), &site_dic);
+                let (e, (b, output)) = allocate_bool(
+                    p,
+                    error,
+                    SiteType::Counter(counter.counter_name.clone()),
+                    &site_dic,
+                );
                 match (b, output) {
                     (_, None) => {
-                        error = w(p, e, 411, &format!("{} {}", agent_str, counter.counter_name), ()).0;
+                        error = w(
+                            p,
+                            e,
+                            411,
+                            &format!("{} {}", agent_str, counter.counter_name),
+                            (),
+                        )
+                        .0;
                     }
                     (true, _) => {
-                        let (e, ds) =
-                            set::add(p, e, SiteType::Counter(counter.counter_name.clone()), &dead_sites);
+                        let (e, ds) = set::add(
+                            p,
+                            e,
+                            SiteType::Counter(counter.counter_name.clone()),
+                            &dead_sites,
+                        );
                         dead_sites = ds;
                         error = e;
                     }
@@ -576,14 +719,24 @@ pub fn translate_view(
                         }
                         match &counter.counter_test {
                             Some(CounterTest::Ceq(i)) => {
-                                let (e2, ci) =
-                                    map::add(p, e, site_name, iport(site_name, None, Some(*i), Some(*i)), &c_interface);
+                                let (e2, ci) = map::add(
+                                    p,
+                                    e,
+                                    site_name,
+                                    iport(site_name, None, Some(*i), Some(*i)),
+                                    &c_interface,
+                                );
                                 e = e2;
                                 c_interface = ci;
                             }
                             Some(CounterTest::Cgte(i)) => {
-                                let (e2, ci) =
-                                    map::add(p, e, site_name, iport(site_name, None, Some(*i), None), &c_interface);
+                                let (e2, ci) = map::add(
+                                    p,
+                                    e,
+                                    site_name,
+                                    iport(site_name, None, Some(*i), None),
+                                    &c_interface,
+                                );
                                 e = e2;
                                 c_interface = ci;
                             }
@@ -600,18 +753,28 @@ pub fn translate_view(
                 match port.port_int.as_slice() {
                     [] => {}
                     [None] => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Internal(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Internal(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (_, None) => error = w(p, e, 482, &msg(), ()).0,
                             (true, _) => {
-                                let (e, ds) = set::add(p, e, SiteType::Internal(port.port_name.clone()), &dead_sites);
+                                let (e, ds) = set::add(
+                                    p,
+                                    e,
+                                    SiteType::Internal(port.port_name.clone()),
+                                    &dead_sites,
+                                );
                                 dead_sites = ds;
                                 error = e;
                             }
                             (_, Some(site_name)) => {
                                 // `bool` is false here (the `true` case is above)
-                                let (e, last) = last_state_of_site(p, e, handler, agent_name, site_name);
+                                let (e, last) =
+                                    last_state_of_site(p, e, handler, agent_name, site_name);
                                 let (e2, ci) = map::add(
                                     p,
                                     e.clone(),
@@ -634,22 +797,40 @@ pub fn translate_view(
                         }
                     }
                     [Some(state)] => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Internal(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Internal(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (_, None) => error = w(p, e, 545, &msg(), ()).0,
                             (true, _) => {
-                                let (e, ds) = set::add(p, e, SiteType::Internal(port.port_name.clone()), &dead_sites);
+                                let (e, ds) = set::add(
+                                    p,
+                                    e,
+                                    SiteType::Internal(port.port_name.clone()),
+                                    &dead_sites,
+                                );
                                 dead_sites = ds;
                                 error = e;
                             }
                             (_, Some(site_name)) => {
                                 let (e, state_dic) = misc_sa::unsome(
-                                    ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)),
+                                    ok(AS2::get(
+                                        p,
+                                        e,
+                                        (agent_name, site_name),
+                                        &handler.states_dic,
+                                    )),
                                     |e| w(p, e, 564, &msg(), Dictionary::init()),
                                 );
-                                let (e, (b, output)) =
-                                    allocate_bool(p, e, SiteType::Internal(state.clone()), &state_dic);
+                                let (e, (b, output)) = allocate_bool(
+                                    p,
+                                    e,
+                                    SiteType::Internal(state.clone()),
+                                    &state_dic,
+                                );
                                 match (b, output) {
                                     (_, None) | (true, _) => {
                                         let (e2, _dead_state_sites) = map::add(
@@ -697,8 +878,12 @@ pub fn translate_view(
                 // the binding state
                 match &port.port_link {
                     Link::LnkMissing if creation => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Binding(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Binding(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (_, None) | (true, _) => error = e,
                             (_, Some(site_name)) => {
@@ -720,18 +905,31 @@ pub fn translate_view(
                         }
                     }
                     Link::LnkMissing | Link::LnkAny(_) => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Binding(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Binding(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (true, _) => error = e,
                             (_, None) => error = w(p, e, 679, "", ()).0,
                             (_, Some(site_name)) => {
                                 let (e, state_dic) = misc_sa::unsome(
-                                    ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)),
+                                    ok(AS2::get(
+                                        p,
+                                        e,
+                                        (agent_name, site_name),
+                                        &handler.states_dic,
+                                    )),
                                     |e| w(p, e, 693, "", Dictionary::init()),
                                 );
                                 let (e, max) = Dictionary::last_entry(p, e, &state_dic);
-                                let state_min = if max < ck::DUMMY_STATE_INDEX { max } else { ck::DUMMY_STATE_INDEX };
+                                let state_min = if max < ck::DUMMY_STATE_INDEX {
+                                    max
+                                } else {
+                                    ck::DUMMY_STATE_INDEX
+                                };
                                 let (e2, ci) = map::add(
                                     p,
                                     e.clone(),
@@ -746,8 +944,12 @@ pub fn translate_view(
                         }
                     }
                     Link::Free => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Binding(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Binding(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (_, None) | (true, _) => error = e,
                             (_, Some(site_name)) => {
@@ -769,29 +971,52 @@ pub fn translate_view(
                         }
                     }
                     Link::LnkSome(pos) => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Binding(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Binding(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (_, None) => {
                                 error = w_pos(
                                     p,
                                     e,
                                     783,
-                                    &format!("this site cannot be bound, {} {}", agent_str, port.port_name),
+                                    &format!(
+                                        "this site cannot be bound, {} {}",
+                                        agent_str, port.port_name
+                                    ),
                                     pos,
                                     (),
                                 )
                                 .0
                             }
                             (true, _) => {
-                                let (e, ds) = set::add(p, e, SiteType::Binding(port.port_name.clone()), &dead_sites);
+                                let (e, ds) = set::add(
+                                    p,
+                                    e,
+                                    SiteType::Binding(port.port_name.clone()),
+                                    &dead_sites,
+                                );
                                 dead_sites = ds;
                                 error = e;
                             }
                             (_, Some(site_name)) => {
-                                match ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)) {
+                                match ok(AS2::get(
+                                    p,
+                                    e,
+                                    (agent_name, site_name),
+                                    &handler.states_dic,
+                                )) {
                                     (e, None) => {
-                                        let (e2, dl) = map::add(p, e.clone(), site_name, port.port_link.clone(), &dead_link_sites);
+                                        let (e2, dl) = map::add(
+                                            p,
+                                            e.clone(),
+                                            site_name,
+                                            port.port_link.clone(),
+                                            &dead_link_sites,
+                                        );
                                         dead_link_sites = dl;
                                         error = check_point(
                                             p,
@@ -806,8 +1031,13 @@ pub fn translate_view(
                                     (e, Some(state_dic)) => {
                                         let (e, max) = Dictionary::last_entry(p, e, &state_dic);
                                         if max == ck::DUMMY_STATE_INDEX {
-                                            let (e2, dl) =
-                                                map::add(p, e.clone(), site_name, port.port_link.clone(), &dead_link_sites);
+                                            let (e2, dl) = map::add(
+                                                p,
+                                                e.clone(),
+                                                site_name,
+                                                port.port_link.clone(),
+                                                &dead_link_sites,
+                                            );
                                             dead_link_sites = dl;
                                             error = check_point(
                                                 p,
@@ -819,17 +1049,33 @@ pub fn translate_view(
                                                 Exn::Exit,
                                             );
                                         } else {
-                                            let state_min =
-                                                if max < ck::DUMMY_STATE_INDEX_1 { max } else { ck::DUMMY_STATE_INDEX_1 };
+                                            let state_min = if max < ck::DUMMY_STATE_INDEX_1 {
+                                                max
+                                            } else {
+                                                ck::DUMMY_STATE_INDEX_1
+                                            };
                                             let (e2, ci) = map::add(
                                                 p,
                                                 e.clone(),
                                                 site_name,
-                                                iport(site_name, port.port_free, Some(state_min), Some(max)),
+                                                iport(
+                                                    site_name,
+                                                    port.port_free,
+                                                    Some(state_min),
+                                                    Some(max),
+                                                ),
                                                 &c_interface,
                                             );
                                             c_interface = ci;
-                                            error = check_point(p, e, e2, 879, "", Some(pos), Exn::Exit);
+                                            error = check_point(
+                                                p,
+                                                e,
+                                                e2,
+                                                879,
+                                                "",
+                                                Some(pos),
+                                                Exn::Exit,
+                                            );
                                         }
                                     }
                                 }
@@ -837,28 +1083,51 @@ pub fn translate_view(
                         }
                     }
                     Link::LnkValue(id_agent2, agent2, site2, _i, pos) => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Binding(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Binding(port.port_name.clone()),
+                            &site_dic,
+                        );
                         match (b, output) {
                             (_, None) => {
                                 error = w_pos(
                                     p,
                                     e,
                                     897,
-                                    &format!("this site cannot be bound, {} {}", agent_str, port.port_name),
+                                    &format!(
+                                        "this site cannot be bound, {} {}",
+                                        agent_str, port.port_name
+                                    ),
                                     pos,
                                     (),
                                 )
                                 .0
                             }
                             (true, _) => {
-                                let (e, ds) = set::add(p, e, SiteType::Binding(port.port_name.clone()), &dead_sites);
+                                let (e, ds) = set::add(
+                                    p,
+                                    e,
+                                    SiteType::Binding(port.port_name.clone()),
+                                    &dead_sites,
+                                );
                                 dead_sites = ds;
                                 error = e;
                             }
-                            (_, Some(site_name)) => match ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)) {
+                            (_, Some(site_name)) => match ok(AS2::get(
+                                p,
+                                e,
+                                (agent_name, site_name),
+                                &handler.states_dic,
+                            )) {
                                 (e, None) => {
-                                    let (e2, dl) = map::add(p, e.clone(), site_name, port.port_link.clone(), &dead_link_sites);
+                                    let (e2, dl) = map::add(
+                                        p,
+                                        e.clone(),
+                                        site_name,
+                                        port.port_link.clone(),
+                                        &dead_link_sites,
+                                    );
                                     dead_link_sites = dl;
                                     error = check_point(
                                         p,
@@ -871,28 +1140,59 @@ pub fn translate_view(
                                     );
                                 }
                                 (e, Some(state_dic)) => {
-                                    let (e, (b, output)) = allocate_bool(p, e, agent2.clone(), &handler.agents_dic);
+                                    let (e, (b, output)) =
+                                        allocate_bool(p, e, agent2.clone(), &handler.agents_dic);
                                     let (e, agent_name2) = match (b, output) {
-                                        (_, None) | (true, _) => w_pos(p, e, 949, "", pos, ck::DUMMY_AGENT_NAME),
+                                        (_, None) | (true, _) => {
+                                            w_pos(p, e, 949, "", pos, ck::DUMMY_AGENT_NAME)
+                                        }
                                         (_, Some(i)) => (e, i),
                                     };
-                                    let (e, site_dic2) = match ok(NI::get(p, e, agent_name2, &handler.sites)) {
-                                        (e, None) => w_pos(p, e, 959, "", pos, Dictionary::init()),
-                                        (e, Some(i)) => (e, i),
-                                    };
-                                    let (e, (b, output)) = allocate_bool(p, e, SiteType::Binding(site2.clone()), &site_dic2);
+                                    let (e, site_dic2) =
+                                        match ok(NI::get(p, e, agent_name2, &handler.sites)) {
+                                            (e, None) => {
+                                                w_pos(p, e, 959, "", pos, Dictionary::init())
+                                            }
+                                            (e, Some(i)) => (e, i),
+                                        };
+                                    let (e, (b, output)) = allocate_bool(
+                                        p,
+                                        e,
+                                        SiteType::Binding(site2.clone()),
+                                        &site_dic2,
+                                    );
                                     let (e, site_name2) = match (b, output) {
-                                        (_, None) | (true, _) => w_pos(p, e, 971, "", pos, ck::DUMMY_SITE_NAME),
+                                        (_, None) | (true, _) => {
+                                            w_pos(p, e, 971, "", pos, ck::DUMMY_SITE_NAME)
+                                        }
                                         (_, Some(i)) => (e, i),
                                     };
-                                    let (e, bl) =
-                                        add_bond(p, e, k, site_name, *id_agent2, agent_name2, site_name2, bond_list);
+                                    let (e, bl) = add_bond(
+                                        p,
+                                        e,
+                                        k,
+                                        site_name,
+                                        *id_agent2,
+                                        agent_name2,
+                                        site_name2,
+                                        bond_list,
+                                    );
                                     bond_list = bl;
-                                    let state = ck::CBindingState::CLnkType(agent_name2, site_name2);
-                                    let (e, (b, output)) = allocate_bool(p, e, SiteType::Binding(state), &state_dic);
+                                    let state =
+                                        ck::CBindingState::CLnkType(agent_name2, site_name2);
+                                    let (e, (b, output)) =
+                                        allocate_bool(p, e, SiteType::Binding(state), &state_dic);
                                     match (b, output) {
                                         (_, None) | (true, _) => {
-                                            error = w_pos(p, e, 988, "this link can never be formed", pos, ()).0
+                                            error = w_pos(
+                                                p,
+                                                e,
+                                                988,
+                                                "this link can never be formed",
+                                                pos,
+                                                (),
+                                            )
+                                            .0
                                         }
                                         (_, Some(i)) => {
                                             let (e2, ci) = map::add(
@@ -903,7 +1203,15 @@ pub fn translate_view(
                                                 &c_interface,
                                             );
                                             c_interface = ci;
-                                            error = check_point(p, e, e2, 1009, "", Some(pos), Exn::Exit);
+                                            error = check_point(
+                                                p,
+                                                e,
+                                                e2,
+                                                1009,
+                                                "",
+                                                Some(pos),
+                                                Exn::Exit,
+                                            );
                                         }
                                     }
                                 }
@@ -911,13 +1219,18 @@ pub fn translate_view(
                         }
                     }
                     Link::LnkType(agent2, site2) => {
-                        let (e, (b, output)) =
-                            allocate_bool(p, error, SiteType::Binding(port.port_name.clone()), &site_dic);
+                        let (e, (b, output)) = allocate_bool(
+                            p,
+                            error,
+                            SiteType::Binding(port.port_name.clone()),
+                            &site_dic,
+                        );
                         let (e, site_name) = match (b, output) {
                             (_, None) | (true, _) => w(p, e, 1029, "", ck::DUMMY_SITE_NAME),
                             (_, Some(i)) => (e, i),
                         };
-                        let (e, (b, output)) = allocate_bool(p, e, agent2.0.clone(), &handler.agents_dic);
+                        let (e, (b, output)) =
+                            allocate_bool(p, e, agent2.0.clone(), &handler.agents_dic);
                         let (e, agent_name2) = match (b, output) {
                             (_, None) | (true, _) => w(p, e, 1041, "", ck::DUMMY_AGENT_NAME),
                             (_, Some(i)) => (e, i),
@@ -926,17 +1239,27 @@ pub fn translate_view(
                             (e, None) => w(p, e, 1051, "", Dictionary::init()),
                             (e, Some(i)) => (e, i),
                         };
-                        let (e, (b, output)) = allocate_bool(p, e, SiteType::Binding(site2.0.clone()), &site_dic2);
+                        let (e, (b, output)) =
+                            allocate_bool(p, e, SiteType::Binding(site2.0.clone()), &site_dic2);
                         let (e, site_name2) = match (b, output) {
                             (_, None) | (true, _) => w(p, e, 1064, "", ck::DUMMY_SITE_NAME),
                             (_, Some(i)) => (e, i),
                         };
                         let state = ck::CBindingState::CLnkType(agent_name2, site_name2);
-                        let (e, state_dic) =
-                            misc_sa::unsome(ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)), |e| {
-                                w(p, e, 1076, &format!("{agent_name2}{site_name2}"), Dictionary::init())
-                            });
-                        let (e, (b, output)) = allocate_bool(p, e, SiteType::Binding(state), &state_dic);
+                        let (e, state_dic) = misc_sa::unsome(
+                            ok(AS2::get(p, e, (agent_name, site_name), &handler.states_dic)),
+                            |e| {
+                                w(
+                                    p,
+                                    e,
+                                    1076,
+                                    &format!("{agent_name2}{site_name2}"),
+                                    Dictionary::init(),
+                                )
+                            },
+                        );
+                        let (e, (b, output)) =
+                            allocate_bool(p, e, SiteType::Binding(state), &state_dic);
                         match (b, output) {
                             (_, None) | (true, _) => error = w(p, e, 1091, "", ()).0,
                             (_, Some(i)) => {
@@ -991,10 +1314,12 @@ pub fn translate_guard(
             Formula::True => (error, Formula::True),
             Formula::False => (error, Formula::False),
             Formula::P((name, loc)) => {
-                let (error, (b, output)) = allocate_bool(p, error, name.clone(), &handler.guard_parameters_dic);
+                let (error, (b, output)) =
+                    allocate_bool(p, error, name.clone(), &handler.guard_parameters_dic);
                 match (b, output) {
                     (_, None) | (true, _) => {
-                        let (error, x) = w(p, error, 1174, "", (ck::DUMMY_GUARD_PARAMETER, loc.clone()));
+                        let (error, x) =
+                            w(p, error, 1174, "", (ck::DUMMY_GUARD_PARAMETER, loc.clone()));
                         (error, Formula::P(x))
                     }
                     (_, Some(i)) => (error, Formula::P((i, loc.clone()))),
@@ -1031,7 +1356,13 @@ pub fn translate_guard(
 }
 
 /// `update parameters error creation lhs_opt k`
-fn update(p: &Parameters, error: Errors, creation: bool, lhs: Option<&CM>, k: CAgentId) -> (Errors, bool) {
+fn update(
+    p: &Parameters,
+    error: Errors,
+    creation: bool,
+    lhs: Option<&CM>,
+    k: CAgentId,
+) -> (Errors, bool) {
     if creation {
         return (error, creation);
     }
@@ -1098,8 +1429,18 @@ pub fn translate_mixture(
             }
         };
         let (e, creation) = update(p, error, creation, lhs, k);
-        let (e, bl, qm, d, view) =
-            translate_view(p, e, handler, k, kasim_id, creation, agent, bond_list, questionmarks, delta);
+        let (e, bl, qm, d, view) = translate_view(
+            p,
+            e,
+            handler,
+            k,
+            kasim_id,
+            creation,
+            agent,
+            bond_list,
+            questionmarks,
+            delta,
+        );
         bond_list = bl;
         questionmarks = qm;
         delta = d;
@@ -1112,7 +1453,13 @@ pub fn translate_mixture(
     }
     (
         error,
-        CM { views: array, dot: dot_list, plus: plus_list, bonds: bond_list, c_mixture: mixture.clone() },
+        CM {
+            views: array,
+            dot: dot_list,
+            plus: plus_list,
+            bonds: bond_list,
+            c_mixture: mixture.clone(),
+        },
         questionmarks,
         delta,
     )
@@ -1138,16 +1485,28 @@ fn clean_agent2(ag: &ProperAgent<cc::Interface<()>>) -> Vec<CSiteName> {
 type AddressSet = Set<SiteAddress>;
 
 /// `set_bound_sites parameters error k ag set`
-fn set_bound_sites(p: &Parameters, error: Errors, k: CAgentId, ag: &IntervalAgent, s: AddressSet) -> (Errors, AddressSet) {
+fn set_bound_sites(
+    p: &Parameters,
+    error: Errors,
+    k: CAgentId,
+    ag: &IntervalAgent,
+    s: AddressSet,
+) -> (Errors, AddressSet) {
     map::fold(
-        &mut |site: &CSiteName, state: &Port<Interval<CState>>, (error, s): (Errors, AddressSet)| {
+        &mut |site: &CSiteName,
+              state: &Port<Interval<CState>>,
+              (error, s): (Errors, AddressSet)| {
             if state.site_free == Some(true) {
                 (error, s)
             } else {
                 let (e2, s) = set::add(
                     p,
                     error.clone(),
-                    SiteAddress { agent_index: k, agent_type: ag.agent_name, site: *site },
+                    SiteAddress {
+                        agent_index: k,
+                        agent_type: ag.agent_name,
+                        site: *site,
+                    },
                     &s,
                 );
                 (cp(p, error, e2, 1319), s)
@@ -1170,8 +1529,16 @@ fn set_released_sites(
     let init = s0.clone();
     let agent_name = ag.agent_name;
     let add = |p: &Parameters, error: Errors, site: CSiteName, s: AddressSet, line: i64| {
-        let (e2, s) =
-            set::add(p, error.clone(), SiteAddress { agent_index: k, agent_type: agent_name, site }, &s);
+        let (e2, s) = set::add(
+            p,
+            error.clone(),
+            SiteAddress {
+                agent_index: k,
+                agent_type: agent_name,
+                site,
+            },
+            &s,
+        );
         (cp(p, error, e2, line), s)
     };
     map::fold2(
@@ -1185,7 +1552,12 @@ fn set_released_sites(
                 (error, s)
             }
         },
-        &mut |p, error, site, state: &Port<Interval<CState>>, state2: &Port<Interval<CState>>, s| {
+        &mut |p,
+              error,
+              site,
+              state: &Port<Interval<CState>>,
+              state2: &Port<Interval<CState>>,
+              s| {
             if state.site_free == state2.site_free || state.site_free == Some(true) {
                 (error, s)
             } else {
@@ -1204,7 +1576,12 @@ fn equ_port(s1: &Port<Interval<CState>>, s2: &Port<Interval<CState>>) -> bool {
 }
 
 /// `clean_question_marks parameters error l mixture`
-pub fn clean_question_marks(p: &Parameters, error: Errors, l: &[(CAgentId, CSiteName)], mixture: &CM) -> (Errors, CM) {
+pub fn clean_question_marks(
+    p: &Parameters,
+    error: Errors,
+    l: &[(CAgentId, CSiteName)],
+    mixture: &CM,
+) -> (Errors, CM) {
     let mut error = error;
     let mut views = mixture.views.clone();
     for (k, s) in l {
@@ -1230,7 +1607,10 @@ pub fn clean_question_marks(p: &Parameters, error: Errors, l: &[(CAgentId, CSite
             Some(cc::Agent::DeadAgent(ag, set_, l, l2)) => {
                 let (e2, interface) = ok(map::remove(p, e.clone(), s, &ag.agent_interface));
                 let e = cp(p, e, e2, 1410);
-                (e, cc::Agent::DeadAgent(upgrade_interface(&ag, interface), set_, l, l2))
+                (
+                    e,
+                    cc::Agent::DeadAgent(upgrade_interface(&ag, interface), set_, l, l2),
+                )
             }
             Some(cc::Agent::Agent(ag)) => {
                 let (e2, interface) = ok(map::remove(p, e.clone(), s, &ag.agent_interface));
@@ -1255,7 +1635,12 @@ pub fn clean_question_marks(p: &Parameters, error: Errors, l: &[(CAgentId, CSite
 }
 
 /// `filter parameters error l mixture`
-fn filter(p: &Parameters, error: Errors, l: &[(CAgentId, CSiteName)], mixture: &CM) -> (Errors, QuestionMarks) {
+fn filter(
+    p: &Parameters,
+    error: Errors,
+    l: &[(CAgentId, CSiteName)],
+    mixture: &CM,
+) -> (Errors, QuestionMarks) {
     let views = &mixture.views;
     let mut error = error;
     let mut output: QuestionMarks = Vec::new();
@@ -1278,12 +1663,19 @@ fn filter(p: &Parameters, error: Errors, l: &[(CAgentId, CSiteName)], mixture: &
 }
 
 /// `check_freeness parameters lhs source (error, half_release_set)`
-fn check_freeness(p: &Parameters, lhs: &CM, source: &SiteAddress, (error, hrs): (Errors, AddressSet)) -> (Errors, AddressSet) {
+fn check_freeness(
+    p: &Parameters,
+    lhs: &CM,
+    source: &SiteAddress,
+    (error, hrs): (Errors, AddressSet),
+) -> (Errors, AddressSet) {
     let k = source.agent_index;
     let site = source.site;
     let (error, lhsk) = ok(QS::get(p, error, k, &lhs.views));
     match lhsk {
-        None | Some(cc::Agent::UnknownAgent(..)) | Some(cc::Agent::DeadAgent(..)) => w(p, error, 1478, "", hrs),
+        None | Some(cc::Agent::UnknownAgent(..)) | Some(cc::Agent::DeadAgent(..)) => {
+            w(p, error, 1478, "", hrs)
+        }
         Some(cc::Agent::Ghost) => (error, hrs),
         Some(cc::Agent::Agent(lagk)) => {
             let (error, port_opt) = map::find_option(p, error, &site, &lagk.agent_interface);
@@ -1298,13 +1690,23 @@ fn check_freeness(p: &Parameters, lhs: &CM, source: &SiteAddress, (error, hrs): 
     }
 }
 
-type CRuleDef = (Option<Annoted<String>>, Option<Guard<String>>, Annoted<ck::Rule<ck::Mixture>>);
+type CRuleDef = (
+    Option<Annoted<String>>,
+    Option<Guard<String>>,
+    Annoted<ck::Rule<ck::Mixture>>,
+);
 
 /// `translate_rule parameters error handler rule`
-pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rule: &CRuleDef) -> (Errors, EnrichedRule) {
+pub fn translate_rule(
+    p: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    rule: &CRuleDef,
+) -> (Errors, EnrichedRule) {
     let (label, guard_string, (rule, position)) = rule;
     let direction = rule.interprete_delta;
-    let (error, c_rule_lhs, question_marks_l, delta_l) = translate_mixture(p, error, handler, false, None, &rule.lhs);
+    let (error, c_rule_lhs, question_marks_l, delta_l) =
+        translate_mixture(p, error, handler, false, None, &rule.lhs);
     let (error, c_rule_rhs, question_marks_r, delta_r) =
         translate_mixture(p, error, handler, false, Some(&c_rule_lhs), &rule.rhs);
     let (error, guard) = translate_guard(p, error, handler, guard_string);
@@ -1320,24 +1722,39 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
     let (error, c_rule_lhs) = clean_question_marks(p, error, &question_marks_r, &c_rule_lhs);
     // remove ? in the lhs when they occur in the rhs
     let (error, filtered_question_marks_l) = filter(p, error, &question_marks_l, &c_rule_rhs);
-    let (error, c_rule_lhs) = clean_question_marks(p, error, &filtered_question_marks_l, &c_rule_lhs);
+    let (error, c_rule_lhs) =
+        clean_question_marks(p, error, &filtered_question_marks_l, &c_rule_lhs);
     // remove ? that occur in the lhs in degraded agents
     let (error, c_rule_rhs) = clean_question_marks(p, error, &question_marks_r, &c_rule_rhs);
     type Pre = Map<(CAgentId, CAgentName, CSiteName), Interval<CState>>;
-    type Acc = (Pre, Vec<(SiteAddress, CState)>, Vec<(SiteAddress, Interval<CState>)>);
+    type Acc = (
+        Pre,
+        Vec<(SiteAddress, CState)>,
+        Vec<(SiteAddress, Interval<CState>)>,
+    );
     let (error, (counter_precondition, list_new, list_removed)) = ok(QS::fold2_common(
         p,
         error,
-        &mut |p: &Parameters, error: Errors, agent_id: CAgentId, view1: cc::Agent, view2: cc::Agent, acc: Acc| {
+        &mut |p: &Parameters,
+              error: Errors,
+              agent_id: CAgentId,
+              view1: cc::Agent,
+              view2: cc::Agent,
+              acc: Acc| {
             let (counter_precondition, list_new, list_removed) = acc;
             Ok(match (&view1, &view2) {
                 (cc::Agent::Agent(ag), cc::Agent::Ghost) => {
                     let agent_type = ag.agent_name;
                     let (error, list_removed) = map::fold(
-                        &mut |site: &CSiteName, port: &Port<Interval<CState>>, (error, mut lr): (Errors, Vec<_>)| {
+                        &mut |site: &CSiteName,
+                              port: &Port<Interval<CState>>,
+                              (error, mut lr): (Errors, Vec<_>)| {
                             let (error, b) = is_counter(p, error, handler, agent_type, *site);
                             if b {
-                                lr.insert(0, (build_address(agent_id, agent_type, *site), port.site_state));
+                                lr.insert(
+                                    0,
+                                    (build_address(agent_id, agent_type, *site), port.site_state),
+                                );
                             }
                             (error, lr)
                         },
@@ -1349,12 +1766,17 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
                 (cc::Agent::Ghost, cc::Agent::Agent(ag)) => {
                     let agent_type = ag.agent_name;
                     let (error, list_new) = map::fold(
-                        &mut |site: &CSiteName, port: &Port<Interval<CState>>, (error, mut ln): (Errors, Vec<_>)| {
+                        &mut |site: &CSiteName,
+                              port: &Port<Interval<CState>>,
+                              (error, mut ln): (Errors, Vec<_>)| {
                             let (error, b) = is_counter(p, error, handler, agent_type, *site);
                             if b {
                                 match (port.site_state.min, port.site_state.max) {
                                     (Some(a), Some(b)) if a == b => {
-                                        ln.insert(0, (build_address(agent_id, agent_type, *site), a));
+                                        ln.insert(
+                                            0,
+                                            (build_address(agent_id, agent_type, *site), a),
+                                        );
                                         (error, ln)
                                     }
                                     _ => w(p, error, 1571, "", ln),
@@ -1371,10 +1793,18 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
                 (cc::Agent::Agent(ag), cc::Agent::Agent(_)) => {
                     let agent_type = ag.agent_name;
                     let (error, counter_precondition) = map::fold(
-                        &mut |site: &CSiteName, port: &Port<Interval<CState>>, (error, cpre): (Errors, Pre)| {
+                        &mut |site: &CSiteName,
+                              port: &Port<Interval<CState>>,
+                              (error, cpre): (Errors, Pre)| {
                             let (error, b) = is_counter(p, error, handler, agent_type, *site);
                             if b {
-                                map::add(p, error, (agent_id, agent_type, *site), port.site_state, &cpre)
+                                map::add(
+                                    p,
+                                    error,
+                                    (agent_id, agent_type, *site),
+                                    port.site_state,
+                                    &cpre,
+                                )
                             } else {
                                 (error, cpre)
                             }
@@ -1423,28 +1853,51 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
                 );
                 let new_port = match (i.min, i.max) {
                     (None, None) => old_port,
-                    _ => Port { site_state: *i, ..old_port },
+                    _ => Port {
+                        site_state: *i,
+                        ..old_port
+                    },
                 };
-                let (error, new_interface) = map::add_or_overwrite(p, error, site_name, new_port, &ag.agent_interface);
+                let (error, new_interface) =
+                    map::add_or_overwrite(p, error, site_name, new_port, &ag.agent_interface);
                 let new_agent = upgrade_interface(&ag, new_interface);
-                let (error, views) = ok(QS::set(p, error, agent_id, cc::Agent::Agent(new_agent), c_mixture.views.clone()));
+                let (error, views) = ok(QS::set(
+                    p,
+                    error,
+                    agent_id,
+                    cc::Agent::Agent(new_agent),
+                    c_mixture.views.clone(),
+                ));
                 (error, CM { views, ..c_mixture })
             }
-            None | Some(cc::Agent::UnknownAgent(..)) | Some(cc::Agent::DeadAgent(..)) => w(p, error, 1682, "", c_mixture),
+            None | Some(cc::Agent::UnknownAgent(..)) | Some(cc::Agent::DeadAgent(..)) => {
+                w(p, error, 1682, "", c_mixture)
+            }
         }
     };
     let (error, (c_rule_lhs, c_rule_rhs, translate)) = map::fold(
         &mut |site: &(CAgentId, CAgentName, CSiteName),
               (i, j, delta): &(Interval<CState>, Interval<CState>, i64),
-              (error, (lhs, rhs, mut translate)): (Errors, (CM, CM, Vec<(SiteAddress, CounterAction)>))| {
+              (error, (lhs, rhs, mut translate)): (
+            Errors,
+            (CM, CM, Vec<(SiteAddress, CounterAction)>),
+        )| {
             let (error, lhs) = overwrite_counter_test(p, error, site, i, lhs);
             let (error, rhs) = overwrite_counter_test(p, error, site, j, rhs);
             let (agent_id, agent_type, site_name) = *site;
             translate.insert(
                 0,
                 (
-                    SiteAddress { agent_type, site: site_name, agent_index: agent_id },
-                    CounterAction { precondition: *i, postcondition: *j, increment: *delta },
+                    SiteAddress {
+                        agent_type,
+                        site: site_name,
+                        agent_index: agent_id,
+                    },
+                    CounterAction {
+                        precondition: *i,
+                        postcondition: *j,
+                        increment: *delta,
+                    },
                 ),
             );
             (error, (lhs, rhs, translate))
@@ -1472,7 +1925,8 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
         let (e, rhsk) = ok(QS::get(p, e, k, &c_rule_rhs.views));
         let is_dead_lhs = matches!(lhsk, Some(cc::Agent::DeadAgent(..)));
         let (e, agent_type, lbondk, rbondk) = match (&lhsk, &rhsk) {
-            (Some(cc::Agent::Ghost), Some(cc::Agent::Ghost)) | (Some(cc::Agent::UnknownAgent(..)), Some(cc::Agent::Ghost)) => {
+            (Some(cc::Agent::Ghost), Some(cc::Agent::Ghost))
+            | (Some(cc::Agent::UnknownAgent(..)), Some(cc::Agent::Ghost)) => {
                 dead = true;
                 (e, None, empty_bonds.clone(), empty_bonds.clone())
             }
@@ -1503,11 +1957,19 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
                 (e, Some(agent_type), lbondk, rbondk)
             }
             (Some(cc::Agent::Agent(lagk)), Some(cc::Agent::Agent(ragk)))
-            | (Some(cc::Agent::DeadAgent(lagk, _, _, _)), Some(cc::Agent::DeadAgent(ragk, _, _, _)))
+            | (
+                Some(cc::Agent::DeadAgent(lagk, _, _, _)),
+                Some(cc::Agent::DeadAgent(ragk, _, _, _)),
+            )
             | (Some(cc::Agent::DeadAgent(lagk, _, _, _)), Some(cc::Agent::Agent(ragk))) => {
                 let agent_type = lagk.agent_name;
-                let (e2, ldiff, rdiff) =
-                    map::diff_pred(p, e.clone(), &equ_port, &lagk.agent_interface, &ragk.agent_interface);
+                let (e2, ldiff, rdiff) = map::diff_pred(
+                    p,
+                    e.clone(),
+                    &equ_port,
+                    &lagk.agent_interface,
+                    &ragk.agent_interface,
+                );
                 let e = cp(p, e, e2, 1862);
                 let (e, lbondk) = ok(QS::unsafe_get(p, e, k, &c_rule_lhs.bonds));
                 let (e, rbondk) = ok(QS::unsafe_get(p, e, k, &c_rule_rhs.bonds));
@@ -1534,7 +1996,10 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
             let (e3, (frs, release)) = map::fold(
                 &mut |site: &CSiteName,
                       target: &SiteAddress,
-                      (error, (frs, mut release)): (Errors, (AddressSet, Vec<(SiteAddress, SiteAddress)>))| {
+                      (error, (frs, mut release)): (
+                    Errors,
+                    (AddressSet, Vec<(SiteAddress, SiteAddress)>),
+                )| {
                     let source = build_address(k, agent_type, *site);
                     let (e2, frs) = set::add(p, error.clone(), source, &frs);
                     let error = cp(p, error, e2, 1951);
@@ -1550,7 +2015,9 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
             full_release_set = frs;
             actions.release = release;
             let bind = map::fold(
-                &mut |site: &CSiteName, target: &SiteAddress, mut bind: Vec<(SiteAddress, SiteAddress)>| {
+                &mut |site: &CSiteName,
+                      target: &SiteAddress,
+                      mut bind: Vec<(SiteAddress, SiteAddress)>| {
                     let source = build_address(k, agent_type, *site);
                     if source < *target {
                         bind.insert(0, (source, *target));
@@ -1564,7 +2031,12 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
         }
         let mut acc = (e, half_release_set);
         for (source, target) in &actions.bind {
-            acc = check_freeness(p, &c_rule_lhs, target, check_freeness(p, &c_rule_lhs, source, acc));
+            acc = check_freeness(
+                p,
+                &c_rule_lhs,
+                target,
+                check_freeness(p, &c_rule_lhs, source, acc),
+            );
         }
         error = acc.0;
         half_release_set = acc.1;
@@ -1602,17 +2074,19 @@ pub fn translate_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rul
                     }
                 }
             }
-            Some(cc::Agent::Agent(ag)) => match map::find_option(p, e.clone(), &add.site, &ag.agent_interface) {
-                (e2, None) => {
-                    let e3 = cp(p, e, e2, 2051);
-                    hb.insert(0, (*add, None));
-                    warn(p, e3, (FILE, 2052), "", Exn::NotFound, ()).0
+            Some(cc::Agent::Agent(ag)) => {
+                match map::find_option(p, e.clone(), &add.site, &ag.agent_interface) {
+                    (e2, None) => {
+                        let e3 = cp(p, e, e2, 2051);
+                        hb.insert(0, (*add, None));
+                        warn(p, e3, (FILE, 2052), "", Exn::NotFound, ()).0
+                    }
+                    (e2, Some(state)) => {
+                        hb.insert(0, (*add, Some(state.site_state)));
+                        cp(p, e, e2, 2055)
+                    }
                 }
-                (e2, Some(state)) => {
-                    hb.insert(0, (*add, Some(state.site_state)));
-                    cp(p, e, e2, 2055)
-                }
-            },
+            }
         };
     }
     actions.half_break = hb;
@@ -1651,15 +2125,24 @@ fn refine_removal_action(
     error: Errors,
     handler: &KappaHandler,
     (i, ag, _l): &(CAgentId, ProperAgent<cc::Interface<()>>, Vec<CSiteName>),
-) -> (Errors, (CAgentId, ProperAgent<cc::Interface<()>>, Vec<CSiteName>)) {
+) -> (
+    Errors,
+    (CAgentId, ProperAgent<cc::Interface<()>>, Vec<CSiteName>),
+) {
     let mut l_documented = clean_agent2(ag);
     l_documented.sort();
-    let (error, l_undocumented) = complementary_interface(p, error, handler, ag.agent_name, &l_documented);
+    let (error, l_undocumented) =
+        complementary_interface(p, error, handler, ag.agent_name, &l_documented);
     (error, (*i, ag.clone(), l_undocumented))
 }
 
 /// `refine_rule parameters error handler rule`
-fn refine_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rule: EnrichedRule) -> (Errors, EnrichedRule) {
+fn refine_rule(
+    p: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    rule: EnrichedRule,
+) -> (Errors, EnrichedRule) {
     let mut error = error;
     let mut removal_actions = Vec::new();
     for act in rule.e_rule_c_rule.actions.remove.iter().rev() {
@@ -1674,7 +2157,12 @@ fn refine_rule(p: &Parameters, error: Errors, handler: &KappaHandler, rule: Enri
 }
 
 /// `lift_allowing_question_marks parameters handler error x`
-fn lift_allowing_question_marks(p: &Parameters, handler: &KappaHandler, error: Errors, x: &ck::Mixture) -> (Errors, CM) {
+fn lift_allowing_question_marks(
+    p: &Parameters,
+    handler: &KappaHandler,
+    error: Errors,
+    x: &ck::Mixture,
+) -> (Errors, CM) {
     let (a, b, c, _) = translate_mixture(p, error, handler, false, None, x);
     clean_question_marks(p, a, &c, &b)
 }
@@ -1685,13 +2173,22 @@ fn translate_init(
     p: &Parameters,
     error: Errors,
     handler: &KappaHandler,
-    (guard_string, (alg, _pos_alg), init_t): &kappa_grammar::ast::InitStatement<ck::Mixture, ck::Mixture, String>,
+    (guard_string, (alg, _pos_alg), init_t): &kappa_grammar::ast::InitStatement<
+        ck::Mixture,
+        ck::Mixture,
+        String,
+    >,
 ) -> (Errors, EnrichedInit) {
-    let (error, c_alg) = alg_map(&mut |e, m| lift_allowing_question_marks(p, handler, e, m), error, alg);
+    let (error, c_alg) = alg_map(
+        &mut |e, m| lift_allowing_question_marks(p, handler, e, m),
+        error,
+        alg,
+    );
     let (error, guard) = translate_guard(p, error, handler, guard_string);
     match init_t {
         InitT::InitMix((mixture, _pos)) => {
-            let (error, c_mixture, _, _) = translate_mixture(p, error, handler, true, None, mixture);
+            let (error, c_mixture, _, _) =
+                translate_mixture(p, error, handler, true, None, mixture);
             (
                 error,
                 EnrichedInit {
@@ -1721,7 +2218,11 @@ fn translate_var(
     handler: &KappaHandler,
     (var_name, var_expr): &(Annoted<String>, Annoted<CAlg>),
 ) -> (Errors, EnrichedVariable) {
-    let (error, e) = alg_map(&mut |e, m| lift_allowing_question_marks(p, handler, e, m), error, &var_expr.0);
+    let (error, e) = alg_map(
+        &mut |e, m| lift_allowing_question_marks(p, handler, e, m),
+        error,
+        &var_expr.0,
+    );
     let var_expr2 = (e, var_expr.1.clone());
     let (error, var_name_dot) = make_id_compatible_with_dot_format(p, error, &var_name.0);
     (
@@ -1737,8 +2238,17 @@ fn translate_var(
 }
 
 /// `translate_obs parameters error handler (obs_name, obs_expr)`
-fn translate_obs(p: &Parameters, error: Errors, handler: &KappaHandler, (alg, pos): &Annoted<CAlg>) -> (Errors, Annoted<CcAlg>) {
-    let (error, a) = alg_map(&mut |e, m| lift_allowing_question_marks(p, handler, e, m), error, alg);
+fn translate_obs(
+    p: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    (alg, pos): &Annoted<CAlg>,
+) -> (Errors, Annoted<CcAlg>) {
+    let (error, a) = alg_map(
+        &mut |e, m| lift_allowing_question_marks(p, handler, e, m),
+        error,
+        alg,
+    );
     (error, (a, pos.clone()))
 }
 
@@ -1796,7 +2306,14 @@ pub fn translate_c_compil(
     let mut c_signatures = Vec::with_capacity(compil.signatures.len());
     let mut counter_default: CounterDefault = Map::empty();
     for agent in &compil.signatures {
-        let (e, ag, m) = translate_agent_sig(p, error, handler, agent, ck::DUMMY_AGENT_ID, counter_default);
+        let (e, ag, m) = translate_agent_sig(
+            p,
+            error,
+            handler,
+            agent,
+            ck::DUMMY_AGENT_ID,
+            counter_default,
+        );
         error = e;
         counter_default = m;
         c_signatures.push(ag);
@@ -1866,7 +2383,11 @@ pub fn translate_c_compil(
 /// `Misc_sa.array_of_list Nearly_inf_Imperatif.create
 /// Nearly_inf_Imperatif.set parameters error list` (and
 /// `Ckappa_sig.array_of_list_rule_id`, the same)
-fn array_of_list<A: Clone>(p: &Parameters, error: Errors, list: Vec<A>) -> (Errors, ck::NearlyInf<A>) {
+fn array_of_list<A: Clone>(
+    p: &Parameters,
+    error: Errors,
+    list: Vec<A>,
+) -> (Errors, ck::NearlyInf<A>) {
     let n = list.len() as i64;
     let (mut error, mut a) = ok(NI::create(p, error, n));
     for (k, t) in list.into_iter().enumerate() {
@@ -1885,12 +2406,23 @@ pub type ContactMap = Map<CAgentName, Map<CSiteName, (Vec<CState>, Vec<(CAgentNa
 type SiteCM = Map<CSiteName, (Vec<CState>, Vec<(CAgentName, CSiteName)>)>;
 
 /// `declare_agent`
-pub fn declare_agent(p: &Parameters, error: Errors, ag: CAgentName, sol: &ContactMap) -> (Errors, ContactMap) {
+pub fn declare_agent(
+    p: &Parameters,
+    error: Errors,
+    ag: CAgentName,
+    sol: &ContactMap,
+) -> (Errors, ContactMap) {
     map::add(p, error, ag, Map::empty(), sol)
 }
 
 /// `declare_site`
-pub fn declare_site(p: &Parameters, error: Errors, a: CAgentName, b: CSiteName, sol: &ContactMap) -> (Errors, ContactMap) {
+pub fn declare_site(
+    p: &Parameters,
+    error: Errors,
+    a: CAgentName,
+    b: CSiteName,
+    sol: &ContactMap,
+) -> (Errors, ContactMap) {
     let (error, sol_a) = map::find_default(p, error, Map::empty(), &a, sol);
     let (error, sol_a) = map::add(p, error, b, (Vec::new(), Vec::new()), &sol_a);
     map::overwrite(p, error, a, sol_a, sol)
@@ -1920,7 +2452,8 @@ pub fn add_internal_state_in_contact_map(
     sol: &ContactMap,
 ) -> (Errors, ContactMap) {
     let (error, sol_a) = map::find_default_without_logs(p, error, Map::empty(), &a, sol);
-    let (error, (mut old, l)) = map::find_default_without_logs(p, error, (Vec::new(), Vec::new()), &b, &sol_a);
+    let (error, (mut old, l)) =
+        map::find_default_without_logs(p, error, (Vec::new(), Vec::new()), &b, &sol_a);
     old.insert(0, state);
     let (error, sol_a2) = map::add_or_overwrite(p, error, b, (old, l), &sol_a);
     map::add_or_overwrite(p, error, a, sol_a2, sol)
@@ -1932,19 +2465,31 @@ pub fn init_contact_map() -> ContactMap {
 }
 
 /// `export_contact_map parameters error handler`
-pub fn export_contact_map(p: &Parameters, error: Errors, handler: &KappaHandler) -> (Errors, ContactMap) {
+pub fn export_contact_map(
+    p: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+) -> (Errors, ContactMap) {
     let sol = init_contact_map();
     let (error, sol) = Dictionary::fold(
-        &mut |_, _, agent_id, (error, sol): (Errors, ContactMap)| declare_agent(p, error, agent_id, &sol),
+        &mut |_, _, agent_id, (error, sol): (Errors, ContactMap)| {
+            declare_agent(p, error, agent_id, &sol)
+        },
         &handler.agents_dic,
         (error, sol),
     );
     let (error, sol) = ok(NI::fold(
         p,
         error,
-        &mut |p: &Parameters, error: Errors, agent_id: i64, site_dic: ck::SiteDic, sol: ContactMap| {
+        &mut |p: &Parameters,
+              error: Errors,
+              agent_id: i64,
+              site_dic: ck::SiteDic,
+              sol: ContactMap| {
             Ok(Dictionary::fold(
-                &mut |_, _, site_id, (error, sol): (Errors, ContactMap)| declare_site(p, error, agent_id, site_id, &sol),
+                &mut |_, _, site_id, (error, sol): (Errors, ContactMap)| {
+                    declare_site(p, error, agent_id, site_id, &sol)
+                },
                 &site_dic,
                 (error, sol),
             ))
@@ -1974,7 +2519,11 @@ pub fn export_contact_map(p: &Parameters, error: Errors, handler: &KappaHandler)
     let (error, sol) = ok(AS3::fold(
         p,
         error,
-        &mut |p: &Parameters, error: Errors, (i, (j, _k)): (i64, (i64, i64)), (i2, j2, _k2): (i64, i64, i64), sol: ContactMap| {
+        &mut |p: &Parameters,
+              error: Errors,
+              (i, (j, _k)): (i64, (i64, i64)),
+              (i2, j2, _k2): (i64, i64, i64),
+              sol: ContactMap| {
             Ok(add_link_in_contact_map(p, error, (i, j), (i2, j2), &sol))
         },
         &handler.dual,
@@ -2007,27 +2556,39 @@ pub type SccMap<A> = Map<A, Map<A, InternalSccDecomposition>>;
 type PairSet = Set<((CAgentName, CSiteName), (CAgentName, CSiteName))>;
 
 /// `convert_scc_maps_into_set parameters error scc_map`
-fn convert_scc_maps_into_set<A: Ord + Clone>(p: &Parameters, error: Errors, scc_map: &SccMap<A>) -> (Errors, PairSet) {
-    let r = scc_map.fold((error, None::<PairSet>), &mut |_, m: &Map<A, InternalSccDecomposition>, acc| {
-        m.fold(acc, &mut |_, list: &InternalSccDecomposition, (error, set_opt): (Errors, Option<PairSet>)| {
-            let mut error = error;
-            let mut s: PairSet = Set::empty();
-            for l in list {
-                for link in l {
-                    let (e, s2) = set::add_when_not_in(p, error, *link, &s);
-                    error = e;
-                    s = s2;
-                }
-            }
-            match set_opt {
-                None => (error, Some(s)),
-                Some(s2) => {
-                    let (error, s) = set::inter(p, error, &s, &s2);
-                    (error, Some(s))
-                }
-            }
-        })
-    });
+fn convert_scc_maps_into_set<A: Ord + Clone>(
+    p: &Parameters,
+    error: Errors,
+    scc_map: &SccMap<A>,
+) -> (Errors, PairSet) {
+    let r = scc_map.fold(
+        (error, None::<PairSet>),
+        &mut |_, m: &Map<A, InternalSccDecomposition>, acc| {
+            m.fold(
+                acc,
+                &mut |_,
+                      list: &InternalSccDecomposition,
+                      (error, set_opt): (Errors, Option<PairSet>)| {
+                    let mut error = error;
+                    let mut s: PairSet = Set::empty();
+                    for l in list {
+                        for link in l {
+                            let (e, s2) = set::add_when_not_in(p, error, *link, &s);
+                            error = e;
+                            s = s2;
+                        }
+                    }
+                    match set_opt {
+                        None => (error, Some(s)),
+                        Some(s2) => {
+                            let (error, s) = set::inter(p, error, &s, &s2);
+                            (error, Some(s))
+                        }
+                    }
+                },
+            )
+        },
+    );
     match r {
         (error, None) => (error, Set::empty()),
         (error, Some(s)) => (error, s),
@@ -2088,8 +2649,14 @@ pub fn gexf_of_contact_map<A: Ord + Clone>(
     );
     let error = map::fold(
         &mut |i: &CAgentName, site_map: &SiteCM, error: Errors| {
-            let (error, agent_name) =
-                translate_agent(pg, error, handler, *i, "unknown agent type", Some((FILE, 2520)));
+            let (error, agent_name) = translate_agent(
+                pg,
+                error,
+                handler,
+                *i,
+                "unknown agent type",
+                Some((FILE, 2520)),
+            );
             print_list_of_lines(
                 pg,
                 &[
@@ -2130,8 +2697,14 @@ pub fn gexf_of_contact_map<A: Ord + Clone>(
     print_list_of_lines(pg, &lines(&["   </nodes>", "   <edges>"]));
     let (error, counter) = map::fold(
         &mut |i: &CAgentName, site_map: &SiteCM, (error, counter): (Errors, i64)| {
-            let (error, agent_name) =
-                translate_agent(pg, error, handler, *i, "unknown agent type", Some((FILE, 2573)));
+            let (error, agent_name) = translate_agent(
+                pg,
+                error,
+                handler,
+                *i,
+                "unknown agent type",
+                Some((FILE, 2573)),
+            );
             map::fold(
                 &mut |j: &CSiteName, _, (error, counter): (Errors, i64)| {
                     let (error, site) = translate_site(pg, error, handler, *i, *j);
@@ -2158,10 +2731,18 @@ pub fn gexf_of_contact_map<A: Ord + Clone>(
     );
     let (error, _counter) = map::fold(
         &mut |i: &CAgentName, site_map: &SiteCM, (error, counter): (Errors, i64)| {
-            let (error, agent_name) =
-                translate_agent(pg, error, handler, *i, "unknown agent type", Some((FILE, 2607)));
+            let (error, agent_name) = translate_agent(
+                pg,
+                error,
+                handler,
+                *i,
+                "unknown agent type",
+                Some((FILE, 2607)),
+            );
             map::fold(
-                &mut |j: &CSiteName, (_, b): &(Vec<CState>, Vec<(CAgentName, CSiteName)>), (error, counter): (Errors, i64)| {
+                &mut |j: &CSiteName,
+                      (_, b): &(Vec<CState>, Vec<(CAgentName, CSiteName)>),
+                      (error, counter): (Errors, i64)| {
                     let (error, site) = translate_site(pg, error, handler, *i, *j);
                     match site {
                         SiteType::Internal(_) | SiteType::Counter(_) => (error, counter),
@@ -2178,9 +2759,12 @@ pub fn gexf_of_contact_map<A: Ord + Clone>(
                                         "unknown agent type",
                                         Some((FILE, 2627)),
                                     );
-                                    let (error, site) = translate_site(pg, error, handler, *i2, *j2);
+                                    let (error, site) =
+                                        translate_site(pg, error, handler, *i2, *j2);
                                     match site {
-                                        SiteType::Internal(_) | SiteType::Counter(_) => w(pg, error, 2636, "", counter),
+                                        SiteType::Internal(_) | SiteType::Counter(_) => {
+                                            w(pg, error, 2636, "", counter)
+                                        }
                                         SiteType::Binding(site_name2) => {
                                             print_list_of_lines(
                                                 pg,
@@ -2226,7 +2810,11 @@ pub fn dot_of_contact_map<A: Ord + Clone>(
     let (error, scc_set) = convert_scc_maps_into_set(parameters, error, scc_map);
     let log = get_logger(pd);
     for x in headers::head(pd) {
-        loggers::fprintf(log, "%s%s", &mut [Arg::s(headers::DOT_COMMENT), Arg::s(x.as_str())]);
+        loggers::fprintf(
+            log,
+            "%s%s",
+            &mut [Arg::s(headers::DOT_COMMENT), Arg::s(x.as_str())],
+        );
         loggers::print_newline(log);
     }
     for x in headers::HEAD_CONTACT_MAP_IN_DOT {
@@ -2237,8 +2825,14 @@ pub fn dot_of_contact_map<A: Ord + Clone>(
     let cm = get_contact_map(pd);
     let error = map::fold(
         &mut |i: &CAgentName, site_map: &SiteCM, error: Errors| {
-            let (error, agent_name) =
-                translate_agent(pd, error, handler, *i, "unknown agent type", Some((FILE, 2715)));
+            let (error, agent_name) = translate_agent(
+                pd,
+                error,
+                handler,
+                *i,
+                "unknown agent type",
+                Some((FILE, 2715)),
+            );
             let si = i.to_string();
             loggers::fprintf(log, "subgraph cluster%s {", &mut [Arg::s(si.as_str())]);
             loggers::print_newline(log);
@@ -2266,8 +2860,12 @@ pub fn dot_of_contact_map<A: Ord + Clone>(
                                 node(site_name, cm.internal_site_shape, cm.internal_site_color)
                             }
                         }
-                        SiteType::Binding(site_name) => node(site_name, cm.binding_site_shape, cm.binding_site_color),
-                        SiteType::Counter(site_name) => node(site_name, cm.counter_site_shape, cm.counter_site_color),
+                        SiteType::Binding(site_name) => {
+                            node(site_name, cm.binding_site_shape, cm.binding_site_color)
+                        }
+                        SiteType::Counter(site_name) => {
+                            node(site_name, cm.counter_site_shape, cm.counter_site_color)
+                        }
                     }
                     (n + 1, error)
                 },
@@ -2275,7 +2873,11 @@ pub fn dot_of_contact_map<A: Ord + Clone>(
                 (ck::DUMMY_SITE_NAME, error),
             );
             if n_sites <= ck::DUMMY_SITE_NAME {
-                loggers::fprintf(log, "   %s.0 [shape = plaintext label = \"\"]", &mut [Arg::s(si.as_str())]);
+                loggers::fprintf(
+                    log,
+                    "   %s.0 [shape = plaintext label = \"\"]",
+                    &mut [Arg::s(si.as_str())],
+                );
                 loggers::print_newline(log);
             }
             let color = misc_sa::fetch_array(n_sites, &cm.agent_color_array, cm.agent_color_def);
@@ -2283,7 +2885,11 @@ pub fn dot_of_contact_map<A: Ord + Clone>(
             loggers::fprintf(
                 log,
                 "label =  \"%s\";  %s; color = %s",
-                &mut [Arg::s(agent_name.as_str()), Arg::s(shape_in_dot(shape)), Arg::s(dot_color_encoding(color))],
+                &mut [
+                    Arg::s(agent_name.as_str()),
+                    Arg::s(shape_in_dot(shape)),
+                    Arg::s(dot_color_encoding(color)),
+                ],
             );
             loggers::print_newline(log);
             loggers::fprintf(log, "} ; ", &mut []);
@@ -2296,13 +2902,20 @@ pub fn dot_of_contact_map<A: Ord + Clone>(
     let error = map::fold(
         &mut |i: &CAgentName, site_map: &SiteCM, error: Errors| {
             map::fold(
-                &mut |j: &CSiteName, (_, b): &(Vec<CState>, Vec<(CAgentName, CSiteName)>), error: Errors| {
+                &mut |j: &CSiteName,
+                      (_, b): &(Vec<CState>, Vec<(CAgentName, CSiteName)>),
+                      error: Errors| {
                     let (error, site) = translate_site(pd, error, handler, *i, *j);
                     if let SiteType::Binding(_) = site {
                         for (i2, j2) in b {
                             if *i < *i2 || (*i == *i2 && *j <= *j2) {
-                                let color = if scc_set.mem(&((*i, *j), (*i2, *j2))) { " [color=\"red\"]" } else { "" };
-                                let (a, b_, c, d) = (i.to_string(), j.to_string(), i2.to_string(), j2.to_string());
+                                let color = if scc_set.mem(&((*i, *j), (*i2, *j2))) {
+                                    " [color=\"red\"]"
+                                } else {
+                                    ""
+                                };
+                                let (a, b_, c, d) =
+                                    (i.to_string(), j.to_string(), i2.to_string(), j2.to_string());
                                 loggers::fprintf(
                                     log,
                                     "%s.%s -- %s.%s%s",

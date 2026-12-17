@@ -18,8 +18,9 @@
 
 use super::cckappa_sig::{Compil, KappaHandler};
 use super::ckappa_sig::{
-    AgentDic, CAgentName, CBindingState, CGuardParameter, CMvbduVar, CRuleId, CSiteName, CSiteOrGuardP, CState,
-    Direction, Site, SiteDic, SiteType, StateDic, StateP, DUMMY_RULE_ID, DUMMY_SITE_NAME, DUMMY_STATE_INDEX,
+    AgentDic, CAgentName, CBindingState, CGuardParameter, CMvbduVar, CRuleId, CSiteName,
+    CSiteOrGuardP, CState, Direction, Site, SiteDic, SiteType, StateDic, StateP, DUMMY_RULE_ID,
+    DUMMY_SITE_NAME, DUMMY_STATE_INDEX,
 };
 use crate::ok;
 use kappa_ds::loc::Loc;
@@ -31,8 +32,10 @@ use kappa_params::remanent_parameters::get_symbols;
 use kappa_params::remanent_parameters_sig::Parameters;
 use kappa_terms::lkappa::Guard;
 use kappa_toolset::dictionary::Dictionary;
-use kappa_toolset::int_storage::{NearlyInfImperatif, NearlyInfIntIntIntStorageImperatifImperatifImperatif,
-    NearlyInfIntIntStorageImperatifImperatif, Storage};
+use kappa_toolset::int_storage::{
+    NearlyInfImperatif, NearlyInfIntIntIntStorageImperatifImperatifImperatif,
+    NearlyInfIntIntStorageImperatifImperatif, Storage,
+};
 use kappa_toolset::misc_sa;
 
 pub const FILE: &str = "core/KaSa_rep/frontend/handler.ml";
@@ -84,7 +87,17 @@ pub fn check_pos(
             if error.ptr_eq(&error2) {
                 error
             } else {
-                warn_with_exn(parameter, error2, None, ml_pos, message, ka_pos, Exn::Exit, || ()).0
+                warn_with_exn(
+                    parameter,
+                    error2,
+                    None,
+                    ml_pos,
+                    message,
+                    ka_pos,
+                    Exn::Exit,
+                    || (),
+                )
+                .0
             }
         }
     }
@@ -100,24 +113,53 @@ pub fn translate_agent_gen(
     handler: &KappaHandler,
     ag: CAgentName,
 ) -> (Errors, String) {
-    let (error2, (a, (), ())) =
-        misc_sa::unsome(AgentDic::translate(parameter, error.clone(), ag, &handler.agents_dic), |error| {
-            warn(parameter, error, pos(35), "", Exn::Exit, (String::new(), (), ()))
-        });
-    (check_pos(parameter, ka_pos, ml_pos, message, error, error2), a)
+    let (error2, (a, (), ())) = misc_sa::unsome(
+        AgentDic::translate(parameter, error.clone(), ag, &handler.agents_dic),
+        |error| {
+            warn(
+                parameter,
+                error,
+                pos(35),
+                "",
+                Exn::Exit,
+                (String::new(), (), ()),
+            )
+        },
+    );
+    (
+        check_pos(parameter, ka_pos, ml_pos, message, error, error2),
+        a,
+    )
 }
 
 /// `translate_agent parameter error handler ag`
-pub fn translate_agent(parameter: &Parameters, error: Errors, handler: &KappaHandler, ag: CAgentName) -> (Errors, String) {
+pub fn translate_agent(
+    parameter: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    ag: CAgentName,
+) -> (Errors, String) {
     translate_agent_gen(None, None, "", parameter, error, handler, ag)
 }
 
 /// `get` in the agent-indexed storage of the sites, with the default of
 /// `Misc_sa.unsome ... (fun error -> warn ... (Dictionary_of_sites.init ()))`
-fn site_dic_of(parameter: &Parameters, error: Errors, handler: &KappaHandler, agent: CAgentName, line: i64) -> (Errors, SiteDic) {
-    misc_sa::unsome(ok(NearlyInfImperatif::get(parameter, error, agent, &handler.sites)), |error| {
-        warn(parameter, error, pos(line), "", Exn::Exit, SiteDic::init())
-    })
+fn site_dic_of(
+    parameter: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    agent: CAgentName,
+    line: i64,
+) -> (Errors, SiteDic) {
+    misc_sa::unsome(
+        ok(NearlyInfImperatif::get(
+            parameter,
+            error,
+            agent,
+            &handler.sites,
+        )),
+        |error| warn(parameter, error, pos(line), "", Exn::Exit, SiteDic::init()),
+    )
 }
 
 fn state_dic_of(
@@ -129,7 +171,12 @@ fn state_dic_of(
     line: i64,
 ) -> (Errors, StateDic) {
     misc_sa::unsome(
-        ok(NearlyInfIntIntStorageImperatifImperatif::get(parameter, error, (agent, site), &handler.states_dic)),
+        ok(NearlyInfIntIntStorageImperatifImperatif::get(
+            parameter,
+            error,
+            (agent, site),
+            &handler.states_dic,
+        )),
         |error| warn(parameter, error, pos(line), "", Exn::Exit, StateDic::init()),
     )
 }
@@ -146,10 +193,21 @@ pub fn translate_site_gen(
     site: CSiteName,
 ) -> (Errors, Site) {
     let (error2, dic) = site_dic_of(parameter, error.clone(), handler, agent_name, 45);
-    let (error2, (a, (), ())) = misc_sa::unsome(SiteDic::translate(parameter, error2, site, &dic), |error| {
-        warn(parameter, error, pos(52), "", Exn::Exit, (SiteType::Internal(String::new()), (), ()))
-    });
-    (check_pos(parameter, ka_pos, ml_pos, message, error, error2), a)
+    let (error2, (a, (), ())) =
+        misc_sa::unsome(SiteDic::translate(parameter, error2, site, &dic), |error| {
+            warn(
+                parameter,
+                error,
+                pos(52),
+                "",
+                Exn::Exit,
+                (SiteType::Internal(String::new()), (), ()),
+            )
+        });
+    (
+        check_pos(parameter, ka_pos, ml_pos, message, error, error2),
+        a,
+    )
 }
 
 /// `translate_site parameter error handler agent_name site`
@@ -176,10 +234,23 @@ pub fn translate_state_gen(
     state: CState,
 ) -> (Errors, StateP) {
     let (error2, dic) = state_dic_of(parameter, error.clone(), handler, agent, site, 64);
-    let (error2, (a, (), ())) = misc_sa::unsome(StateDic::translate(parameter, error2, state, &dic), |error| {
-        warn(parameter, error, pos(71), "", Exn::Exit, (SiteType::Internal(String::new()), (), ()))
-    });
-    (check_pos(parameter, ka_pos, ml_pos, message, error, error2), a)
+    let (error2, (a, (), ())) = misc_sa::unsome(
+        StateDic::translate(parameter, error2, state, &dic),
+        |error| {
+            warn(
+                parameter,
+                error,
+                pos(71),
+                "",
+                Exn::Exit,
+                (SiteType::Internal(String::new()), (), ()),
+            )
+        },
+    );
+    (
+        check_pos(parameter, ka_pos, ml_pos, message, error, error2),
+        a,
+    )
 }
 
 /// `translate_state parameter error handler agent site state`
@@ -191,11 +262,17 @@ pub fn translate_state(
     site: CSiteName,
     state: CState,
 ) -> (Errors, StateP) {
-    translate_state_gen(None, None, "", parameter, error, handler, agent, site, state)
+    translate_state_gen(
+        None, None, "", parameter, error, handler, agent, site, state,
+    )
 }
 
 /// `Public_data.string_of_binding_type ~binding_type_symbol ~agent_name ~site_name ()`
-pub fn string_of_binding_type(binding_type_symbol: &str, agent_name: &str, site_name: &str) -> String {
+pub fn string_of_binding_type(
+    binding_type_symbol: &str,
+    agent_name: &str,
+    site_name: &str,
+) -> String {
     format!("{site_name}{binding_type_symbol}{agent_name}")
 }
 
@@ -210,10 +287,15 @@ pub fn translate_binding_type(
     let (error, agent_name) = translate_agent(parameter, error, handler, agent);
     let (error, site_name) = match translate_site(parameter, error, handler, agent, site) {
         (error, SiteType::Binding(s)) => (error, s),
-        (error, SiteType::Internal(s) | SiteType::Counter(s)) => warn(parameter, error, pos(82), "", Exn::Exit, s),
+        (error, SiteType::Internal(s) | SiteType::Counter(s)) => {
+            warn(parameter, error, pos(82), "", Exn::Exit, s)
+        }
     };
     let binding_type_symbol = get_symbols(parameter).at;
-    (error, string_of_binding_type(binding_type_symbol, &agent_name, &site_name))
+    (
+        error,
+        string_of_binding_type(binding_type_symbol, &agent_name, &site_name),
+    )
 }
 
 /// `dual ?ml_pos ?ka_pos ?message parameter error handler agent site state`
@@ -228,13 +310,18 @@ pub fn dual_gen(
     site: CSiteName,
     state: CState,
 ) -> (Errors, Option<(CAgentName, CSiteName, CState)>) {
-    let (error2, a) = ok(NearlyInfIntIntIntStorageImperatifImperatifImperatif::unsafe_get(
-        parameter,
-        error.clone(),
-        (agent, (site, state)),
-        &handler.dual,
-    ));
-    (check_pos(parameter, ka_pos, ml_pos, message, error, error2), a)
+    let (error2, a) = ok(
+        NearlyInfIntIntIntStorageImperatifImperatifImperatif::unsafe_get(
+            parameter,
+            error.clone(),
+            (agent, (site, state)),
+            &handler.dual,
+        ),
+    );
+    (
+        check_pos(parameter, ka_pos, ml_pos, message, error, error2),
+        a,
+    )
 }
 
 /// `dual parameter error handler agent site state`
@@ -246,7 +333,9 @@ pub fn dual(
     site: CSiteName,
     state: CState,
 ) -> (Errors, Option<(CAgentName, CSiteName, CState)>) {
-    dual_gen(None, None, "", parameter, error, handler, agent, site, state)
+    dual_gen(
+        None, None, "", parameter, error, handler, agent, site, state,
+    )
 }
 
 /// `is_binding_site ?ml_pos ?ka_pos ?message ...`
@@ -260,7 +349,9 @@ pub fn is_binding_site_gen(
     agent: CAgentName,
     site: CSiteName,
 ) -> (Errors, bool) {
-    let (error, site) = translate_site_gen(ml_pos, ka_pos, message, parameter, error, handler, agent, site);
+    let (error, site) = translate_site_gen(
+        ml_pos, ka_pos, message, parameter, error, handler, agent, site,
+    );
     (error, matches!(site, SiteType::Binding(_)))
 }
 
@@ -286,7 +377,9 @@ pub fn is_internal_site_gen(
     agent: CAgentName,
     site: CSiteName,
 ) -> (Errors, bool) {
-    let (error, site) = translate_site_gen(ml_pos, ka_pos, message, parameter, error, handler, agent, site);
+    let (error, site) = translate_site_gen(
+        ml_pos, ka_pos, message, parameter, error, handler, agent, site,
+    );
     (error, matches!(site, SiteType::Internal(_)))
 }
 
@@ -312,7 +405,9 @@ pub fn is_counter_gen(
     agent: CAgentName,
     site: CSiteName,
 ) -> (Errors, bool) {
-    let (error, site) = translate_site_gen(ml_pos, ka_pos, message, parameter, error, handler, agent, site);
+    let (error, site) = translate_site_gen(
+        ml_pos, ka_pos, message, parameter, error, handler, agent, site,
+    );
     (error, matches!(site, SiteType::Counter(_)))
 }
 
@@ -339,7 +434,10 @@ pub fn last_site_of_agent_gen(
 ) -> (Errors, CSiteName) {
     let (error2, dic) = site_dic_of(parameters, error.clone(), handler, agent_name, 133);
     let (error2, last_entry) = SiteDic::last_entry(parameters, error2, &dic);
-    (check_pos(parameters, ka_pos, ml_pos, message, error, error2), last_entry)
+    (
+        check_pos(parameters, ka_pos, ml_pos, message, error, error2),
+        last_entry,
+    )
 }
 
 /// `last_site_of_agent parameters error handler agent_name`
@@ -363,9 +461,19 @@ pub fn last_state_of_site_gen(
     agent_name: CAgentName,
     site_name: CSiteName,
 ) -> (Errors, CState) {
-    let (error2, dic) = state_dic_of(parameters, error.clone(), handler, agent_name, site_name, 149);
+    let (error2, dic) = state_dic_of(
+        parameters,
+        error.clone(),
+        handler,
+        agent_name,
+        site_name,
+        149,
+    );
     let (error2, last_entry) = StateDic::last_entry(parameters, error2, &dic);
-    (check_pos(parameters, ka_pos, ml_pos, message, error, error2), last_entry)
+    (
+        check_pos(parameters, ka_pos, ml_pos, message, error, error2),
+        last_entry,
+    )
 }
 
 /// `last_state_of_site parameters error handler agent_name site_name`
@@ -376,7 +484,9 @@ pub fn last_state_of_site(
     agent_name: CAgentName,
     site_name: CSiteName,
 ) -> (Errors, CState) {
-    last_state_of_site_gen(None, None, "", parameters, error, handler, agent_name, site_name)
+    last_state_of_site_gen(
+        None, None, "", parameters, error, handler, agent_name, site_name,
+    )
 }
 
 /// `complementary_interface ?ml_pos ?ka_pos ?message parameters error handler agent_name interface`
@@ -390,7 +500,9 @@ pub fn complementary_interface_gen(
     agent_name: CAgentName,
     interface: &[CSiteName],
 ) -> (Errors, Vec<CSiteName>) {
-    let (error, last_entry) = last_site_of_agent_gen(ml_pos, ka_pos, message, parameters, error, handler, agent_name);
+    let (error, last_entry) = last_site_of_agent_gen(
+        ml_pos, ka_pos, message, parameters, error, handler, agent_name,
+    );
     let mut l = Vec::new();
     let mut k = last_entry;
     while k >= DUMMY_SITE_NAME {
@@ -409,12 +521,24 @@ pub fn complementary_interface(
     agent_name: CAgentName,
     interface: &[CSiteName],
 ) -> (Errors, Vec<CSiteName>) {
-    complementary_interface_gen(None, None, "", parameters, error, handler, agent_name, interface)
+    complementary_interface_gen(
+        None, None, "", parameters, error, handler, agent_name, interface,
+    )
 }
 
 /// `is_reverse parameters error compiled rule_id`
-pub fn is_reverse(parameters: &Parameters, error: Errors, compiled: &Compil, rule_id: CRuleId) -> (Errors, bool) {
-    let (error, rule) = ok(NearlyInfImperatif::get(parameters, error, rule_id, &compiled.rules));
+pub fn is_reverse(
+    parameters: &Parameters,
+    error: Errors,
+    compiled: &Compil,
+    rule_id: CRuleId,
+) -> (Errors, bool) {
+    let (error, rule) = ok(NearlyInfImperatif::get(
+        parameters,
+        error,
+        rule_id,
+        &compiled.rules,
+    ));
     match rule {
         None => warn(parameters, error, pos(181), "", Exn::Exit, false),
         Some(rule) => (error, rule.e_rule_initial_direction == Direction::Reverse),
@@ -422,8 +546,18 @@ pub fn is_reverse(parameters: &Parameters, error: Errors, compiled: &Compil, rul
 }
 
 /// `has_no_label parameters error compiled rule_id`
-pub fn has_no_label(parameters: &Parameters, error: Errors, compiled: &Compil, rule_id: CRuleId) -> (Errors, bool) {
-    let (error, rule) = ok(NearlyInfImperatif::get(parameters, error, rule_id, &compiled.rules));
+pub fn has_no_label(
+    parameters: &Parameters,
+    error: Errors,
+    compiled: &Compil,
+    rule_id: CRuleId,
+) -> (Errors, bool) {
+    let (error, rule) = ok(NearlyInfImperatif::get(
+        parameters,
+        error,
+        rule_id,
+        &compiled.rules,
+    ));
     match rule {
         None => warn(parameters, error, pos(192), "", Exn::Exit, true),
         Some(rule) => (error, rule.e_rule_label.is_none()),
@@ -437,7 +571,12 @@ pub fn string_of_guard(
     kappa_handler: &KappaHandler,
     error: Errors,
 ) -> (Errors, String) {
-    let (error, output) = Dictionary::translate(parameters, error, guardp, &kappa_handler.guard_parameters_dic);
+    let (error, output) = Dictionary::translate(
+        parameters,
+        error,
+        guardp,
+        &kappa_handler.guard_parameters_dic,
+    );
     match output {
         None => warn(parameters, error, pos(207), "", Exn::Exit, String::new()),
         Some((guard_param_name, (), ())) => (error, guard_param_name),
@@ -454,7 +593,14 @@ pub enum RuleDirection {
 }
 
 /// `(label, position, direction, ast, guard, id)` of `info_of_rule` / `info_of_var`
-pub type Info = (String, Loc, RuleDirection, String, Option<Guard<String>>, CRuleId);
+pub type Info = (
+    String,
+    Loc,
+    RuleDirection,
+    String,
+    Option<Guard<String>>,
+    CRuleId,
+);
 
 /// `Loc.merge b e`
 pub fn loc_merge(b: &Loc, e: &Loc) -> Loc {
@@ -468,7 +614,11 @@ pub fn loc_merge(b: &Loc, e: &Loc) -> Loc {
                 "Assert_failure(\"core/dataStructures/loc.ml\", 186, 11)".into(),
             ));
         }
-        Loc { file: b.file.clone(), from: b.from, to: e.to }
+        Loc {
+            file: b.file.clone(),
+            from: b.from,
+            to: e.to,
+        }
     }
 }
 
@@ -481,7 +631,12 @@ pub fn info_of_rule(
     compiled: &Compil,
     rule_id: CRuleId,
 ) -> (Errors, Info) {
-    let (error, rule) = ok(NearlyInfImperatif::get(parameters, error, rule_id, &compiled.rules));
+    let (error, rule) = ok(NearlyInfImperatif::get(
+        parameters,
+        error,
+        rule_id,
+        &compiled.rules,
+    ));
     match rule {
         None => warn(
             parameters,
@@ -489,7 +644,14 @@ pub fn info_of_rule(
             pos(221),
             "",
             Exn::Exit,
-            (String::new(), Loc::dummy(), RuleDirection::DummyRuleDirection, String::new(), None, DUMMY_RULE_ID),
+            (
+                String::new(),
+                Loc::dummy(),
+                RuleDirection::DummyRuleDirection,
+                String::new(),
+                None,
+                DUMMY_RULE_ID,
+            ),
         ),
         Some(rule) => {
             let (label, label_annot) = match &rule.e_rule_label {
@@ -530,9 +692,21 @@ pub fn info_of_agent<C: ?Sized>(
     _compiled: &C,
     agent: CAgentName,
 ) -> (Errors, (String, Vec<Loc>, CAgentName)) {
-    let (error, info_opt) = ok(NearlyInfImperatif::get(parameters, error, agent, &handler.agents_annotation));
+    let (error, info_opt) = ok(NearlyInfImperatif::get(
+        parameters,
+        error,
+        agent,
+        &handler.agents_annotation,
+    ));
     let (error, (agent_name, positions)) = match info_opt {
-        None => warn(parameters, error, pos(272), "", Exn::Exit, (String::new(), kappa_params::plist::PList::new())),
+        None => warn(
+            parameters,
+            error,
+            pos(272),
+            "",
+            Exn::Exit,
+            (String::new(), kappa_params::plist::PList::new()),
+        ),
         Some(x) => (error, x),
     };
     (error, (agent_name, positions.to_vec(), agent))
@@ -548,7 +722,12 @@ pub fn info_of_var(
 ) -> (Errors, Info) {
     let nrules = nrules(parameters, &error, handler);
     let var_id = rule_id - nrules;
-    let (error, var) = ok(NearlyInfImperatif::get(parameters, error, var_id, &compiled.variables));
+    let (error, var) = ok(NearlyInfImperatif::get(
+        parameters,
+        error,
+        var_id,
+        &compiled.variables,
+    ));
     match var {
         None => warn(
             parameters,
@@ -556,7 +735,14 @@ pub fn info_of_var(
             pos(288),
             "",
             Exn::Exit,
-            (format!("VAR {var_id}"), Loc::dummy(), RuleDirection::Variable, String::new(), None, var_id),
+            (
+                format!("VAR {var_id}"),
+                Loc::dummy(),
+                RuleDirection::Variable,
+                String::new(),
+                None,
+                var_id,
+            ),
         ),
         Some(var) => (
             error,
@@ -578,10 +764,22 @@ pub fn lkappa_string_of_guard(g: &Guard<String>) -> String {
         Formula::True => "TRUE".into(),
         Formula::False => "FALSE".into(),
         Formula::P((i, _)) => i.clone(),
-        Formula::And(a, b) => format!("{} && {}", lkappa_string_of_guard(a), lkappa_string_of_guard(b)),
-        Formula::Or(a, b) => format!("{} || {}", lkappa_string_of_guard(a), lkappa_string_of_guard(b)),
+        Formula::And(a, b) => format!(
+            "{} && {}",
+            lkappa_string_of_guard(a),
+            lkappa_string_of_guard(b)
+        ),
+        Formula::Or(a, b) => format!(
+            "{} || {}",
+            lkappa_string_of_guard(a),
+            lkappa_string_of_guard(b)
+        ),
         Formula::Not(a) => format!("[not] {}", lkappa_string_of_guard(a)),
-        Formula::Imply(a, b) => format!("{} => {}", lkappa_string_of_guard(a), lkappa_string_of_guard(b)),
+        Formula::Imply(a, b) => format!(
+            "{} => {}",
+            lkappa_string_of_guard(a),
+            lkappa_string_of_guard(b)
+        ),
     }
 }
 
@@ -597,17 +795,39 @@ pub struct InfoFlags {
 
 impl Default for InfoFlags {
     fn default() -> Self {
-        InfoFlags { with_rule: true, with_rule_name: true, with_rule_id: true, with_loc: true, with_ast: true }
+        InfoFlags {
+            with_rule: true,
+            with_rule_name: true,
+            with_rule_id: true,
+            with_loc: true,
+            with_ast: true,
+        }
     }
 }
 
 /// `string_of_info ?with_rule ?with_rule_name ?with_rule_id ?with_loc ?with_ast ?kind info`
 pub fn string_of_info(flags: InfoFlags, kind: &str, info: &Info) -> String {
     let (label, pos, _direction, ast, guard, id) = info;
-    let label = if flags.with_rule_name { label.clone() } else { String::new() };
-    let pos = if !flags.with_loc || pos.is_dummy() { String::new() } else { pos.to_ocaml_string() };
-    let ast = if !flags.with_ast { String::new() } else { ast.clone() };
-    let id = if !flags.with_rule_id { String::new() } else { id.to_string() };
+    let label = if flags.with_rule_name {
+        label.clone()
+    } else {
+        String::new()
+    };
+    let pos = if !flags.with_loc || pos.is_dummy() {
+        String::new()
+    } else {
+        pos.to_ocaml_string()
+    };
+    let ast = if !flags.with_ast {
+        String::new()
+    } else {
+        ast.clone()
+    };
+    let id = if !flags.with_rule_id {
+        String::new()
+    } else {
+        id.to_string()
+    };
     let prefix = if !flags.with_rule { "" } else { kind };
     let guard = if flags.with_ast {
         match guard {
@@ -618,7 +838,9 @@ pub fn string_of_info(flags: InfoFlags, kind: &str, info: &Info) -> String {
         String::new()
     };
     match (label.as_str(), pos.as_str(), ast.as_str(), id.as_str()) {
-        ("", "", "", s) | ("", "", s, _) | ("", s, "", _) | (s, "", _, _) => format!("{prefix}{guard}{s}"),
+        ("", "", "", s) | ("", "", s, _) | ("", s, "", _) | (s, "", _, _) => {
+            format!("{prefix}{guard}{s}")
+        }
         ("", s2, s1, _) | (s1, s2, _, _) => format!("{prefix}{guard}{s1} ({s2})"),
     }
 }
@@ -640,11 +862,27 @@ pub fn string_of_rule(
 ) -> (Errors, String) {
     let kind = if flags.with_rule { "rule " } else { "" };
     let (error, info) = info_of_rule(parameters, false, false, error, compiled, rule_id);
-    (error, string_of_info(InfoFlags { with_rule: true, ..flags }, kind, &info))
+    (
+        error,
+        string_of_info(
+            InfoFlags {
+                with_rule: true,
+                ..flags
+            },
+            kind,
+            &info,
+        ),
+    )
 }
 
 /// `pos_of_rule parameters error _ compiled rule_id`
-pub fn pos_of_rule(parameters: &Parameters, error: Errors, _h: &KappaHandler, compiled: &Compil, rule_id: CRuleId) -> (Errors, Loc) {
+pub fn pos_of_rule(
+    parameters: &Parameters,
+    error: Errors,
+    _h: &KappaHandler,
+    compiled: &Compil,
+    rule_id: CRuleId,
+) -> (Errors, Loc) {
     let (error, info) = info_of_rule(parameters, false, false, error, compiled, rule_id);
     (error, pos_of_info(&info))
 }
@@ -660,7 +898,17 @@ pub fn string_of_var(
 ) -> (Errors, String) {
     let kind = if flags.with_rule { "var " } else { "" };
     let (error, info) = info_of_var(parameters, error, handler, compiled, rule_id);
-    (error, string_of_info(InfoFlags { with_rule: true, ..flags }, kind, &info))
+    (
+        error,
+        string_of_info(
+            InfoFlags {
+                with_rule: true,
+                ..flags
+            },
+            kind,
+            &info,
+        ),
+    )
 }
 
 /// `pos_of_var parameters error handler compiled rule_id`
@@ -693,8 +941,14 @@ pub fn string_of_rule_or_var(
 }
 
 /// `string_of_agent parameter error handler_kappa agent_type`
-pub fn string_of_agent(parameter: &Parameters, error: Errors, handler_kappa: &KappaHandler, agent_type: CAgentName) -> (Errors, String) {
-    let (error, output) = AgentDic::translate(parameter, error, agent_type, &handler_kappa.agents_dic);
+pub fn string_of_agent(
+    parameter: &Parameters,
+    error: Errors,
+    handler_kappa: &KappaHandler,
+    agent_type: CAgentName,
+) -> (Errors, String) {
+    let (error, output) =
+        AgentDic::translate(parameter, error, agent_type, &handler_kappa.agents_dic);
     match output {
         None => warn(parameter, error, pos(455), "", Exn::Exit, String::new()),
         Some((agent_name, _, _)) => (error, agent_name),
@@ -702,7 +956,12 @@ pub fn string_of_agent(parameter: &Parameters, error: Errors, handler_kappa: &Ka
 }
 
 /// `print_site parameter ?state ?add_parentheses site`
-pub fn print_site(parameter: &Parameters, state: Option<&str>, add_parentheses: bool, site: &Site) -> String {
+pub fn print_site(
+    parameter: &Parameters,
+    state: Option<&str>,
+    add_parentheses: bool,
+    site: &Site,
+) -> String {
     let state = match state {
         None => {
             if add_parentheses {
@@ -716,13 +975,22 @@ pub fn print_site(parameter: &Parameters, state: Option<&str>, add_parentheses: 
     let sy = get_symbols(parameter);
     match (site, state) {
         (SiteType::Counter(a), Some(state)) => {
-            format!("{a}{}{}{state}{}", sy.open_counterval, sy.counterval_symbol, sy.close_counterval)
+            format!(
+                "{a}{}{}{state}{}",
+                sy.open_counterval, sy.counterval_symbol, sy.close_counterval
+            )
         }
         (SiteType::Internal(a), Some(state)) => {
-            format!("{a}{}{}{state}{}", sy.open_internal_state, sy.internal_state_symbol, sy.close_internal_state)
+            format!(
+                "{a}{}{}{state}{}",
+                sy.open_internal_state, sy.internal_state_symbol, sy.close_internal_state
+            )
         }
         (SiteType::Binding(a), Some(state)) => {
-            format!("{a}{}{}{state}{}", sy.open_binding_state, sy.bound, sy.close_binding_state)
+            format!(
+                "{a}{}{}{state}{}",
+                sy.open_binding_state, sy.bound, sy.close_binding_state
+            )
         }
         (SiteType::Binding(a) | SiteType::Internal(a) | SiteType::Counter(a), None) => a.clone(),
     }
@@ -736,12 +1004,19 @@ pub fn print_site_contact_map(site: &Site) -> String {
 }
 
 /// `print_state parameter error handler state`
-pub fn print_state(parameter: &Parameters, error: Errors, handler: &KappaHandler, state: &StateP) -> (Errors, String) {
+pub fn print_state(
+    parameter: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    state: &StateP,
+) -> (Errors, String) {
     match state {
         SiteType::Internal(a) => (error, a.clone()),
         SiteType::Counter(a) => (error, a.to_string()),
         SiteType::Binding(CBindingState::CFree) => (error, get_symbols(parameter).free.to_string()),
-        SiteType::Binding(CBindingState::CLnkType(a, b)) => translate_binding_type(parameter, error, handler, *a, *b),
+        SiteType::Binding(CBindingState::CLnkType(a, b)) => {
+            translate_binding_type(parameter, error, handler, *a, *b)
+        }
     }
 }
 
@@ -754,18 +1029,34 @@ pub fn print_state_fully_deciphered(
 ) -> (Errors, String) {
     let sy = get_symbols(parameter);
     match state {
-        SiteType::Internal(a) => {
-            (error, format!("{}{}{a}{}", sy.open_internal_state, sy.internal_state_symbol, sy.close_internal_state))
-        }
-        SiteType::Counter(a) => {
-            (error, format!("{}{}{a}{}", sy.open_counterval, sy.counterval_symbol, sy.close_counterval))
-        }
-        SiteType::Binding(CBindingState::CFree) => {
-            (error, format!("{}{}{}", sy.open_binding_state, sy.free, sy.close_binding_state))
-        }
+        SiteType::Internal(a) => (
+            error,
+            format!(
+                "{}{}{a}{}",
+                sy.open_internal_state, sy.internal_state_symbol, sy.close_internal_state
+            ),
+        ),
+        SiteType::Counter(a) => (
+            error,
+            format!(
+                "{}{}{a}{}",
+                sy.open_counterval, sy.counterval_symbol, sy.close_counterval
+            ),
+        ),
+        SiteType::Binding(CBindingState::CFree) => (
+            error,
+            format!(
+                "{}{}{}",
+                sy.open_binding_state, sy.free, sy.close_binding_state
+            ),
+        ),
         SiteType::Binding(CBindingState::CLnkType(agent_name, b)) => {
-            let (error, s) = translate_binding_type(parameter, error, handler_kappa, *agent_name, *b);
-            (error, format!("{}{s}{}", sy.open_binding_state, sy.close_binding_state))
+            let (error, s) =
+                translate_binding_type(parameter, error, handler_kappa, *agent_name, *b);
+            (
+                error,
+                format!("{}{s}{}", sy.open_binding_state, sy.close_binding_state),
+            )
         }
     }
 }
@@ -796,7 +1087,14 @@ pub fn string_of_state_gen(
             (error, Some(i)) => (error, i),
         };
         let (error, value) = match StateDic::translate(parameter, error, state, &state_dic) {
-            (error, None) => warn(parameter, error, pos(566), "", Exn::Exit, SiteType::Internal(String::new())),
+            (error, None) => warn(
+                parameter,
+                error,
+                pos(566),
+                "",
+                Exn::Exit,
+                SiteType::Internal(String::new()),
+            ),
             (error, Some((value, _, _))) => (error, value),
         };
         print_state(parameter, error, handler_kappa, &value)
@@ -812,7 +1110,15 @@ pub fn string_of_state(
     site_name: CSiteName,
     state: CState,
 ) -> (Errors, String) {
-    string_of_state_gen(print_state, parameter, error, handler_kappa, agent_name, site_name, state)
+    string_of_state_gen(
+        print_state,
+        parameter,
+        error,
+        handler_kappa,
+        agent_name,
+        site_name,
+        state,
+    )
 }
 
 /// `string_of_state_fully_deciphered`
@@ -824,7 +1130,15 @@ pub fn string_of_state_fully_deciphered(
     site_name: CSiteName,
     state: CState,
 ) -> (Errors, String) {
-    string_of_state_gen(print_state_fully_deciphered, parameter, error, handler_kappa, agent_name, site_name, state)
+    string_of_state_gen(
+        print_state_fully_deciphered,
+        parameter,
+        error,
+        handler_kappa,
+        agent_name,
+        site_name,
+        state,
+    )
 }
 
 /// `Ckappa_sig.site_or_guard_p_of_mvbdu_var`
@@ -841,7 +1155,14 @@ fn bool_of_state_index(parameter: &Parameters, error: Errors, a: CState) -> (Err
     match a {
         0 => (error, false),
         1 => (error, true),
-        _ => warn(parameter, error, (super::ckappa_sig::FILE, 248), "", Exn::Exit, false),
+        _ => warn(
+            parameter,
+            error,
+            (super::ckappa_sig::FILE, 248),
+            "",
+            Exn::Exit,
+            false,
+        ),
     }
 }
 
@@ -884,15 +1205,26 @@ pub fn string_of_site_aux(
     agent_name: CAgentName,
     site_int: CSiteName,
 ) -> (Errors, Site, Option<String>) {
-    let (error2, site_type) = translate_site(parameter, error.clone(), handler_kappa, agent_name, site_int);
+    let (error2, site_type) = translate_site(
+        parameter,
+        error.clone(),
+        handler_kappa,
+        agent_name,
+        site_int,
+    );
     let (error2, state) = match state {
         None => (error2, None),
         Some(a) => {
-            let (error2, s) = string_of_state(parameter, error2, handler_kappa, agent_name, site_int, a);
+            let (error2, s) =
+                string_of_state(parameter, error2, handler_kappa, agent_name, site_int, a);
             (error2, Some(s))
         }
     };
-    (check_pos(parameter, ka_pos, ml_pos, message, error, error2), site_type, state)
+    (
+        check_pos(parameter, ka_pos, ml_pos, message, error, error2),
+        site_type,
+        state,
+    )
 }
 
 /// `string_of_site parameter error handler_kappa ?state ?add_parentheses agent_type site_int`
@@ -905,9 +1237,21 @@ pub fn string_of_site(
     agent_type: CAgentName,
     site_int: CSiteName,
 ) -> (Errors, String) {
-    let (error, site_type, state) =
-        string_of_site_aux(None, None, "", parameter, error, handler_kappa, state, agent_type, site_int);
-    (error, print_site(parameter, state.as_deref(), add_parentheses, &site_type))
+    let (error, site_type, state) = string_of_site_aux(
+        None,
+        None,
+        "",
+        parameter,
+        error,
+        handler_kappa,
+        state,
+        agent_type,
+        site_int,
+    );
+    (
+        error,
+        print_site(parameter, state.as_deref(), add_parentheses, &site_type),
+    )
 }
 
 /// `string_of_site_or_guard parameter error handler_kappa ?state ?add_parentheses agent_type site_int`
@@ -921,7 +1265,15 @@ pub fn string_of_site_or_guard(
     site_int: CSiteOrGuardP,
 ) -> (Errors, String) {
     match site_int {
-        CSiteOrGuardP::Site(s) => string_of_site(parameter, error, handler_kappa, state, add_parentheses, agent_type, s),
+        CSiteOrGuardP::Site(s) => string_of_site(
+            parameter,
+            error,
+            handler_kappa,
+            state,
+            add_parentheses,
+            agent_type,
+            s,
+        ),
         CSiteOrGuardP::GuardP(g) => string_of_guard(parameter, g, handler_kappa, error),
     }
 }
@@ -934,8 +1286,17 @@ pub fn string_of_site_update_views(
     agent_type: CAgentName,
     site_int: CSiteName,
 ) -> (Errors, String) {
-    let (error, site_type, _) =
-        string_of_site_aux(None, None, "", parameter, error, handler_kappa, None, agent_type, site_int);
+    let (error, site_type, _) = string_of_site_aux(
+        None,
+        None,
+        "",
+        parameter,
+        error,
+        handler_kappa,
+        None,
+        agent_type,
+        site_int,
+    );
     (error, print_site(parameter, None, true, &site_type))
 }
 
@@ -947,8 +1308,17 @@ pub fn string_of_site_in_natural_language(
     agent_type: CAgentName,
     site_int: CSiteName,
 ) -> (Errors, String) {
-    let (error, site_type, _) =
-        string_of_site_aux(None, None, "", parameter, error, handler_kapp, None, agent_type, site_int);
+    let (error, site_type, _) = string_of_site_aux(
+        None,
+        None,
+        "",
+        parameter,
+        error,
+        handler_kapp,
+        None,
+        agent_type,
+        site_int,
+    );
     match site_type {
         SiteType::Internal(x) => (error, format!("the internal state of site {x}")),
         SiteType::Binding(x) => (error, format!("the binding state of site {x}")),
@@ -984,8 +1354,17 @@ pub fn string_of_site_in_file_name(
     agent_type: CAgentName,
     site_int: CSiteName,
 ) -> (Errors, String) {
-    let (error, site_type, _) =
-        string_of_site_aux(None, None, "", parameter, error, handler_kapp, None, agent_type, site_int);
+    let (error, site_type, _) = string_of_site_aux(
+        None,
+        None,
+        "",
+        parameter,
+        error,
+        handler_kapp,
+        None,
+        agent_type,
+        site_int,
+    );
     match site_type {
         SiteType::Internal(x) => (error, format!("{x}_")),
         SiteType::Binding(x) => (error, format!("{x}^")),
@@ -1004,8 +1383,17 @@ pub fn string_of_site_contact_map_gen(
     agent_name: CAgentName,
     site_int: CSiteName,
 ) -> (Errors, String) {
-    let (error, site_type, _) =
-        string_of_site_aux(ml_pos, ka_pos, message, parameter, error, handler_kappa, None, agent_name, site_int);
+    let (error, site_type, _) = string_of_site_aux(
+        ml_pos,
+        ka_pos,
+        message,
+        parameter,
+        error,
+        handler_kappa,
+        None,
+        agent_name,
+        site_int,
+    );
     (error, print_site_contact_map(&site_type))
 }
 
@@ -1017,7 +1405,16 @@ pub fn string_of_site_contact_map(
     agent_name: CAgentName,
     site_int: CSiteName,
 ) -> (Errors, String) {
-    string_of_site_contact_map_gen(None, None, "", parameter, error, handler_kappa, agent_name, site_int)
+    string_of_site_contact_map_gen(
+        None,
+        None,
+        "",
+        parameter,
+        error,
+        handler_kappa,
+        agent_name,
+        site_int,
+    )
 }
 
 /// `string_of_site_or_guard_contact_map ?ml_pos ?ka_pos ?message parameter error handler_kappa agent_name site_or_guard_int`
@@ -1033,11 +1430,30 @@ pub fn string_of_site_or_guard_contact_map_gen(
 ) -> (Errors, String) {
     let nsites = get_nsites(handler_kappa);
     match site_or_guard_p_of_mvbdu_var(site_or_guard_int, nsites) {
-        CSiteOrGuardP::Site(s) => {
-            string_of_site_contact_map_gen(ml_pos, ka_pos, message, parameter, error, handler_kappa, agent_name, s)
-        }
+        CSiteOrGuardP::Site(s) => string_of_site_contact_map_gen(
+            ml_pos,
+            ka_pos,
+            message,
+            parameter,
+            error,
+            handler_kappa,
+            agent_name,
+            s,
+        ),
         CSiteOrGuardP::GuardP(g) => string_of_guard(parameter, g, handler_kappa, error),
     }
+}
+
+/// `print_labels parameters error handler couple` (the errors of the dump
+/// are dropped, as in OCaml)
+pub fn print_labels(
+    parameters: &Parameters,
+    error: Errors,
+    _handler: &KappaHandler,
+    couple: &super::influence_labels::LabelSetCouple,
+) -> Errors {
+    let _ = super::influence_labels::dump_couple(parameters, error.clone(), couple);
+    error
 }
 
 /// `get_label_of_rule_txt _parameters error rule`
@@ -1088,7 +1504,12 @@ pub fn has_a_binding_state(
     match site {
         SiteType::Internal(s) | SiteType::Counter(s) => {
             let new_site = SiteType::Binding(s);
-            let (error, dic_opt) = ok(NearlyInfImperatif::get(parameter, error, agent_type, &kappa_handler.sites));
+            let (error, dic_opt) = ok(NearlyInfImperatif::get(
+                parameter,
+                error,
+                agent_type,
+                &kappa_handler.sites,
+            ));
             match dic_opt {
                 None => warn(parameter, error, pos(890), "", Exn::Exit, false),
                 Some(dic) => SiteDic::member(parameter, error, &new_site, &dic),
@@ -1118,10 +1539,19 @@ pub fn id_of_binding_type(
     match state_dic {
         None => warn(parameter, error, pos(904), "", Exn::Exit, DUMMY_STATE_INDEX),
         Some(state_dic) => {
-            let (error, b) = StateDic::member(parameter, error, &SiteType::Binding(state), &state_dic);
+            let (error, b) =
+                StateDic::member(parameter, error, &SiteType::Binding(state), &state_dic);
             if !b {
-                let message = format!("agent {agent_type} site{site}agent {agent_type2} site{site2}");
-                warn(parameter, error, pos(911), &message, Exn::Exit, DUMMY_STATE_INDEX)
+                let message =
+                    format!("agent {agent_type} site{site}agent {agent_type2} site{site2}");
+                warn(
+                    parameter,
+                    error,
+                    pos(911),
+                    &message,
+                    Exn::Exit,
+                    DUMMY_STATE_INDEX,
+                )
             } else {
                 match StateDic::allocate_bool(
                     parameter,
@@ -1132,7 +1562,9 @@ pub fn id_of_binding_type(
                     &mut |_| (),
                     &state_dic,
                 ) {
-                    (error, (_b, None)) => warn(parameter, error, pos(929), "", Exn::Exit, DUMMY_STATE_INDEX),
+                    (error, (_b, None)) => {
+                        warn(parameter, error, pos(929), "", Exn::Exit, DUMMY_STATE_INDEX)
+                    }
                     (error, (_b, Some((a, _, _, _)))) => (error, a),
                 }
             }
@@ -1157,4 +1589,199 @@ pub fn state_list(
     }
     l.reverse();
     (error, l)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8b: the rule / variable printers of the influence map and the
+// influence-map nodes
+
+/// `print_rule` argument of `print_rule_or_var`
+pub type PrintRuleF = fn(&Parameters, Errors, CRuleId, &str, &str, &super::ckappa_sig::Rule<super::ckappa_sig::Mixture>) -> Errors;
+/// `print_var` argument of `print_rule_or_var`
+pub type PrintVarF = fn(&Parameters, Errors, CRuleId, &str, &str, &kappa_terms::alg_expr::AlgExpr<super::ckappa_sig::Mixture, String>) -> Errors;
+/// `get_label_of_rule` argument of `print_rule_or_var`
+pub type LabelOfRuleF = fn(&Parameters, Errors, &super::cckappa_sig::EnrichedRule) -> (Errors, Option<(String, Loc)>);
+/// `get_label_of_var` argument of `print_rule_or_var`
+pub type LabelOfVarF = fn(&Parameters, Errors, &super::cckappa_sig::EnrichedVariable) -> (Errors, String);
+
+/// `print_rule_txt parameters error rule_id m1 _m2 rule` (`m` is never
+/// empty: always the `"rule(id):'m1' "` branch)
+pub fn print_rule_txt(
+    parameters: &Parameters,
+    error: Errors,
+    rule_id: CRuleId,
+    m1: &str,
+    _m2: &str,
+    rule: &super::ckappa_sig::Rule<super::ckappa_sig::Mixture>,
+) -> Errors {
+    let m = format!("'{m1}' ");
+    let s = format!("rule({}):{}", super::ckappa_sig::string_of_rule_id(rule_id), m);
+    kappa_logging::lfprintf!(kappa_params::remanent_parameters::get_logger(parameters), "%s", s.as_str());
+    super::print_ckappa::print_rule(parameters, error, rule)
+}
+
+/// `print_var_txt parameters error var_id m1 _m2 var`
+pub fn print_var_txt(
+    parameters: &Parameters,
+    error: Errors,
+    var_id: CRuleId,
+    m1: &str,
+    _m2: &str,
+    var: &kappa_terms::alg_expr::AlgExpr<super::ckappa_sig::Mixture, String>,
+) -> Errors {
+    let m = format!("'{m1}' ");
+    let s = format!("var({}):{}", super::ckappa_sig::string_of_rule_id(var_id), m);
+    kappa_logging::lfprintf!(kappa_params::remanent_parameters::get_logger(parameters), "%s", s.as_str());
+    super::print_ckappa::print_alg(parameters, error, var)
+}
+
+/// `print_rule_dot parameters error _rule_id m1 m2 rule`
+pub fn print_rule_dot(
+    parameters: &Parameters,
+    error: Errors,
+    _rule_id: CRuleId,
+    m1: &str,
+    m2: &str,
+    rule: &super::ckappa_sig::Rule<super::ckappa_sig::Mixture>,
+) -> Errors {
+    let log = kappa_params::remanent_parameters::get_logger(parameters);
+    if !m1.is_empty() && !kappa_params::remanent_parameters::get_influence_map(parameters).prompt_full_rule_def {
+        kappa_logging::lfprintf!(log, "%s", m1);
+        error
+    } else {
+        kappa_logging::lfprintf!(log, "%s:", m2);
+        super::print_ckappa::print_rule(parameters, error, rule)
+    }
+}
+
+/// `print_var_dot parameters error _var_id m1 m2 var`
+pub fn print_var_dot(
+    parameters: &Parameters,
+    error: Errors,
+    _var_id: CRuleId,
+    m1: &str,
+    m2: &str,
+    var: &kappa_terms::alg_expr::AlgExpr<super::ckappa_sig::Mixture, String>,
+) -> Errors {
+    let log = kappa_params::remanent_parameters::get_logger(parameters);
+    if !m1.is_empty() && !kappa_params::remanent_parameters::get_influence_map(parameters).prompt_full_var_def {
+        kappa_logging::lfprintf!(log, "%s", m1);
+        error
+    } else {
+        kappa_logging::lfprintf!(log, "%s:", m2);
+        super::print_ckappa::print_alg(parameters, error, var)
+    }
+}
+
+/// `print_rule_or_var parameters error handler compiled print_rule
+/// print_var get_label_of_rule get_label_of_var rule_id`: the error log
+/// and whether something was printed
+pub fn print_rule_or_var(
+    parameters: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    compiled: &Compil,
+    print_rule: PrintRuleF,
+    print_var: PrintVarF,
+    get_label_of_rule: LabelOfRuleF,
+    get_label_of_var: LabelOfVarF,
+    rule_id: CRuleId,
+) -> (Errors, bool) {
+    let nrules = nrules(parameters, &error, handler);
+    if rule_id < nrules {
+        let (error, rule) = ok(NearlyInfImperatif::get(parameters, error, rule_id, &compiled.rules));
+        match rule {
+            None => (warn(parameters, error, pos(837), "", Exn::Exit, ()).0, false),
+            Some(rule) => {
+                let (error, label) = get_label_of_rule(parameters, error, &rule);
+                let (error, (m1, _)) = misc_sa::unsome((error, label), |e| (e, (String::new(), Loc::dummy())));
+                let m1 = if m1.is_empty() {
+                    m1
+                } else {
+                    match rule.e_rule_initial_direction {
+                        super::ckappa_sig::Direction::Direct => m1,
+                        super::ckappa_sig::Direction::Reverse => kappa_grammar::ast::flip_label(&m1),
+                    }
+                };
+                let error = print_rule(
+                    parameters,
+                    error,
+                    rule_id,
+                    &m1,
+                    &super::ckappa_sig::string_of_rule_id(rule_id),
+                    &rule.e_rule_rule,
+                );
+                (error, true)
+            }
+        }
+    } else {
+        let var_id = rule_id - nrules;
+        let (error, var) = ok(NearlyInfImperatif::get(parameters, error, var_id, &compiled.variables));
+        match var {
+            None => (warn(parameters, error, pos(868), "", Exn::Exit, ()).0, false),
+            Some(var) => {
+                let (error, m1) = get_label_of_var(parameters, error, &var);
+                let m2 = super::ckappa_sig::string_of_rule_id(var_id);
+                let error = print_var(parameters, error, var_id, &m1, &m2, &var.c_variable);
+                (error, true)
+            }
+        }
+    }
+}
+
+/// `node_of_flattened_id_using rule var parameters error handler compiled id`
+pub fn node_of_flattened_id_using<R, V>(
+    rule: &dyn Fn(CRuleId, Loc, String, String, RuleDirection) -> R,
+    var: &dyn Fn(CRuleId, Loc, String, String, RuleDirection) -> V,
+    parameters: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    compiled: &Compil,
+    id: CRuleId,
+) -> (Errors, crate::public_data::InfluenceNode<R, V>) {
+    let nrules = nrules(parameters, &error, handler);
+    if id < nrules {
+        let (error, (a, b, c, d, _, e)) = info_of_rule(parameters, false, false, error, compiled, id);
+        (error, crate::public_data::InfluenceNode::Rule(rule(e, b, a, d, c)))
+    } else {
+        let (error, (a, b, c, d, _, e)) = info_of_var(parameters, error, handler, compiled, id);
+        (error, crate::public_data::InfluenceNode::Var(var(e, b, a, d, c)))
+    }
+}
+
+/// `short_node_of_flattened_id`
+pub fn short_node_of_flattened_id(
+    parameters: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    compiled: &Compil,
+    id: CRuleId,
+) -> (Errors, crate::public_data::ShortInfluenceNode) {
+    node_of_flattened_id_using(&|a, _, _, _, _| a, &|a, _, _, _, _| a, parameters, error, handler, compiled, id)
+}
+
+/// `refined_node_of_flattened_id`
+pub fn refined_node_of_flattened_id(
+    parameters: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    compiled: &Compil,
+    id: CRuleId,
+) -> (Errors, crate::public_data::RefinedInfluenceNode) {
+    node_of_flattened_id_using(
+        &|a, b, d, e, c| crate::public_data::Rule {
+            rule_id: a,
+            rule_position: b,
+            rule_direction: c,
+            rule_label: d,
+            rule_ast: e,
+            rule_hidden: false,
+        },
+        &|a, b, d, e, _| crate::public_data::Var { var_id: a, var_position: b, var_label: d, var_ast: e },
+        parameters,
+        error,
+        handler,
+        compiled,
+        id,
+    )
 }

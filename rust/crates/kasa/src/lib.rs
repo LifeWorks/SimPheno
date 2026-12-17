@@ -55,11 +55,23 @@ pub fn strerror(e: &std::io::Error) -> String {
     }
 }
 
-/// The analyses the options request that Phase 8a does not have, decided
-/// from the options alone (before anything is printed): the first one,
-/// in the order KaSa.ml would reach them.
+/// The analyses the options request that are not ported yet (Phase 8b:
+/// everything that needs the reachability analysis), decided from the
+/// options alone (before anything is printed): the first one, in the
+/// order KaSa.ml would reach them.
 pub fn unported(c: &Config) -> Option<&'static str> {
     let low = |s: &str| matches!(s, "None" | "Low");
+    // `get_influence_map_accuracy_level`: High and Full need the
+    // reachability analysis (an unknown level is left to the real code,
+    // which raises)
+    let im_high = {
+        use kappa_params::remanent_parameters_sig::AccuracyLevel as A;
+        match c.influence_map_accuracy_level.to_ascii_lowercase().as_str() {
+            "indirect" | "direct" => false,
+            "realisable" | "realizable" => true,
+            _ => matches!(rp::fetch_accuracy_level(&c.influence_map_accuracy_level), Ok(A::High | A::Full)),
+        }
+    };
     if c.do_symmetries {
         return Some("--compute-symmetries");
     }
@@ -69,22 +81,19 @@ pub fn unported(c: &Config) -> Option<&'static str> {
     if c.do_contact_map && !low(&c.contact_map_accuracy_level) {
         return Some("the contact map at accuracy level High");
     }
-    if c.do_influence_map {
-        return Some("the influence map");
+    if c.do_influence_map && im_high {
+        return Some("the influence map at accuracy level High");
     }
     // `Remanent_parameters.get_do_reachability_analysis` is
     // `do_reachability_analysis || compute_local_traces`
     if c.do_reachability_analysis || c.compute_local_traces || c.compute_separating_transitions {
         return Some("the reachability analysis");
     }
-    if c.do_stochastic_flow_of_information || c.do_ode_flow_of_information {
-        return Some("the flow of information");
-    }
     if c.backdoor_nbr_of_constraints || c.backdoor_nbr_of_nr_constraints {
         return Some("the reachability analysis (backdoor)");
     }
-    if c.backdoor_nbr_of_influences {
-        return Some("the influence map (backdoor)");
+    if c.backdoor_nbr_of_influences && im_high {
+        return Some("the influence map at accuracy level High (backdoor)");
     }
     if c.backdoor_nbr_of_scc || c.backdoor_average_size_of_scc {
         return Some("the polymer detection (backdoor)");
@@ -110,6 +119,25 @@ fn main_body(args: &[String], input: &mut Vec<String>, start_time: f64) -> Resul
         let state = State { parameters: parameters2, ..state };
         let state = export::dump_c_compil(state, &c_compil)?;
         State { parameters: parameters.clone(), ..state }
+    } else {
+        state
+    };
+    // influence map (Low or Medium accuracy)
+    let state = if rp::get_do_influence_map(&parameters) {
+        export::output_internal_influence_map(export::influence_map_accuracy(&parameters), state)?
+    } else {
+        state
+    };
+    // (reachability analysis, Medium contact map, symmetries: refused by
+    // `unported`)
+    // flows of information
+    let state = if rp::get_do_stochastic_flow_of_information(&parameters) {
+        export::get_ctmc_flow(state)?.0
+    } else {
+        state
+    };
+    let state = if rp::get_do_ode_flow_of_information(&parameters) {
+        export::get_ode_flow(state)?.0
     } else {
         state
     };
@@ -144,6 +172,11 @@ fn main_body(args: &[String], input: &mut Vec<String>, start_time: f64) -> Resul
             if let Some(h) = &state.handler {
                 fprintf(log, "%i", &mut [Arg::I(h.nrules)]);
             }
+        }
+        if b.backdoor_nbr_of_influences {
+            let (_, im) = export::get_internal_influence_map(export::influence_map_accuracy(&parameters), state.clone())?;
+            let n = im.2.size() + im.1.size();
+            fprintf(log, "%i", &mut [Arg::I(n)]);
         }
         if b.backdoor_timing {
             let cpu_time = channel::sys_time() - start_time;

@@ -23,9 +23,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
+use kappa_grammar::ast::InitT;
 use kappa_grammar::driver::{parse_files_logged, Syntax};
-use kappa_kasa::frontend::{list_tokens, prepreprocess, preprocess, print_cckappa, print_ckappa, print_handler};
 use kappa_kasa::frontend::ckappa_sig::CkCompil;
+use kappa_kasa::frontend::{
+    list_tokens, prepreprocess, preprocess, print_cckappa, print_ckappa, print_handler,
+};
 use kappa_logging::channel::OutChannel;
 use kappa_logging::loggers;
 use kappa_params::config;
@@ -34,7 +37,6 @@ use kappa_params::exception_without_parameter::{self as ewp, Errors};
 use kappa_params::remanent_parameters::{get_logger, get_parameters, update_prefix};
 use kappa_params::remanent_parameters_sig::{CalledFrom, Parameters, Tm};
 use kappa_terms::alg_expr::AlgExpr;
-use kappa_grammar::ast::InitT;
 use ocaml_compat::stdio;
 use oracle_client::{skip_requested, Oracle};
 use serde_json::{json, Value};
@@ -42,7 +44,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
 }
 
 fn out_dir(sub: &str) -> PathBuf {
@@ -86,7 +91,12 @@ fn model_sets() -> Vec<(String, Vec<String>)> {
     if let Ok(sh) = std::env::var("KAPPA_KASA_SHARD") {
         let (i, n) = sh.split_once('/').unwrap();
         let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
-        v = v.into_iter().enumerate().filter(|(j, _)| j % n == i).map(|(_, p)| p).collect();
+        v = v
+            .into_iter()
+            .enumerate()
+            .filter(|(j, _)| j % n == i)
+            .map(|(_, p)| p)
+            .collect();
     }
     v
 }
@@ -112,7 +122,13 @@ fn syntax_of(s: &str) -> Syntax {
 
 /// Does the model set parse (Rust parser, no output)?
 fn parses(syntax: &str, files: &[String]) -> bool {
-    parse_files_logged(syntax_of(syntax), files, |f| std::fs::read(f).map_err(|e| e.to_string()), &mut |_| ()).is_ok()
+    parse_files_logged(
+        syntax_of(syntax),
+        files,
+        |f| std::fs::read(f).map_err(|e| e.to_string()),
+        &mut |_| (),
+    )
+    .is_ok()
 }
 
 /// `dump_ckappa` of oracle_kasa_frontend.ml
@@ -137,7 +153,10 @@ fn dump_ckappa(p: &Parameters, mut error: Errors, compil: &CkCompil) -> Errors {
         line(&format!("ast: {}", rule.ast));
         line(&format!("ast_no_rate: {}", rule.ast_no_rate));
         line(&format!("original_ast: {}", rule.original_ast));
-        line(&format!("original_ast_no_rate: {}", rule.original_ast_no_rate));
+        line(&format!(
+            "original_ast_no_rate: {}",
+            rule.original_ast_no_rate
+        ));
         error = print_ckappa::print_rule(p, error, rule);
         loggers::print_newline(&log);
         error = print_ckappa::print_alg(p, error, &rule.k_def.0);
@@ -200,7 +219,11 @@ fn rust_frontend(r: &Req<'_>, dir: &std::path::Path) -> Value {
     {
         let m = Rc::make_mut(&mut p.marshalisable_parameters);
         m.command_line = Rc::from(vec!["KaSa".to_string(), "oracle".to_string()]);
-        m.launching_date = Tm { tm_year: 70, tm_mday: 1, ..Tm::default() };
+        m.launching_date = Tm {
+            tm_year: 70,
+            tm_mday: 1,
+            ..Tm::default()
+        };
         m.time_shift = 0;
         m.hostname = "host".into();
         m.version = "VERSION".into();
@@ -301,13 +324,19 @@ fn rust_frontend(r: &Req<'_>, dir: &std::path::Path) -> Value {
     if let Some(ch) = loggers::channel_of_logger(&p.profiler) {
         ch.close_out();
     }
-    let mut names: Vec<String> =
-        std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
     names.sort();
     let mut files = serde_json::Map::new();
     for n in names {
         if n != "profiling.html" {
-            files.insert(n.clone(), json!(ostr(&std::fs::read(dir.join(&n)).unwrap())));
+            files.insert(
+                n.clone(),
+                json!(ostr(&std::fs::read(dir.join(&n)).unwrap())),
+            );
         }
     }
     match outcome {
@@ -351,7 +380,11 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> String {
                     return format!("{path} line {}: OCaml {l1:?} / Rust {l2:?}", i + 1);
                 }
             }
-            format!("{path}: OCaml {} lines / Rust {} lines", x.split('\n').count(), y.split('\n').count())
+            format!(
+                "{path}: OCaml {} lines / Rust {} lines",
+                x.split('\n').count(),
+                y.split('\n').count()
+            )
         }
         _ => {
             let s = |v: &Value| v.to_string().chars().take(400).collect::<String>();
@@ -360,12 +393,22 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> String {
     }
 }
 
-const VARIANTS: [(bool, bool, &str); 4] = [(true, false, "DOT"), (true, true, "DOT"), (true, false, "GEPHI"), (false, false, "DOT")];
+const VARIANTS: [(bool, bool, &str); 4] = [
+    (true, false, "DOT"),
+    (true, true, "DOT"),
+    (true, false, "GEPHI"),
+    (false, false, "DOT"),
+];
 
 #[test]
 fn frontend_vs_oracle_kasa_frontend() {
     // the ported recursions are deep (the KaSa binary runs on a 1 GiB stack)
-    std::thread::Builder::new().stack_size(1 << 30).spawn(run_all).unwrap().join().unwrap();
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run_all)
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 fn run_all() {
@@ -407,10 +450,22 @@ fn run_all() {
                     continue;
                 }
             };
-            let got = rust_frontend(&Req { files: &files, syntax: &syntax, unsafe_, trace, cm_format }, &dir_r);
+            let got = rust_frontend(
+                &Req {
+                    files: &files,
+                    syntax: &syntax,
+                    unsafe_,
+                    trace,
+                    cm_format,
+                },
+                &dir_r,
+            );
             n += 1;
             if expected != got {
-                failures.push(format!("{files:?} syntax {syntax} variant {v}: {}", first_diff(&expected, &got, "")));
+                failures.push(format!(
+                    "{files:?} syntax {syntax} variant {v}: {}",
+                    first_diff(&expected, &got, "")
+                ));
             } else {
                 let _ = std::fs::remove_dir_all(&dir_o);
                 let _ = std::fs::remove_dir_all(&dir_r);
@@ -421,5 +476,14 @@ fn run_all() {
     for f in &failures {
         eprintln!("FAIL {f}");
     }
-    assert!(failures.is_empty(), "{}", failures.iter().take(10).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures
+            .iter()
+            .take(10)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }
