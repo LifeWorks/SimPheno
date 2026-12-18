@@ -876,3 +876,117 @@ pub fn lexical_analysis_of_tested_only_patterns(p: &Parameters) -> bool {
 pub fn get_pure_contact(p: &Parameters) -> bool {
     get_contact_map(p).pure_contact
 }
+
+// ---- Phase 8c: the reachability analysis getters (remanent_parameters.ml
+// lines 638-712 and 1074-1200) ----
+
+pub fn get_dump_reachability_analysis_result(p: &Parameters) -> bool {
+    get_reachability_map(p).dump_reachability_analysis_result
+}
+pub fn get_dump_reachability_analysis_covering_classes(p: &Parameters) -> bool {
+    get_reachability_map(p).dump_reachability_analysis_covering_classes
+}
+pub fn get_dump_reachability_analysis_iteration(p: &Parameters) -> bool {
+    get_reachability_map(p).dump_reachability_analysis_iteration
+}
+pub fn get_dump_reachability_analysis_static(p: &Parameters) -> bool {
+    get_reachability_map(p).dump_reachability_analysis_static
+}
+pub fn get_dump_reachability_analysis_dynamic(p: &Parameters) -> bool {
+    get_reachability_map(p).dump_reachability_analysis_dynamic
+}
+pub fn get_dump_reachability_analysis_diff(p: &Parameters) -> bool {
+    get_reachability_map(p).dump_reachability_analysis_diff
+}
+pub fn get_dump_reachability_analysis_wl(p: &Parameters) -> bool {
+    get_reachability_map(p).dump_reachability_analysis_wl
+}
+/// `get_post_processing` (`use_natural_language` is not `Raw`)
+pub fn get_post_processing(p: &Parameters) -> bool {
+    !matches!(
+        get_reachability_map(p).use_natural_language,
+        crate::remanent_parameters_sig::ReachabilityOutput::Raw
+    )
+}
+/// `get_backend_mode`
+pub fn get_backend_mode(p: &Parameters) -> crate::remanent_parameters_sig::ReachabilityOutput {
+    get_reachability_map(p).use_natural_language
+}
+pub fn get_hide_one_d_relations_from_cartesian_decomposition(p: &Parameters) -> bool {
+    get_reachability_map(p).hide_one_d_relations_from_cartesian_decomposition
+}
+pub fn get_hide_reverse_rule_without_label_from_dead_rules(p: &Parameters) -> bool {
+    get_reachability_map(p).hide_reverse_rule_without_label_from_dead_rules
+}
+pub fn get_smash_relations(p: &Parameters) -> bool {
+    get_reachability_map(p).smash_relations
+}
+pub fn get_local_trace_format(p: &Parameters) -> crate::remanent_parameters_sig::GraphFormat {
+    get_reachability_map(p).format_for_local_traces
+}
+pub fn get_compute_separating_transitions(p: &Parameters) -> bool {
+    get_reachability_map(p).compute_separating_transitions
+}
+/// `set_compute_separating_transitions`
+pub fn set_compute_separating_transitions(p: &Parameters, b: bool) -> Parameters {
+    upgrade(p, |m| Rc::make_mut(&mut m.reachability_map_output).compute_separating_transitions = b)
+}
+/// `set_use_macrotransitions_in_local_traces`
+pub fn set_use_macrotransitions_in_local_traces(p: &Parameters, b: bool) -> Parameters {
+    upgrade(p, |m| Rc::make_mut(&mut m.reachability_map_output).use_macrotransitions_in_local_traces = b)
+}
+pub fn get_show_rule_names_in_local_traces(p: &Parameters) -> bool {
+    get_reachability_map(p).show_rule_names_in_local_traces
+}
+pub fn get_use_macrotransitions_in_local_traces(p: &Parameters) -> bool {
+    get_reachability_map(p).use_macrotransitions_in_local_traces
+}
+/// `get_ignore_local_losanges`
+pub fn get_ignore_local_losanges(p: &Parameters) -> bool {
+    get_reachability_map(p).ignore_trivial_losanges
+}
+pub fn get_add_singular_macrostates(p: &Parameters) -> bool {
+    get_reachability_map(p).add_singular_macrostates
+}
+pub fn get_add_singular_microstates(p: &Parameters) -> bool {
+    get_reachability_map(p).add_singular_microstates
+}
+pub fn get_local_trace_prefix(p: &Parameters) -> &str {
+    &get_reachability_map(p).trace_prefix
+}
+pub fn get_local_trace_directory(p: &Parameters) -> &str {
+    &get_reachability_map(p).trace_directory
+}
+pub fn get_view_analysis(p: &Parameters) -> bool {
+    get_reachability_analysis_parameters(p).views
+}
+pub fn get_parallel_bonds_analysis(p: &Parameters) -> bool {
+    get_reachability_analysis_parameters(p).parallel_bonds
+}
+pub fn get_site_across_bonds_analysis(p: &Parameters) -> bool {
+    get_reachability_analysis_parameters(p).site_across_bonds
+}
+pub fn get_dynamic_contact_map(p: &Parameters) -> bool {
+    get_reachability_analysis_parameters(p).dynamic_contact_map
+}
+pub fn get_counters_analysis(p: &Parameters) -> bool {
+    get_reachability_analysis_parameters(p).counters
+}
+pub fn get_counters_domain(p: &Parameters) -> crate::remanent_parameters_sig::CountersDomain {
+    get_reachability_analysis_parameters(p).counter_domain
+}
+pub fn get_scc_accuracy_level(p: &Parameters) -> crate::remanent_parameters_sig::AccuracyLevel {
+    p.marshalisable_parameters.scc_accuracy_level
+}
+pub fn get_view_accuracy_level(p: &Parameters) -> crate::remanent_parameters_sig::AccuracyLevel {
+    p.marshalisable_parameters.view_accuracy_level
+}
+pub fn get_do_scc(p: &Parameters) -> bool {
+    p.marshalisable_parameters.do_scc
+}
+
+/// the reachability parameters the options give (Phase 8c: lets KaSa
+/// decide which domains are selected before the parameters are built)
+pub fn reachability_parameters_of_config(c: &Config) -> ReachabilityParameters {
+    get_reachability_parameters(c)
+}

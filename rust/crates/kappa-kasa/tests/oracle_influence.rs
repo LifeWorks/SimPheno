@@ -485,6 +485,11 @@ const VARIANTS: [(bool, &str, bool); 5] = [
 
 #[test]
 fn influence_vs_oracle_kasa_influence() {
+    // KaSa's parameters (and the oracles) write output/profiling.html in
+    // the current directory: work outside the source tree
+    let wd = std::env::temp_dir().join("kappa-kasa-tests");
+    std::fs::create_dir_all(wd.join("output")).unwrap();
+    std::env::set_current_dir(&wd).unwrap();
     std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(run_all)

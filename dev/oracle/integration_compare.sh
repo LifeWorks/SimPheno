@@ -19,7 +19,8 @@
 #     ('/uuid/d;/generation time/d;/Kappa Static Analyzer/d;/Analysis launched at/d'),
 #     must be byte-identical (DIFF otherwise);
 #   - the same comparison without the filter, uuid values and KaSa's
-#     launch date masked (`uuid_mask` below) is reported as RAWDIFF;
+#     launch date and KaSa version (DV-2) masked (`uuid_mask` below) is
+#     reported as RAWDIFF;
 # and, for every *.ref, if the OCaml output matches it as `make` checks it,
 # the Rust one must match too (REFFAIL otherwise).
 # Summary in OUTDIR/summary.txt; exit status 0 iff no DIFF/RAWDIFF/REFFAIL.
@@ -70,6 +71,7 @@ case " $RUST_TOOLS " in
     echo "rust KaSa for the kinds: ${KASA_KINDS:-(none)}" >&2 ;;
 esac
 export BIN="$OUTDIR/.bin/"
+for side in ocaml rust; do mkdir -p "$OUTDIR/$side" && cp -R "$ROOT/tests/integration/." "$OUTDIR/$side/"; done
 
 tests=""
 for k in "$@"; do
@@ -90,8 +92,10 @@ run_side() {
   for f in "$ROOT/tests/integration/$kind"/*; do
     [ -f "$f" ] && [ ! -e "$OUTDIR/$side/$kind/$(basename "$f")" ] && cp "$f" "$OUTDIR/$side/$kind/" 2>/dev/null
   done
-  rm -rf "$d"
-  cp -R "$ROOT/tests/integration/$kt" "$d"
+  # the whole tree is copied once per side before the runs (READMEs may
+  # read ../../KIND/TEST/x.ka: recopying a test directory here would race
+  # with the tests running in parallel that read it)
+  [ -d "$d" ] || cp -R "$ROOT/tests/integration/$kt" "$d"
   mkdir -p "$d/output"
   find "$d/output" -mindepth 1 -not -name '*.ref' -delete
   rm -f "$d/error"
@@ -102,7 +106,7 @@ run_side() {
 compare_one() {
   kt=$1
   filt() { sed '/uuid/d;/generation time/d;/Kappa Static Analyzer/d;/Analysis launched at/d' "$1"; }
-  uuid_mask() { sed -e 's/\(uuid[^0-9-]*\)-\{0,1\}[0-9][0-9]*/\1UUID/g' -e 's/Analysis launched at .*/Analysis launched at DATE/' -e 's/generation time: *[0-9.e+-]*/generation time: T/' "$1"; }
+  uuid_mask() { sed -e 's/\(uuid[^0-9-]*\)-\{0,1\}[0-9][0-9]*/\1UUID/g' -e 's/Analysis launched at .*/Analysis launched at DATE/' -e 's/Kappa Static Analyzer ([^)]*)/Kappa Static Analyzer (VERSION)/g' -e 's/generation time: *[0-9.e+-]*/generation time: T/' "$1"; }
   res="$OUTDIR/results/$(echo "$kt" | tr / _)"
   : > "$res"
   st_o=$(cat "$OUTDIR/ocaml/$kt.status"); st_r=$(cat "$OUTDIR/rust/$kt.status")

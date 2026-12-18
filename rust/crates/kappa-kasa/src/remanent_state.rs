@@ -52,12 +52,34 @@ pub struct State {
     pub internal_influence_map: AccuracyMap<std::rc::Rc<InternalInfluenceMap>>,
     pub ode_flow: Option<std::rc::Rc<crate::flow::ode_fragmentation_type::OdeFrag>>,
     pub ctmc_flow: Option<std::rc::Rc<crate::reachability_analysis::stochastic_classes::Flow>>,
+    // Phase 8c
+    /// `bdu_handler`
+    pub bdu_handler: kappa_mvbdu::boolean_mvbdu::Handler,
+    /// `reachability_state`: the analyzer (`kappa_reachability::analyzer::Analyzer`
+    /// in an `Rc<RefCell<_>>`)
+    pub reachability_state: Option<std::rc::Rc<dyn std::any::Any>>,
+    pub dead_rules: Option<crate::public_data::DeadRules>,
+    pub conditionally_dead_rules: Option<crate::public_data::RuleDeadnessConditions>,
+    pub dead_agents: Option<crate::public_data::DeadAgents>,
+    pub conditionally_dead_agents: Option<crate::public_data::AgentDeadnessConditions>,
+    pub internal_constraints_list: Option<InternalConstraintsList>,
+    pub constraints_list: Option<ConstraintsList>,
+    pub separating_transitions: Option<crate::public_data::SeparatingTransitions>,
+    pub transition_system_length: Option<Vec<i64>>,
+    pub scc_decomposition: AccuracyMap<AccuracyMap<crate::public_data::Scc>>,
 }
 
 /// `create_state ?errors parameters init` (the mvbdu handler is created
 /// in Phase 8c)
 pub fn create_state(errors: Option<Errors>, parameters: Parameters, init: Init) -> State {
+    let error = errors.unwrap_or_else(empty_exceptions_caught_and_uncaught);
+    let (error, handler_bdu) = if kappa_mvbdu::mvbdu_wrapper::mvbdu::is_init() {
+        kappa_mvbdu::mvbdu_wrapper::mvbdu::get_handler(&parameters, error)
+    } else {
+        kappa_mvbdu::mvbdu_wrapper::mvbdu::init(&parameters, error)
+    };
     State {
+        bdu_handler: handler_bdu,
         parameters,
         log_info: story_profiling::init_log_info(),
         handler: None,
@@ -67,11 +89,21 @@ pub fn create_state(errors: Option<Errors>, parameters: Parameters, init: Init) 
         c_compil: None,
         internal_contact_map: AccuracyMap::empty(),
         internal_scc_decomposition: AccuracyMap::empty(),
-        errors: errors.unwrap_or_else(empty_exceptions_caught_and_uncaught),
+        errors: error,
         quark_map: None,
         internal_influence_map: AccuracyMap::empty(),
         ode_flow: None,
         ctmc_flow: None,
+        reachability_state: None,
+        dead_rules: None,
+        conditionally_dead_rules: None,
+        dead_agents: None,
+        conditionally_dead_agents: None,
+        internal_constraints_list: None,
+        constraints_list: None,
+        separating_transitions: None,
+        transition_system_length: None,
+        scc_decomposition: AccuracyMap::empty(),
     }
 }
 
@@ -166,4 +198,130 @@ pub struct LocalInfluenceMapBlackboard {
     pub blackboard_distance: Vec<Option<Distance>>,
     pub blackboard_is_done: Vec<bool>,
     pub blackboard_to_be_explored: Vec<bool>,
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8c: reachability results
+
+/// `agent` (agent name, `interface`)
+pub type ConstraintAgent = crate::site_graphs::site_graphs::Agent;
+
+/// `constraints_list`
+pub type ConstraintsList = crate::public_data::PolyConstraintsList<Vec<ConstraintAgent>>;
+
+/// `internal_constraints_list`
+pub type InternalConstraintsList = crate::public_data::PolyConstraintsList<crate::site_graphs::site_graphs::T>;
+
+/// `get_data state`
+pub fn get_data(
+    state: &State,
+) -> (
+    Option<&std::rc::Rc<KappaHandler>>,
+    Option<&crate::public_data::DeadRules>,
+    Option<&crate::public_data::SeparatingTransitions>,
+    Option<&Vec<i64>>,
+) {
+    (
+        state.handler.as_ref(),
+        state.dead_rules.as_ref(),
+        state.separating_transitions.as_ref(),
+        state.transition_system_length.as_ref(),
+    )
+}
+
+pub fn get_internal_constraints_list(state: &State) -> Option<&InternalConstraintsList> {
+    state.internal_constraints_list.as_ref()
+}
+pub fn set_internal_constraints_list(l: InternalConstraintsList, state: State) -> State {
+    State {
+        internal_constraints_list: Some(l),
+        ..state
+    }
+}
+pub fn get_constraints_list(state: &State) -> Option<&ConstraintsList> {
+    state.constraints_list.as_ref()
+}
+pub fn set_constraints_list(l: ConstraintsList, state: State) -> State {
+    State {
+        constraints_list: Some(l),
+        ..state
+    }
+}
+pub fn get_dead_rules(state: &State) -> Option<&crate::public_data::DeadRules> {
+    state.dead_rules.as_ref()
+}
+pub fn set_dead_rules(l: crate::public_data::DeadRules, state: State) -> State {
+    State {
+        dead_rules: Some(l),
+        ..state
+    }
+}
+pub fn set_conditionally_dead_rules(l: crate::public_data::RuleDeadnessConditions, state: State) -> State {
+    State {
+        conditionally_dead_rules: Some(l),
+        ..state
+    }
+}
+pub fn set_dead_agents(l: crate::public_data::DeadAgents, state: State) -> State {
+    State {
+        dead_agents: Some(l),
+        ..state
+    }
+}
+pub fn set_conditionally_dead_agents(l: crate::public_data::AgentDeadnessConditions, state: State) -> State {
+    State {
+        conditionally_dead_agents: Some(l),
+        ..state
+    }
+}
+pub fn get_separating_transitions(state: &State) -> Option<&crate::public_data::SeparatingTransitions> {
+    state.separating_transitions.as_ref()
+}
+pub fn set_separating_transitions(l: crate::public_data::SeparatingTransitions, state: State) -> State {
+    State {
+        separating_transitions: Some(l),
+        ..state
+    }
+}
+pub fn set_transition_system_length(l: Vec<i64>, state: State) -> State {
+    State {
+        transition_system_length: Some(l),
+        ..state
+    }
+}
+/// `add_dead_rule`-like helpers are in the domains (they use the setters)
+pub fn get_transition_system_length(state: &State) -> Option<&Vec<i64>> {
+    state.transition_system_length.as_ref()
+}
+
+/// `info_to_rule (s1, loc, direction, s2, _guard, id)`
+pub fn info_to_rule(info: crate::frontend::handler::Info) -> crate::public_data::Rule {
+    let (s1, loc, direction, s2, _guard, id) = info;
+    crate::public_data::Rule {
+        rule_id: id,
+        rule_position: loc,
+        rule_label: s1,
+        rule_ast: s2,
+        rule_direction: direction,
+        rule_hidden: false,
+    }
+}
+
+/// `info_to_agent (agent_name, pos, agent_id)`
+pub fn info_to_agent(
+    info: (String, Vec<kappa_ds::loc::Loc>, crate::frontend::ckappa_sig::CAgentName),
+) -> crate::public_data::AgentKind {
+    let (agent_name, pos, agent_id) = info;
+    crate::public_data::AgentKind {
+        agent_id,
+        agent_ast: agent_name,
+        agent_position: pos,
+    }
+}
+
+pub fn get_bdu_handler(state: &State) -> &kappa_mvbdu::boolean_mvbdu::Handler {
+    &state.bdu_handler
+}
+pub fn set_bdu_handler(bdu_handler: kappa_mvbdu::boolean_mvbdu::Handler, state: State) -> State {
+    State { bdu_handler, ..state }
 }

@@ -9,6 +9,7 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 |---|---|---|---|
 | DV-1 | `-make-sim` / `-load-sim` | Rust writes its own blob format instead of OCaml `Marshal` | user, 2026-12-09 |
 | DV-2 | `--version` and version strings (KaSim, KaSimAgent; extended to every ported tool: KaSa, KaStor, KaDE, agents) | prints the Rust build's version string, not the OCaml build's | user, 2026-12-10; extended to all tools 2026-12-16 |
+| DV-3 | mvbdu stack overflow depth (KaSa; UB-116) | Rust raises `Stack_overflow` at a fixed recursion depth of 100 000 (`MAX_DEPTH`, 1 GiB main stack), not at OCaml's stack limit | user, 2026-12-18 |
 
 ## DV-1: simulation blobs (`-make-sim` / `-load-sim`)
 
@@ -59,4 +60,14 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 - **Tests:** none compare `V`: the differential tests do not run
   `--version`, and `rust/crates/kasim/tests/non_utf8.rs` masks `V` in the
   usage header.
+
+## DV-3: mvbdu stack-overflow depth (KaSa, UB-116)
+
+**What OCaml does.** Under UB-116 (stale mvbdu memo tables after a handler is dropped), an mvbdu algebra operation can recurse without end. OCaml stops when the native stack is exhausted and KaSa reports `Stack_overflow`. The exact depth depends on the OCaml runtime's stack limit and on each frame's size, so it cannot be reproduced call for call.
+
+**What Rust does.** The recursive mvbdu operations in `rust/crates/kappa-mvbdu/src/mvbdu_algebra.rs` count their nesting depth and raise the same `Stack_overflow` error once it passes `MAX_DEPTH = 100_000`. `kasa` runs its main thread on a 1 GiB stack so this limit is reached before the real stack runs out.
+
+**Where output can differ.** Only for an mvbdu whose recursion is finite but deeper than one implementation's limit and shallower than the other's: one side then reports `Stack_overflow` and the other finishes. Endless recursion (the UB-116 case) gives the same error on both sides. No real or fuzzed model has come close to this depth.
+
+**Decision.** Accepted by the user on 2026-12-18 as an approximation. Revisit when UB-116 is fixed after the rewrite, since the fix removes the endless recursion.
 

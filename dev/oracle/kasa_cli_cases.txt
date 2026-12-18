@@ -71,23 +71,23 @@ debug2|--reset-all --debug abc.ka
 debug3|--reset-all --debug-mode dangling.ka
 debug-safe|--reset-all --debugging-mode --no-unsafe-mode dangling.ka
 cm-safe|--reset-all --compute-contact-map --no-unsafe-mode dangling.ka
-# analyses that are not ported yet: the Rust KaSa must refuse them
-refuse-default|abc.ka
+# Phase 8c: analyses refused until 8c (now compared); refuse-*: still refused (8d)
+c8-default|abc.ka
 im|--reset-all --compute-influence-map abc.ka
-refuse-im-high|--reset-all --compute-influence-map --influence-map-accuracy-level High abc.ka
-refuse-im-full|--reset-all --compute-influence-map --influence-map-accuracy-level Full abc.ka
-refuse-bd-inf-high|--reset-all --backdoor-dump-nbr-influences --influence-map-accuracy-level High abc.ka
-refuse-reach|--reset-all --compute-reachability-analysis abc.ka
-refuse-scc|--reset-all --compute-potential-cycles abc.ka
-refuse-cm-high|--reset-all --compute-contact-map --contact-map-accuracy-level High abc.ka
+c8-im-high|--reset-all --compute-influence-map --influence-map-accuracy-level High abc.ka
+c8-im-full|--reset-all --compute-influence-map --influence-map-accuracy-level Full abc.ka
+c8-bd-inf-high|--reset-all --backdoor-dump-nbr-influences --influence-map-accuracy-level High abc.ka
+c8-reach|--reset-all --compute-reachability-analysis abc.ka
+c8-scc|--reset-all --compute-potential-cycles abc.ka
+c8-cm-high|--reset-all --compute-contact-map --contact-map-accuracy-level High abc.ka
 refuse-sym|--reset-all --compute-symmetries abc.ka
-refuse-sep|--reset-all --compute-separating-transitions abc.ka
-refuse-traces|--reset-all --compute-local-traces abc.ka
+c8-sep|--reset-all --compute-separating-transitions abc.ka
+c8-traces|--reset-all --compute-local-traces abc.ka
 flow-ode|--reset-all --compute-ODE-flow-of-information abc.ka
 flow-ode-dbg|--reset-all --compute-ODE-flow-of-information --debugging-mode abc.ka
 flow-ctmc|--reset-all --compute-stochastic-flow-of-information abc.ka
 flow-ctmc-dbg|--reset-all --compute-stochastic-flow-of-information --debugging-mode abc.ka
-refuse-backdoor|--reset-all --backdoor-dump-nbr-scc abc.ka
+c8-backdoor|--reset-all --backdoor-dump-nbr-scc abc.ka
 # Phase 8b: influence map formats, accuracies, files, backdoor
 im-html|--reset-all --compute-influence-map --influence-map-format HTML abc.ka
 im-dim|--reset-all --compute-influence-map --influence-map-format DIM abc.ka

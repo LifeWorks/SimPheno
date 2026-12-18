@@ -1693,3 +1693,155 @@ type AgentSitesStateKey = (CAgentName, CSiteName, CSiteName, CState);
 pub type PairAgentSitesStateMap<V> =
     kappa_ds::map::Map<(AgentSitesStateKey, AgentSitesStateKey), V>;
 pub type PairAgentSitesStateSet = kappa_ds::set::Set<(AgentSitesStateKey, AgentSitesStateKey)>;
+
+/// `side_effects` (Phase 8c, reachability)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SideEffects {
+    pub not_seen_yet: AgentsSiteStateMap<(CAgentName, CSiteName, CState)>,
+    pub seen: AgentSiteStateSet,
+}
+
+/// `empty_side_effects`
+pub fn empty_side_effects() -> SideEffects {
+    SideEffects::default()
+}
+
+/// `Views_bdu = Mvbdu_wrapper.Mvbdu` (Phase 8c: `views_bdu::mvbdu_and
+/// parameters handler error a b`, ...)
+pub use kappa_mvbdu::mvbdu_wrapper::mvbdu as views_bdu;
+/// `Views_intbdu = Mvbdu_wrapper.Internalize (Views_bdu)`
+pub use kappa_mvbdu::mvbdu_wrapper::ViewsIntbdu;
+
+// ---- Phase 8c: the mvbdu helpers of the tail of ckappa_sig.ml ----
+
+type BduHandler = kappa_mvbdu::boolean_mvbdu::Handler;
+type BduR<T> = (Errors, BduHandler, T);
+use kappa_mvbdu::mvbdu_sig::Mvbdu;
+
+/// `mvbdu_or_for_guards parameters handler_bdu error mvbdu1 mvbdu2 bdu_restriction`
+pub fn mvbdu_or_for_guards(
+    parameters: &Parameters,
+    handler_bdu: BduHandler,
+    error: Errors,
+    mvbdu1: &Mvbdu,
+    mvbdu2: &Mvbdu,
+    bdu_restriction: &Mvbdu,
+) -> BduR<Mvbdu> {
+    let (error, handler_bdu, or_bdu) = views_bdu::mvbdu_or(parameters, handler_bdu, error, mvbdu1, mvbdu2);
+    views_bdu::mvbdu_and(parameters, handler_bdu, error, &or_bdu, bdu_restriction)
+}
+
+/// `mvbdu_and_for_guards parameters handler_bdu error mvbdu1 mvbdu2`
+pub fn mvbdu_and_for_guards(
+    parameters: &Parameters,
+    handler_bdu: BduHandler,
+    error: Errors,
+    mvbdu1: &Mvbdu,
+    mvbdu2: &Mvbdu,
+) -> BduR<Mvbdu> {
+    views_bdu::mvbdu_and(parameters, handler_bdu, error, mvbdu1, mvbdu2)
+}
+
+/// `mvbdu_not_for_guards parameters handler_bdu error mvbdu bdu_restriction`
+pub fn mvbdu_not_for_guards(
+    parameters: &Parameters,
+    handler_bdu: BduHandler,
+    error: Errors,
+    mvbdu: &Mvbdu,
+    bdu_restriction: &Mvbdu,
+) -> BduR<Mvbdu> {
+    let (error, handler_bdu, not_bdu) = views_bdu::mvbdu_not(parameters, handler_bdu, error, mvbdu);
+    views_bdu::mvbdu_and(parameters, handler_bdu, error, &not_bdu, bdu_restriction)
+}
+
+/// `mvbdu_is_true_for_guards parameters handler_bdu error mvbdu bdu_restriction`
+pub fn mvbdu_is_true_for_guards(
+    parameters: &Parameters,
+    handler_bdu: BduHandler,
+    error: Errors,
+    mvbdu: &Mvbdu,
+    bdu_restriction: &Mvbdu,
+) -> BduR<bool> {
+    let (error, handler_bdu, inter_mvbdu) = views_bdu::mvbdu_and(parameters, handler_bdu, error, mvbdu, bdu_restriction);
+    let b = views_bdu::equal(&inter_mvbdu, bdu_restriction);
+    (error, handler_bdu, b)
+}
+
+/// `mvbdu_is_false_for_guards parameters handler_bdu error mvbdu`
+pub fn mvbdu_is_false_for_guards(parameters: &Parameters, handler_bdu: BduHandler, error: Errors, mvbdu: &Mvbdu) -> BduR<bool> {
+    let (error, handler_bdu, mvbdu_false) = views_bdu::mvbdu_false(parameters, handler_bdu, error);
+    let b = views_bdu::equal(mvbdu, &mvbdu_false);
+    (error, handler_bdu, b)
+}
+
+/// `guard_to_bdu parameters error handler_bdu guard bdu_restriction nsites`
+pub fn guard_to_bdu(
+    parameters: &Parameters,
+    error: Errors,
+    handler_bdu: BduHandler,
+    guard: &kappa_terms::lkappa::Guard<CGuardParameter>,
+    bdu_restriction: &Mvbdu,
+    nsites: CSiteName,
+) -> BduR<Mvbdu> {
+    use kappa_ds::logical_formulae::Formula;
+    fn aux(
+        parameters: &Parameters,
+        bdu_restriction: &Mvbdu,
+        nsites: CSiteName,
+        error: Errors,
+        handler_bdu: BduHandler,
+        guard: &kappa_terms::lkappa::Guard<CGuardParameter>,
+    ) -> BduR<Mvbdu> {
+        let rec = |error, handler_bdu, g| aux(parameters, bdu_restriction, nsites, error, handler_bdu, g);
+        match guard {
+            Formula::True => views_bdu::mvbdu_true(parameters, handler_bdu, error),
+            Formula::False => views_bdu::mvbdu_false(parameters, handler_bdu, error),
+            Formula::P(a) => {
+                let (error, handler_bdu, association_list) = views_bdu::build_association_list(
+                    parameters,
+                    handler_bdu,
+                    error,
+                    &[(mvbdu_var_of_guard(a.0, nsites), DUMMY_STATE_INDEX_TRUE)],
+                );
+                views_bdu::mvbdu_of_hconsed_asso(parameters, handler_bdu, error, &association_list)
+            }
+            Formula::Not(g1) => {
+                let (error, handler_bdu, mvbdu1) = rec(error, handler_bdu, g1);
+                mvbdu_not_for_guards(parameters, handler_bdu, error, &mvbdu1, bdu_restriction)
+            }
+            Formula::And(g1, g2) => {
+                let (error, handler_bdu, mvbdu1) = rec(error, handler_bdu, g1);
+                let (error, handler_bdu, mvbdu2) = rec(error, handler_bdu, g2);
+                mvbdu_and_for_guards(parameters, handler_bdu, error, &mvbdu1, &mvbdu2)
+            }
+            Formula::Or(g1, g2) => {
+                let (error, handler_bdu, mvbdu1) = rec(error, handler_bdu, g1);
+                let (error, handler_bdu, mvbdu2) = rec(error, handler_bdu, g2);
+                mvbdu_or_for_guards(parameters, handler_bdu, error, &mvbdu1, &mvbdu2, bdu_restriction)
+            }
+            Formula::Imply(g1, g2) => {
+                let (error, handler_bdu, mvbdu1) = rec(error, handler_bdu, g1);
+                let (error, handler_bdu, not_mvbdu1) =
+                    mvbdu_not_for_guards(parameters, handler_bdu, error, &mvbdu1, bdu_restriction);
+                let (error, handler_bdu, mvbdu2) = rec(error, handler_bdu, g2);
+                mvbdu_or_for_guards(parameters, handler_bdu, error, &not_mvbdu1, &mvbdu2, bdu_restriction)
+            }
+        }
+    }
+    aux(parameters, bdu_restriction, nsites, error, handler_bdu, guard)
+}
+
+/// `guard_to_bdu_opt parameters error handler_bdu guard bdu_restriction nsites`
+pub fn guard_to_bdu_opt(
+    parameters: &Parameters,
+    error: Errors,
+    handler_bdu: BduHandler,
+    guard: Option<&kappa_terms::lkappa::Guard<CGuardParameter>>,
+    bdu_restriction: &Mvbdu,
+    nsites: CSiteName,
+) -> BduR<Mvbdu> {
+    match guard {
+        None => views_bdu::mvbdu_true(parameters, handler_bdu, error),
+        Some(g) => guard_to_bdu(parameters, error, handler_bdu, g, bdu_restriction, nsites),
+    }
+}

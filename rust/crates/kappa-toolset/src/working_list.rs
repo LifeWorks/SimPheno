@@ -132,3 +132,9 @@ pub fn pop(
         ),
     }
 }
+
+/// whether `e` is waiting in the working list (`push` is then a no-op and
+/// returns its argument: OCaml's `==` test on the result)
+pub fn mem(e: i64, x: &WorkList) -> bool {
+    x.pool.mem(&e)
+}

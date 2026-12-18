@@ -21,6 +21,11 @@ fn port(n: &str) -> Port {
 
 #[test]
 fn ub81_has_counter_looks_for_a_site_after_a_port() {
+    // KaSa's parameters (and the oracles) write output/profiling.html in
+    // the current directory: work outside the source tree
+    let wd = std::env::temp_dir().join("kappa-kasa-tests");
+    std::fs::create_dir_all(wd.join("output")).unwrap();
+    std::env::set_current_dir(&wd).unwrap();
     let c = Counter {
         counter_name: "c".into(),
         counter_test: None,
@@ -45,6 +50,11 @@ fn ub81_has_counter_looks_for_a_site_after_a_port() {
 
 #[test]
 fn ub80_add_agent_at_a_skip() {
+    // KaSa's parameters (and the oracles) write output/profiling.html in
+    // the current directory: work outside the source tree
+    let wd = std::env::temp_dir().join("kappa-kasa-tests");
+    std::fs::create_dir_all(wd.join("output")).unwrap();
+    std::env::set_current_dir(&wd).unwrap();
     let p = get_parameters(None, CalledFrom::Server).unwrap();
     let m = Mixture::Skip(Rc::new(Mixture::EmptyMix));
     // at the SKIP itself: OCaml overflows its stack

@@ -13,6 +13,7 @@ kappa-grammar = { path = "../kappa-grammar" }
 kappa-logging = { path = "../kappa-logging" }
 kappa-params = { path = "../kappa-params" }
 kappa-toolset = { path = "../kappa-toolset" }
+kappa-mvbdu = { path = "../kappa-mvbdu" }
 
 [dev-dependencies]
 serde_json = "1"

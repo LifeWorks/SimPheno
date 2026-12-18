@@ -402,6 +402,11 @@ const VARIANTS: [(bool, bool, &str); 4] = [
 
 #[test]
 fn frontend_vs_oracle_kasa_frontend() {
+    // KaSa's parameters (and the oracles) write output/profiling.html in
+    // the current directory: work outside the source tree
+    let wd = std::env::temp_dir().join("kappa-kasa-tests");
+    std::fs::create_dir_all(wd.join("output")).unwrap();
+    std::env::set_current_dir(&wd).unwrap();
     // the ported recursions are deep (the KaSa binary runs on a 1 GiB stack)
     std::thread::Builder::new()
         .stack_size(1 << 30)

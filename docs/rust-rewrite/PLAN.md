@@ -1228,7 +1228,7 @@ the long link_passing traces: +1% on lp3 3 000, equal on lp3 4 000, and
 +9% to +21% with `--strong` alone on link_passing_strong1 4 000 (1.70 GB
 vs 1.40-1.56 GB, job 311814).
 
-#### Phase 8: KaSa — in progress (started 2026-12-16; 8a, 8b done)
+#### Phase 8: KaSa — in progress (started 2026-12-16; 8a, 8b, 8c done)
 Sub-phases, in the dependency order of `core/KaSa_rep/*/dune` (each keeps
 every earlier gate green). Every KaSa integration kind runs the default
 analyses, and the defaults include the influence map (Direct = Medium,
@@ -1286,6 +1286,52 @@ the OCaml `KaSa` for the KaSa kinds.
   `influence_map`, `reachability_analysis`, `scc`, `cycle_detection`,
   `CMSB_paper` integration identical with the Rust `KaSa`; examples and
   random models identical with the default analyses.
+  **8c split** (written at the start of 8c, 2026-12-17), in the order of
+  the dune libraries; new crates keep concurrent work apart:
+  `kappa-mvbdu` (leaf, used by the frontend's `Ckappa_sig.Views_bdu`),
+  `kappa-numerical` (on `kappa-kasa`), `kappa-reachability` (on all of
+  them); `site_graphs`, `backend`, `remanent_state` and
+  `polymer_detection` go into `kappa-kasa`, the Export glue into `kasa`.
+  - **8c1, abstract domains:** `abstract_domains/mvbdu` (list_core /
+    list_algebra, mvbdu_core / mvbdu_algebra, memo_sig, boolean_mvbdu,
+    mvbdu_wrapper with its `Make` / `Internalize` / `Optimize` instances)
+    and `abstract_domains/numerical_domains` (fraction, integer,
+    intervalles, intertab, tools_aff, matrices, mat_inter, octo, occu1,
+    non_rel, working_list_imperative, counters_domain_type). Gates: module
+    oracles `oracle_kasa_mvbdu.ml` and `oracle_kasa_numerical.ml` (random
+    operation sequences: results, printouts, memo / handler state)
+    identical on several thousand random sequences.
+  - **8c2, reachability:** `site_graphs`, `backend/ckappa_site_graph`,
+    `remanent_state` in full; `reachability_analysis/`: analyzer_headers,
+    communication, usual_domains, common_map, common_static,
+    covering_classes_type / main, bdu_static_views, bdu_dynamic_views,
+    the domains (agents, rules, side effects, static and dynamic contact
+    map, views, sites across bonds, parallel bonds, counters with every
+    numerical domain), product, composite_domain, analyzer,
+    domain_selection, translation_in_natural_language, agent_trace (local
+    traces); the Export glue for the reachability results (constraints
+    lists, dead rules / agents, separating transitions, trace-mode
+    `output_constraints_list`, the reachability backdoors). Gates: stage
+    oracle `oracle_kasa_reachability.ml` (static information of each
+    domain and the result of every domain combination: views, double
+    bonds, sites across bonds on / off, static / dynamic contact map,
+    counters mi / octagons / non-relational / abstract multisets, every
+    verbosity) identical on the integration, example and kafuzz models;
+    `kasa_compare.py` with the reachability analysis on.
+  - **8c3, High accuracy and graphs:** the intermediary (High) contact map
+    from the reachability results, `filter_influence_high` and the High
+    influence map, `polymer_detection/contact_map_scc`, potential cycles
+    and SCC (`get_scc_decomposition`), the SCC backdoors. Gates: the
+    whole 8c gate list (KaSa integration kinds identical with the Rust
+    KaSa, `kasa_compare.py` with no analysis off, UNPORTED = symmetries
+    only), performance.
+  Work split over forks (UB ids reserved per fork, renumbered without
+  gaps at the end): M (mvbdu, covering classes, bdu views; final ids
+  UB-111..116), N (numerical domains, counters domain; UB-117..119), T
+  (site_graphs, ckappa_site_graph, translation_in_natural_language,
+  agent_trace, sites across bonds; UB-120..124), E (remanent_state,
+  engine, the small domains, Export / KaSa glue, test harness, 8c3;
+  UB-125..129), V (views domain, parallel bonds; UB-130..134).
 - **8d, the rest** (`--compute-symmetries` (needs `core/symmetries`,
   shared with Phase 9), JSON exports / `KaSa_json`, `type_interface`,
   `counting`, `sanity_test` (dune test), `kasa_mpi`, `export` in full).
@@ -1404,3 +1450,99 @@ Coordinator rerun of gates.sh: job 313684, all green. The n_phos_sites_10 time g
   The influence map's own memory: NTactivationTGF +6.1 MB (OCaml +5.6),
   obs_pheromone +1.0 MB (OCaml +2.5); the big-model gap is the deferred
   parser/AST gap from 8a (identical with the influence map off).
+
+#### Phase 8c: reachability — done (2026-12-18)
+Coordinator gate run: gates.sh (8c version; 8b copy gates.sh.8b) job
+314772, then job 314789 for the three gates that needed harness updates
+(below), and job 314791 for `cargo test` / clippy after the last edits.
+
+- **Ported:** crate `kappa-mvbdu` (list_core / list_algebra, mvbdu_core /
+  mvbdu_algebra, memo_sig, boolean_mvbdu, mvbdu_wrapper with `Make` /
+  `Internalize` / `Optimize`, ~6.1k lines); crate `kappa-numerical`
+  (numerical_domains: fraction, intervalles, matrices, mat_inter, octo,
+  occu1, non_rel, counters_domain_type, ~3.5k lines); crate
+  `kappa-reachability` (~19.3k lines: analyzer_headers, communication,
+  usual_domains, common_map / common_static, covering classes, bdu static
+  / dynamic views, every domain (agents, rules, side effects, static and
+  dynamic contact map, views, sites across bonds, parallel bonds, counters
+  with mi / octagons / non-relational / abstract multisets), product,
+  composite_domain, analyzer, domain_selection,
+  translation_in_natural_language, agent_trace); in `kappa-kasa`:
+  `site_graphs`, `backend/ckappa_site_graph`, `polymer_detection`
+  (`contact_map_scc`), `frontend/build_graph`, `remanent_state` in full,
+  the `Handler` mvbdu printers, `Ckappa_sig.Views_bdu` / `Views_intbdu`;
+  in `kasa`: the Export glue (constraints lists, dead rules / agents,
+  separating transitions, High contact map, `filter_influence_high` and
+  the High influence map, potential cycles / SCC, local traces, all the
+  reachability and SCC backdoors).
+- **Refusals lifted:** all but `--compute-symmetries` (8d). The KaSa
+  kinds of the integration tests now run the Rust KaSa.
+- **Oracles and tests:** `dev/oracle/oracle_kasa_mvbdu.ml`
+  (+ `kappa-mvbdu/tests/oracle_mvbdu.rs`, `kasa_mvbdu_oracle.sh`),
+  `oracle_kasa_numerical.ml` (+ `kappa-numerical/tests/oracle_numerical.rs`,
+  `kasa_numerical_oracle.sh`), `oracle_kasa_reachability.ml` (KaSa + a
+  dump of the stored reachability results; Rust twin
+  `kasa-reachability-oracle`, `kasa/tests/oracle_reachability.rs`,
+  `kasa_reachability_oracle.sh`: 21 option sets), `kasa_compare.py
+  --option-sets`. Harness fixes at the gate: `integration_compare.sh`
+  copies the test tree once per side (READMEs read
+  `../../KIND/TEST/x.ka`: recopying a test directory raced with the tests
+  reading it) and masks the KaSa version (DV-2) in the raw comparison;
+  the CLI `refuse-*` cases of the analyses now ported became compared
+  cases (`c8-*`; `refuse-sym` stays); the tests work outside the source
+  tree (no `output/profiling.html` left behind).
+- **Gates (all green):** release build; clippy 0 warnings (314789,
+  314791); `cargo test --release` green (314772, 314791); integration
+  159/159; integration with the Rust KaSa for every KaSa kind
+  (`KASA_KINDS` = kasa_preprocessing kasa_filenames influence_map
+  reachability_analysis scc cycle_detection CMSB_paper) 255/255 (314789);
+  KaSa CLI 104/104 (314789); frontend oracle 1512 + 12000 runs and
+  influence oracle 1890 + 15000 runs, 0 failures; `kasa_compare` with
+  the 8b flags: integration 151 SAME + 6 UNPORTED (symmetries), examples
+  1562, CLI 59, kafuzz 9000, 0 DIFF; `kasa_compare` with no analysis off:
+  integration 151 SAME + 6 UNPORTED (symmetries), examples 1562, CLI 59,
+  kafuzz 8886 SAME + 114 SKIP (OCaml timeouts), 0 DIFF; reachability
+  stage oracle, 21 option sets x (integration, examples, 1000 kafuzz
+  models): 0 DIFF in every set, UNPORTED = the 6 symmetries tests;
+  mvbdu oracle 12000 runs and numerical oracle 14400 runs, 0 failures;
+  `kasa_compare` (8a flags) 0 DIFF; mixed 45/45; lockstep 57/57;
+  interactive 124/124; agents all green. Fork runs: E 314459 (21 sets x
+  integration + examples, 0 DIFF), 314460 + 314461 (3000 kafuzz x 21 sets
+  x def/dbg: 124290 SAME, 0 DIFF, 1710 SKIP = OCaml timeouts); V
+  314325-314327, 314345; T 314293; N 314291, 314262, 314328; M 314354.
+- **Upstream bugs reproduced:** UB-111..134 (renumbered from the per-fork
+  ranges: M 111-116, N 117-119, T 120-124, E 125-129, V 130-134).
+  Notable: UB-116 (stale mvbdu memo tables can make the algebra loop:
+  Rust raises `Stack_overflow` past a recursion depth of 100 000 where
+  OCaml overflows its stack, so the exact overflow point of a deep but
+  finite mvbdu is not reproduced), UB-117 (`Matrices.merge` may not
+  terminate: the numerical oracle guards it on both sides), UB-128 (the
+  backdoors drop the state but keep the memo tables), UB-129 (side
+  effects "already seen" by physical equality). Deviations: none beyond
+  DV-2.
+- **Shared-code edits:** `kappa-params` (every reachability getter),
+  `kappa-ds::logical_formulae::print_formula`, `kappa-toolset`
+  working_list, `kappa-kasa` public_data / remanent_state / handler /
+  ckappa_sig.
+- **Performance (jobs 314351, 314445, kevlishvili, 3 runs each, mean time
+  / max RSS; "noreach" = `--no-compute-reachability-analysis`, the 8b
+  baseline):**
+  | model | OCaml default | Rust default | OCaml noreach | Rust noreach |
+  |---|---|---|---|---|
+  | big_1 `-syntax 3` | 7.60 s / 531 MB | 5.19 s / 639 MB | 1.66 s / 420 MB | 1.61 s / 586 MB |
+  | n_phos_sites_10 | 0.20 s / 67 MB | 0.23 s / 117 MB | 0.20 s / 66 MB | 0.23 s / 117 MB |
+  | n_phos_sites_9 | 0.10 s / 34 MB | 0.10 s / 54 MB | 0.10 s / 33 MB | 0.10 s / 54 MB |
+  | obs_pheromone_peak_ensemble2 | 0.08 s / 28 MB | 0.08 s / 29 MB | 0.08 s / 27 MB | 0.08 s / 28 MB |
+  | init_ensemble | 0.13 s / 21 MB | 0.09 s / 15 MB | 0.04 s / 15 MB | 0.03 s / 12 MB |
+  | NTactivationTGF_21 `-syntax V3` | 1.06 s / 102 MB | 0.74 s / 95 MB | 0.16 s / 21 MB | 0.13 s / 17 MB |
+  | machine `-syntax V3` | 0.62 s / 82 MB | 0.43 s / 79 MB | 0.08 s / 17 MB | 0.07 s / 13 MB |
+  | fceri_fyn_trimer `-syntax V3` | 0.85 s / 61 MB | 0.69 s / 45 MB | 0.49 s / 41 MB | 0.41 s / 31 MB |
+  | fceri_trimer `-syntax V3` | 0.35 s / 31 MB | 0.31 s / 24 MB | 0.19 s / 22 MB | 0.17 s / 15 MB |
+  | egfr_net / fceri_ji / fceri_gamma2 / fceri_lyn_745 / sos | 0.03-0.09 s, 11-15 MB | 0.02-0.07 s, 6-9 MB | | |
+  The reachability analysis itself is faster in Rust everywhere (big_1
+  +3.6 s vs +5.9 s; TGF_21 +0.61 s vs +0.90 s) and its own memory is no
+  worse (big_1 +53 MB vs +111 MB, TGF_21 +78 vs +81 MB, fceri_fyn_trimer
+  +14 vs +21 MB; machine +66.0 vs +64.7 MB, but the Rust total is lower).
+  The remaining gaps (n_phos_sites_10 time, big_1 / n_phos memory) are
+  the parser's, identical with the reachability analysis off: deferred to
+  after Phase 8 with the shared-AST redesign.

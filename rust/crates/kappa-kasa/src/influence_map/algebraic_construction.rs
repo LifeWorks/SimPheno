@@ -204,17 +204,33 @@ pub fn check(
     handler: &KappaHandler,
     mixture1: &Mixture,
     mixture2: &Mixture,
-    (i, j): (CAgentId, CAgentId),
+    pos: (CAgentId, CAgentId),
 ) -> (Errors, Option<(Inj, Inj)>) {
+    match check_or_false(allow_dead_agent, parameters, error, handler, mixture1, mixture2, pos) {
+        Ok(r) => r,
+        Err(_) => escape_false(),
+    }
+}
+
+/// [`check`], with the escaping `False error` as `Err(error)`
+pub fn check_or_false(
+    allow_dead_agent: bool,
+    parameters: &Parameters,
+    error: Errors,
+    handler: &KappaHandler,
+    mixture1: &Mixture,
+    mixture2: &Mixture,
+    (i, j): (CAgentId, CAgentId),
+) -> Result<(Errors, Option<(Inj, Inj)>), Errors> {
     let (inj1, inj2) = match add(i, j, Vec::new(), Map::empty(), Map::empty()) {
-        None => return warn(parameters, error, (FILE, 270), "Missing rule", Exn::Exit, None),
+        None => return Ok(warn(parameters, error, (FILE, 270), "Missing rule", Exn::Exit, None)),
         Some((_, a, b)) => (a, b),
     };
     let mut error = error;
     let mut st = State { to_do: vec![(i, j)], inj1, inj2 };
     loop {
         let (h1, h2) = match st.to_do.pop() {
-            None => return (error, Some((st.inj1, st.inj2))),
+            None => return Ok((error, Some((st.inj1, st.inj2)))),
             Some(h) => h,
         };
         if h1 < 0 || h2 < 0 {
@@ -234,10 +250,10 @@ pub fn check(
             &bonds1,
             &bonds2,
             st,
-        );
+        )?;
         error = e;
         if !bool {
-            return (error, None);
+            return Ok((error, None));
         }
         st = st2;
     }
@@ -254,28 +270,28 @@ fn check_interface(
     bonds1: &Option<SiteMap<SiteAddress>>,
     bonds2: &Option<SiteMap<SiteAddress>>,
     st: State,
-) -> (Errors, (bool, State)) {
+) -> Result<(Errors, (bool, State)), Errors> {
     let (ag1, ag2) = match (ag1, ag2) {
         (Some(a), Some(b)) => (a, b),
         _ => {
             let (e, ()) = warn(parameters, error, (FILE, 160), "Should not scan empty agents...", Exn::Exit, ());
-            return (e, (true, st));
+            return Ok((e, (true, st)));
         }
     };
     let ghost = |error: Errors, line: i64, st: State| {
         let (e, ()) = warn(parameters, error, (FILE, line), "Should not scan ghost agents...", Exn::Exit, ());
-        (e, (true, st))
+        Ok((e, (true, st)))
     };
     match ag1 {
         Agent::Ghost => ghost(error, 166, st),
-        Agent::UnknownAgent(..) => escape_false(),
+        Agent::UnknownAgent(..) => Err(error),
         Agent::DeadAgent(a1, _, l11, l12) => {
             if !allow_dead_agent {
-                escape_false()
+                return Err(error);
             }
             let (error, a1) = complete_interface(parameters, error, handler, a1);
             match ag2 {
-                Agent::UnknownAgent(..) => escape_false(),
+                Agent::UnknownAgent(..) => Err(error),
                 Agent::Ghost => ghost(error, 178, st),
                 Agent::DeadAgent(a2, _, l21, l22) => {
                     let (error, a2) = complete_interface(parameters, error, handler, a2);
@@ -283,33 +299,33 @@ fn check_interface(
                     let g = |site: i64| !(l12.mem(&site) || l22.mem(&site));
                     // the result is ignored (UB-108)
                     let (error, (_bool, st)) = deal_with(error, Iter::Full(&f, &g), &a1, &a2, bonds1, bonds2, st);
-                    (error, (true, st))
+                    Ok((error, (true, st)))
                 }
                 Agent::Agent(a2) => {
                     let (error, a2) = complete_interface(parameters, error, handler, a2);
                     let f = |_site: i64| true;
                     let g = |site: i64| !(l11.mem(&site) || l12.mem(&site));
-                    deal_with(error, Iter::Full(&f, &g), &a1, &a2, bonds1, bonds2, st)
+                    Ok(deal_with(error, Iter::Full(&f, &g), &a1, &a2, bonds1, bonds2, st))
                 }
             }
         }
         Agent::Agent(a1) => {
             let (error, a1) = complete_interface(parameters, error, handler, a1);
             match ag2 {
-                Agent::UnknownAgent(..) => escape_false(),
+                Agent::UnknownAgent(..) => Err(error),
                 Agent::Ghost => ghost(error, 232, st),
                 Agent::DeadAgent(a2, _, l21, l22) => {
                     let (error, a2) = complete_interface(parameters, error, handler, a2);
                     if !allow_dead_agent {
-                        escape_false()
+                        return Err(error);
                     }
                     let f = |site: i64| !(l22.mem(&site) || l21.mem(&site));
                     let g = |_site: i64| true;
-                    deal_with(error, Iter::Full(&f, &g), &a1, &a2, bonds1, bonds2, st)
+                    Ok(deal_with(error, Iter::Full(&f, &g), &a1, &a2, bonds1, bonds2, st))
                 }
                 Agent::Agent(a2) => {
                     let (error, a2) = complete_interface(parameters, error, handler, a2);
-                    deal_with(error, Iter::Sparse, &a1, &a2, bonds1, bonds2, st)
+                    Ok(deal_with(error, Iter::Sparse, &a1, &a2, bonds1, bonds2, st))
                 }
             }
         }
@@ -442,6 +458,157 @@ pub fn filter_influence(
                     );
                     let (error, o) = check(allow_dead_agent, parameters, error, handler, m1, mixt, pos);
                     (error, o.is_some())
+                },
+                &couple,
+            );
+            Ok((error, if labels::is_empty_couple(&couple2) { None } else { Some(couple2) }))
+        };
+        match body(error) {
+            Ok((e, c)) => {
+                error = e;
+                if let Some(c) = c {
+                    out = out.add_owned((a, b), c);
+                }
+            }
+            Err(Pass(e)) => error = e,
+        }
+    }
+    (error, out)
+}
+
+/// `filter_influence_high maybe_reachable parameters handler error
+/// compilation static dynamic map bool` (Phase 8c): keeps an influence
+/// label when the pushout of the two patterns may be reachable.
+/// `maybe_reachable error pattern` is the reachability analysis'
+/// `maybe_reachable static dynamic error Morphisms` (its dynamic
+/// information is threaded by the closure: OCaml's `dynamic_ref` always
+/// holds the last one, which is the one threaded, so a `Pass` changes
+/// nothing).
+///
+/// As in [`filter_influence`], `get_var` returns the error log of the
+/// call (UB-106). Here `check` runs with `allow_dead_agent = false` and
+/// its `False` is caught (the label is dropped).
+#[allow(clippy::too_many_arguments)]
+pub fn filter_influence_high(
+    maybe_reachable: &mut dyn FnMut(Errors, &Mixture) -> (Errors, bool),
+    parameters: &Parameters,
+    handler: &KappaHandler,
+    error: Errors,
+    compilation: &Compil,
+    map: &InfluenceMap,
+    bool: bool,
+) -> (Errors, InfluenceMap) {
+    let nrules = handler::nrules(parameters, &error, handler);
+    let allow_dead_agent = false;
+    let error0 = error.clone();
+    let mut out = InfluenceMap::empty();
+    let mut error = error;
+    for ((a, b), couple) in map.bindings() {
+        let mut body = |error: Errors| -> Result<(Errors, Option<labels::LabelSetCouple>), Pass> {
+            let (error, rule1) = ok(NearlyInfImperatif::get(parameters, error, a, &compilation.rules));
+            let r1 = match rule1 {
+                None => {
+                    let (e, ()) = warn(parameters, error, (FILE, 457), "Missing rule", Exn::Exit, ());
+                    return Err(Pass(e));
+                }
+                Some(r) => r,
+            };
+            let (error, target): (Errors, Target) = if b < nrules {
+                let (error, rule2) = ok(NearlyInfImperatif::get(parameters, error, b, &compilation.rules));
+                match rule2 {
+                    None => {
+                        let (e, ()) = warn(parameters, error, (FILE, 473), &format!("Missing rule{b}"), Exn::Exit, ());
+                        return Err(Pass(e));
+                    }
+                    Some(r) => (error, Target::Rule(Rc::new(r))),
+                }
+            } else {
+                let (error, var) = ok(NearlyInfImperatif::get(parameters, error, b - nrules, &compilation.variables));
+                match var {
+                    None => {
+                        let (e, ()) = warn(parameters, error, (FILE, 489), &format!("Missing var{b}"), Exn::Exit, ());
+                        return Err(Pass(e));
+                    }
+                    Some(v) => match &(v.e_variable.1).0 {
+                        // `get_var` returns the error of the call (UB-106)
+                        AlgExpr::KappaInstance(_) => (error0.clone(), Target::Var(Rc::new(v))),
+                        _ => {
+                            let (e, ()) =
+                                warn(parameters, error0.clone(), (FILE, 420), "Composite observable", Exn::Exit, ());
+                            return Err(Pass(e));
+                        }
+                    },
+                }
+            };
+            let (mixt, rule2): (&Mixture, Option<&EnrichedRule>) = match &target {
+                Target::Rule(r) => (&r.e_rule_c_rule.rule_lhs, Some(r)),
+                Target::Var(v) => match &(v.e_variable.1).0 {
+                    AlgExpr::KappaInstance(m) => (m, None),
+                    _ => unreachable!(),
+                },
+            };
+            let m1 = if bool { &r1.e_rule_c_rule.rule_rhs } else { &r1.e_rule_c_rule.rule_lhs };
+            let (error, couple2) = labels::filter_couple(
+                parameters,
+                error,
+                &mut |error, x, y| {
+                    let pos = (
+                        shift_agent_id(bool, &r1, x),
+                        match rule2 {
+                            None => y,
+                            Some(r2) => shift_agent_id(false, r2, y),
+                        },
+                    );
+                    let (error, o) = match check_or_false(allow_dead_agent, parameters, error, handler, m1, mixt, pos) {
+                        Ok(r) => r,
+                        Err(error) => (error, None),
+                    };
+                    let inj2 = match o {
+                        None => return (error, false),
+                        Some((_inj1, inj2)) => inj2,
+                    };
+                    let (error, n) = ok(QuickNearlyInfImperatif::fold(
+                        parameters,
+                        error,
+                        &mut |_, error, i, _: Agent, sol: CAgentId| Ok((error, if i < sol { sol } else { i })),
+                        &m1.views,
+                        0,
+                    ));
+                    let mut f = |_: &Parameters, error: Errors, i: CAgentId| match inj2.find_option(&i) {
+                        None => (error, i + n + 1),
+                        Some(&j) if j < 0 => (error, i + n + 1),
+                        Some(&j) => (error, j),
+                    };
+                    let (error, join) = crate::frontend::cckappa_sig::join_mixture(
+                        parameters,
+                        error,
+                        &mut |_, error, i| (error, i),
+                        &mut f,
+                        m1,
+                        mixt,
+                    );
+                    let (error, b) = maybe_reachable(error, &join);
+                    let error = if kappa_params::remanent_parameters::get_trace(parameters) {
+                        let log = kappa_params::remanent_parameters::get_logger(parameters);
+                        let pm = crate::frontend::print_cckappa::print_mixture;
+                        kappa_logging::lfprintf!(log, "FST:\n");
+                        let error = pm(parameters, error, handler, m1);
+                        kappa_logging::lfprintf!(log, "SND:\n");
+                        let error = pm(parameters, error, handler, mixt);
+                        kappa_logging::lfprintf!(log, "PUSHOUT:\n");
+                        let error = pm(parameters, error, handler, &join);
+                        if b {
+                            kappa_logging::lfprintf!(log, "YES!!!\n");
+                        } else {
+                            kappa_logging::lfprintf!(log, "NO!!!\n");
+                        }
+                        let error = pm(parameters, error, handler, m1);
+                        let error = pm(parameters, error, handler, mixt);
+                        pm(parameters, error, handler, &join)
+                    } else {
+                        error
+                    };
+                    (error, b)
                 },
                 &couple,
             );

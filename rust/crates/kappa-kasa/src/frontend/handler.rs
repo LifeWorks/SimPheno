@@ -1785,3 +1785,152 @@ pub fn refined_node_of_flattened_id(
         id,
     )
 }
+
+/// `print_formula parameters formula` (Phase 8c)
+pub fn print_formula(parameters: &Parameters, formula: &Formula<String>) {
+    let logger = kappa_params::remanent_parameters::get_logger(parameters);
+    kappa_ds::logical_formulae::print_formula(
+        (),
+        &mut |s, ()| kappa_logging::lfprintf!(logger, "%s", s),
+        &mut |s: &String, ()| kappa_logging::lfprintf!(logger, "%s", s.as_str()),
+        formula,
+    )
+}
+
+/// `hide rule` (Phase 8c)
+pub fn hide(rule: crate::public_data::Rule) -> crate::public_data::Rule {
+    crate::public_data::Rule {
+        rule_hidden: true,
+        ..rule
+    }
+}
+
+/// `Ckappa_sig.Views_bdu` handler and mvbdu (Phase 8c)
+type BduHandler = kappa_mvbdu::boolean_mvbdu::Handler;
+type Mvbdu = kappa_mvbdu::mvbdu_sig::Mvbdu;
+
+/// `mvbdu_to_formula parameters error kappa_handler bdu_handler mvbdu` (Phase 8c)
+pub fn mvbdu_to_formula(
+    parameters: &Parameters,
+    error: Errors,
+    kappa_handler: &KappaHandler,
+    bdu_handler: BduHandler,
+    mvbdu: &Mvbdu,
+) -> (Errors, BduHandler, Formula<i64>) {
+    let nr = get_nr_guard_parameters(kappa_handler);
+    let b = nr < 12;
+    kappa_mvbdu::mvbdu_wrapper::mvbdu::mvbdu_to_formula(b, parameters, bdu_handler, error, mvbdu)
+}
+
+/// `mvbdu_var_to_string parameters kappa_handler guard_name error`
+pub fn mvbdu_var_to_string(
+    parameters: &Parameters,
+    kappa_handler: &KappaHandler,
+    guard_name: CMvbduVar,
+    error: Errors,
+) -> (Errors, String) {
+    let nsites = get_nsites(kappa_handler);
+    match site_or_guard_p_of_mvbdu_var(guard_name, nsites) {
+        CSiteOrGuardP::GuardP(g) => string_of_guard(parameters, g, kappa_handler, error),
+        CSiteOrGuardP::Site(_) => warn(parameters, error, pos(688), "", Exn::Exit, String::new()),
+    }
+}
+
+/// `Logical_formulae.convert_p convert error g`
+fn convert_p<A, B>(convert: &mut dyn FnMut(&A, Errors) -> (Errors, B), error: Errors, g: &Formula<A>) -> (Errors, Formula<B>) {
+    match g {
+        Formula::True => (error, Formula::True),
+        Formula::False => (error, Formula::False),
+        Formula::P(p) => {
+            let (error, c) = convert(p, error);
+            (error, Formula::P(c))
+        }
+        Formula::Not(g1) => {
+            let (error, c1) = convert_p(convert, error, g1);
+            (error, Formula::Not(Box::new(c1)))
+        }
+        Formula::And(g1, g2) => {
+            let (error, c1) = convert_p(convert, error, g1);
+            let (error, c2) = convert_p(convert, error, g2);
+            (error, Formula::And(Box::new(c1), Box::new(c2)))
+        }
+        Formula::Or(g1, g2) => {
+            let (error, c1) = convert_p(convert, error, g1);
+            let (error, c2) = convert_p(convert, error, g2);
+            (error, Formula::Or(Box::new(c1), Box::new(c2)))
+        }
+        Formula::Imply(g1, g2) => {
+            let (error, c1) = convert_p(convert, error, g1);
+            let (error, c2) = convert_p(convert, error, g2);
+            (error, Formula::Imply(Box::new(c1), Box::new(c2)))
+        }
+    }
+}
+
+/// `mvbdu_to_string_formula parameters error kappa_handler bdu_handler mvbdu`
+pub fn mvbdu_to_string_formula(
+    parameters: &Parameters,
+    error: Errors,
+    kappa_handler: &KappaHandler,
+    bdu_handler: BduHandler,
+    mvbdu: &Mvbdu,
+) -> (Errors, BduHandler, Formula<String>) {
+    let (error, bdu_handler, formula) = mvbdu_to_formula(parameters, error, kappa_handler, bdu_handler, mvbdu);
+    let (error, formula) = convert_p(
+        &mut |g: &i64, error| mvbdu_var_to_string(parameters, kappa_handler, *g, error),
+        error,
+        &kappa_ds::logical_formulae::simplify(&formula),
+    );
+    (error, bdu_handler, formula)
+}
+
+/// `mvbdu_to_string_formula_option parameters error kappa_handler bdu_handler mvbdu`
+pub fn mvbdu_to_string_formula_option(
+    parameters: &Parameters,
+    error: Errors,
+    kappa_handler: &KappaHandler,
+    bdu_handler: BduHandler,
+    mvbdu: Option<&Mvbdu>,
+) -> (Errors, BduHandler, Option<Formula<String>>) {
+    match mvbdu {
+        None => (error, bdu_handler, None),
+        Some(mvbdu) => {
+            let (error, h, f) = mvbdu_to_string_formula(parameters, error, kappa_handler, bdu_handler, mvbdu);
+            (error, h, Some(f))
+        }
+    }
+}
+
+/// `print_guard_mvbdu parameters error kappa_handler bdu_handler mvbdu`
+pub fn print_guard_mvbdu(
+    parameters: &Parameters,
+    error: Errors,
+    kappa_handler: &KappaHandler,
+    bdu_handler: BduHandler,
+    mvbdu: &Mvbdu,
+) -> (Errors, BduHandler) {
+    let (error, bdu_handler, formula) = mvbdu_to_string_formula(parameters, error, kappa_handler, bdu_handler, mvbdu);
+    let formula = kappa_ds::logical_formulae::simplify(&formula);
+    print_formula(parameters, &formula);
+    (error, bdu_handler)
+}
+
+/// `print_guard_option parameters error kappa_handler bdu_handler mvbdu`
+pub fn print_guard_option(
+    parameters: &Parameters,
+    error: Errors,
+    kappa_handler: &KappaHandler,
+    bdu_handler: BduHandler,
+    mvbdu: Option<&Mvbdu>,
+) -> (Errors, BduHandler) {
+    match mvbdu {
+        None => (error, bdu_handler),
+        Some(mvbdu) => {
+            let logger = kappa_params::remanent_parameters::get_logger(parameters);
+            kappa_logging::lfprintf!(logger, " [ only if ");
+            let (error, bdu_handler) = print_guard_mvbdu(parameters, error, kappa_handler, bdu_handler, mvbdu);
+            kappa_logging::lfprintf!(logger, " ]");
+            (error, bdu_handler)
+        }
+    }
+}

@@ -351,8 +351,13 @@ fn get_raw_internal_contact_map(state: State) -> Result<(State, InternalContactM
 /// `output_internal_contact_map ~accuracy_level:Low state` (the other
 /// accuracy levels need the reachability analysis: Phase 8c)
 pub fn output_internal_contact_map_low(state: State) -> Result<State, Fatal> {
+    output_internal_contact_map(AccuracyLevel::Low, state)
+}
+
+/// `output_internal_contact_map ~accuracy_level state`
+pub fn output_internal_contact_map(level: AccuracyLevel, state: State) -> Result<State, Fatal> {
     let parameters = state.parameters.clone();
-    let (state, contact_map) = get_raw_internal_contact_map(state)?;
+    let (state, contact_map) = get_internal_contact_map(level, state)?;
     let (state, handler) = get_handler(state)?;
     let error = state.errors.clone();
     let scc = state.internal_scc_decomposition.clone();
@@ -505,8 +510,68 @@ pub fn get_internal_influence_map(level: AccuracyLevel, state: State) -> Result<
     match level {
         AccuracyLevel::Low => get_raw_internal_influence_map(state),
         AccuracyLevel::Medium => get_intermediary_internal_influence_map(state),
-        AccuracyLevel::High | AccuracyLevel::Full => Err(Fatal::Unported("the influence map at accuracy level High")),
+        AccuracyLevel::High | AccuracyLevel::Full => get_high_res_internal_influence_map(state),
     }
+}
+
+/// `compute_high_res_internal_influence_map`. The error log is read
+/// before the reachability analysis runs, so what the analysis logs is
+/// dropped (as in OCaml). `convert_influence_map` is not run (see
+/// [`compute_intermediary_internal_influence_map`]).
+fn compute_high_res_internal_influence_map(
+    show: Show<'_>,
+    state: State,
+) -> Result<(State, Rc<InternalInfluenceMap>), Fatal> {
+    let (state, handler) = get_handler(state)?;
+    let (state, compil) = get_c_compilation(state)?;
+    let (state, medium) = get_intermediary_internal_influence_map(state)?;
+    let parameters = state.parameters.clone();
+    let error = state.errors.clone();
+    let (state, analyzer) = get_reachability_analysis(state)?;
+    show(&state);
+    let mut maybe_reachable = |error, pattern: &kappa_kasa::frontend::cckappa_sig::Mixture| {
+        analyzer.borrow_mut().maybe_reachable(error, kappa_reachability::analyzer_headers::PatternMatchingFlag::Morphisms, pattern)
+    };
+    let (error, wake_up_map) = algebraic_construction::filter_influence_high(
+        &mut maybe_reachable,
+        &parameters,
+        &handler,
+        error,
+        &compil,
+        &medium.1,
+        true,
+    );
+    let (error, inhibition_map) = algebraic_construction::filter_influence_high(
+        &mut maybe_reachable,
+        &parameters,
+        &handler,
+        error,
+        &compil,
+        &medium.2,
+        false,
+    );
+    let im = Rc::new((medium.0.clone(), wake_up_map, inhibition_map));
+    let internal_influence_map = state.internal_influence_map.add(AccuracyLevel::High, im.clone());
+    let trace = get_trace(&parameters) || PRINT_QUARKS_TRACE;
+    let error = if trace { print_quarks::print_wake_up_map(&parameters, error, &handler, &compil, &im.1) } else { error };
+    let error = if trace { print_quarks::print_inhibition_map(&parameters, error, &handler, &compil, &im.2) } else { error };
+    Ok((State { errors: error, internal_influence_map, ..state }, im))
+}
+
+/// `get_high_res_internal_influence_map`
+fn get_high_res_internal_influence_map(state: State) -> Result<(State, Rc<InternalInfluenceMap>), Fatal> {
+    get_gen(
+        Gen {
+            log_prefix: Some("Influence_map:"),
+            log_title: Some("Refining further the influence map"),
+            phase: Some(StepKind::InternalInfluenceMap("high".into())),
+            ..Gen::default()
+        },
+        get_cached_im(AccuracyLevel::High),
+        compute_high_res_internal_influence_map,
+        None,
+        state,
+    )
 }
 
 /// `output_internal_influence_map ~accuracy_level state` (no `?logger`)
@@ -571,4 +636,242 @@ pub fn get_ode_flow(state: State) -> Result<(State, Rc<OdeFrag>), Fatal> {
         None,
         state,
     )
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8c: the reachability analysis
+
+/// `Reachability.static_information * dynamic_information`, as stored in
+/// `Remanent_state.reachability_state`
+pub type ReachabilityResult = Rc<std::cell::RefCell<kappa_reachability::analyzer::Analyzer>>;
+
+fn get_reachability_result(state: &State) -> Option<ReachabilityResult> {
+    state
+        .reachability_state
+        .as_ref()
+        .and_then(|a| a.clone().downcast::<std::cell::RefCell<kappa_reachability::analyzer::Analyzer>>().ok())
+}
+
+/// `compute_reachability_result show_title state`
+fn compute_reachability_result(show: Show<'_>, state: State) -> Result<(State, ReachabilityResult), Fatal> {
+    let (state, c_compil) = get_c_compilation(state)?;
+    let (state, handler) = get_handler(state)?;
+    show(&state);
+    let bdu_handler = rs::get_bdu_handler(&state).clone();
+    let log_info = state.log_info.clone();
+    let parameters = state.parameters.clone();
+    let error = state.errors.clone();
+    let inits = match kappa_reachability::domain_selection::select_domain(&parameters) {
+        Ok(l) => l,
+        Err(what) => return Err(Fatal::Unported(what)),
+    };
+    let (error, log_info, mut analyzer) =
+        kappa_reachability::analyzer::main(&parameters, log_info, error, bdu_handler.clone(), c_compil, handler, &inits);
+    let (error, state) = analyzer.export(error, state);
+    let state = State { errors: error, log_info, ..state };
+    let state = rs::set_bdu_handler(bdu_handler, state);
+    let result: ReachabilityResult = Rc::new(std::cell::RefCell::new(analyzer));
+    let any: Rc<dyn std::any::Any> = result.clone();
+    Ok((State { reachability_state: Some(any), ..state }, result))
+}
+
+/// `get_reachability_analysis`
+pub fn get_reachability_analysis(state: State) -> Result<(State, ReachabilityResult), Fatal> {
+    get_gen(
+        Gen {
+            log_title: Some("Reachability analysis"),
+            ..Gen::default()
+        },
+        get_reachability_result,
+        compute_reachability_result,
+        None,
+        state,
+    )
+}
+
+/// `get_intermediary_internal_contact_map`
+fn get_intermediary_internal_contact_map(state: State) -> Result<(State, InternalContactMap), Fatal> {
+    get_gen(
+        Gen {
+            do_we_show_title: title_only_in_kasa,
+            log_title: Some("Generating the intermediary contact map"),
+            ..Gen::default()
+        },
+        |s| rs::get_internal_contact_map(AccuracyLevel::Medium, s),
+        |_show, state| {
+            let (state, _) = get_reachability_analysis(state)?;
+            match rs::get_internal_contact_map(AccuracyLevel::Medium, &state) {
+                Some(map) => Ok((state, map)),
+                // `Printexc` of `Assert_failure` (OCaml 5 format)
+                None => Err(Fatal::Text(format!("File \"{FILE}\", line 1261, characters 16-22: Assertion failed"))),
+            }
+        },
+        None,
+        state,
+    )
+}
+
+/// `get_internal_contact_map ~accuracy_level state`
+pub fn get_internal_contact_map(level: AccuracyLevel, state: State) -> Result<(State, InternalContactMap), Fatal> {
+    match level {
+        AccuracyLevel::Low => get_raw_internal_contact_map(state),
+        AccuracyLevel::Medium | AccuracyLevel::High | AccuracyLevel::Full => get_intermediary_internal_contact_map(state),
+    }
+}
+
+/// `get_internal_constraints_list`
+pub fn get_internal_constraints_list(state: State) -> Result<(State, rs::InternalConstraintsList), Fatal> {
+    get_gen(
+        Gen {
+            do_we_show_title: title_only_in_kasa,
+            log_title: Some("Extract refinement lemmas"),
+            ..Gen::default()
+        },
+        |s| rs::get_internal_constraints_list(s).cloned(),
+        |_show, state| {
+            let (state, _) = get_reachability_analysis(state)?;
+            match rs::get_internal_constraints_list(&state).cloned() {
+                None => {
+                    let (error, output) = warn(&state.parameters, state.errors.clone(), (FILE, 1934), "", Exn::Exit, Vec::new());
+                    Ok((State { errors: error, ..state }, output))
+                }
+                Some(output) => Ok((state, output)),
+            }
+        },
+        None,
+        state,
+    )
+}
+
+/// `output_internal_constraints_list ?logger state` (Export_to_KaSa's
+/// `output_constraints_list`)
+pub fn output_constraints_list(state: State) -> Result<State, Fatal> {
+    let (state, constraints_list) = get_internal_constraints_list(state)?;
+    let parameters = state.parameters.clone();
+    let error = state.errors.clone();
+    let (state, kappa_handler) = get_handler(state)?;
+    let error = kappa_kasa::backend::ckappa_site_graph::print_internal_pattern(
+        None,
+        &parameters,
+        error,
+        &kappa_handler,
+        &constraints_list,
+    );
+    Ok(State { errors: error, ..state })
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8c: potential polymers (strongly connected components of the
+// contact map)
+
+use kappa_kasa::polymer_detection::contact_map_scc;
+use kappa_kasa::remanent_state::InternalSccDecomposition;
+
+fn get_internal_scc(cm: AccuracyLevel, scc: AccuracyLevel) -> impl Fn(&State) -> Option<InternalSccDecomposition> {
+    move |s: &State| s.internal_scc_decomposition.find_option(&cm).and_then(|m| m.find_option(&scc)).cloned()
+}
+
+/// `compute_internal_scc_decomposition ~accuracy_level_cm ~accuracy_level_scc`
+fn compute_internal_scc_decomposition(
+    cm: AccuracyLevel,
+    scc_level: AccuracyLevel,
+    state: State,
+) -> Result<(State, InternalSccDecomposition), Fatal> {
+    let parameters = state.parameters.clone();
+    let (state, contact_map) = get_internal_contact_map(cm, state)?;
+    let errors = state.errors.clone();
+    let (errors, cm_graph) = contact_map_scc::convert_contact_map(&parameters, errors, &contact_map);
+    let (state, analyzer) = get_reachability_analysis(state)?;
+    let (state, handler) = get_handler(state)?;
+    let (errors, cm_graph) = match scc_level {
+        AccuracyLevel::Low => (errors, cm_graph),
+        AccuracyLevel::Medium | AccuracyLevel::High | AccuracyLevel::Full => {
+            let mut maybe_reachable = |_: &Parameters, error, mixture: &kappa_kasa::frontend::cckappa_sig::Mixture| {
+                analyzer.borrow_mut().maybe_reachable(
+                    error,
+                    kappa_reachability::analyzer_headers::PatternMatchingFlag::Embeddings,
+                    mixture,
+                )
+            };
+            contact_map_scc::filter_edges_in_converted_contact_map(
+                &parameters,
+                errors,
+                &handler,
+                &mut maybe_reachable,
+                &cm_graph,
+            )
+        }
+    };
+    let (errors, graph_scc) = contact_map_scc::compute_graph_scc(&parameters, errors, &cm_graph);
+    let old = state.internal_scc_decomposition.find_option(&cm).cloned().unwrap_or_else(kappa_kasa::public_data::AccuracyMap::empty);
+    let internal_scc_decomposition = state.internal_scc_decomposition.add(cm, old.add(scc_level, graph_scc.clone()));
+    Ok((State { errors, internal_scc_decomposition, ..state }, graph_scc))
+}
+
+/// `let _, x = f state` in KaSa's main: the state `f` returns is dropped.
+/// OCaml's reachability result is a functional record whose mvbdu handler
+/// keeps its memo tables in imperative arrays: dropping the state drops the
+/// new dictionaries while the memo tables keep what `f` added. The Rust
+/// analyzer is shared and updated in place, so its global dynamic
+/// information (mvbdu handler, log info) is put back after `f` (the handler
+/// clone shares the memo tables, as OCaml does).
+pub fn with_dropped_state<T>(state: &State, f: impl FnOnce(State) -> Result<(State, T), Fatal>) -> Result<T, Fatal> {
+    let snapshot = get_reachability_result(state).map(|a| {
+        let global = a.borrow().global.clone();
+        (a, global)
+    });
+    let r = f(state.clone());
+    if let Some((a, global)) = snapshot {
+        a.borrow_mut().global = global;
+    }
+    r.map(|(_, x)| x)
+}
+
+/// `get_internal_scc_decomposition ~accuracy_level_cm ~accuracy_level_scc`
+pub fn get_internal_scc_decomposition(
+    cm: AccuracyLevel,
+    scc: AccuracyLevel,
+    state: State,
+) -> Result<(State, InternalSccDecomposition), Fatal> {
+    get_gen(
+        Gen::default(),
+        get_internal_scc(cm, scc),
+        |_show, state| compute_internal_scc_decomposition(cm, scc, state),
+        None,
+        state,
+    )
+}
+
+/// `dump_internal_scc_decomposition ~accuracy_level_cm ~accuracy_level_scc`
+/// (Export_to_KaSa's `output_scc_decomposition`)
+pub fn output_scc_decomposition(cm: AccuracyLevel, scc: AccuracyLevel, state: State) -> Result<State, Fatal> {
+    let parameters = state.parameters.clone();
+    let (state, handler) = get_handler(state)?;
+    let logger = get_logger(&parameters);
+    let (state, graph_scc) = get_internal_scc_decomposition(cm, scc, state)?;
+    let mut error = state.errors.clone();
+    fprintf(logger, "Potential polymerization:", &mut []);
+    print_newline(logger);
+    for list in &graph_scc {
+        for &((ag, st), (ag2, st2)) in list {
+            let (e, agent_name) = handler::string_of_agent(&parameters, error, &handler, ag);
+            let (e, site_name) = handler::string_of_site(&parameters, e, &handler, None, false, ag, st);
+            let (e, agent_name2) = handler::string_of_agent(&parameters, e, &handler, ag2);
+            let (e, site_name2) = handler::string_of_site(&parameters, e, &handler, None, false, ag2, st2);
+            error = e;
+            fprintf(
+                logger,
+                "   (%s,%s)--(%s,%s); ",
+                &mut [
+                    Arg::s(agent_name.as_str()),
+                    Arg::s(site_name.as_str()),
+                    Arg::s(agent_name2.as_str()),
+                    Arg::s(site_name2.as_str()),
+                ],
+            );
+            print_newline(logger);
+        }
+        print_newline(logger);
+    }
+    Ok(State { errors: error, ..state })
 }

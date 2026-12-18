@@ -72,3 +72,44 @@ pub struct InfluenceMap {
     pub positive: HalfInfluenceMap,
     pub negative: HalfInfluenceMap,
 }
+
+/// `'site_graph lemma` (Phase 8c)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lemma<S> {
+    pub hyp: S,
+    pub refinement: Vec<(S, Option<kappa_ds::logical_formulae::Formula<String>>)>,
+}
+
+/// `'site_graph poly_constraints_list`
+pub type PolyConstraintsList<S> = Vec<(String, Vec<Lemma<S>>)>;
+
+pub fn get_hyp<S>(h: &Lemma<S>) -> &S {
+    &h.hyp
+}
+
+pub fn get_refinement<S>(r: &Lemma<S>) -> &[(S, Option<kappa_ds::logical_formulae::Formula<String>>)] {
+    &r.refinement
+}
+
+// ---- Phase 8c (fork E): reachability results ----
+
+/// `dead_rules`
+pub type DeadRules = Vec<Rule>;
+/// `rule_deadness_conditions`
+pub type RuleDeadnessConditions = Vec<(Rule, kappa_ds::logical_formulae::Formula<String>)>;
+
+/// `agent_kind`
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentKind {
+    pub agent_id: i64,
+    pub agent_ast: String,
+    pub agent_position: Vec<Loc>,
+}
+/// `dead_agents`
+pub type DeadAgents = Vec<AgentKind>;
+/// `agent_deadness_conditions`
+pub type AgentDeadnessConditions = Vec<(AgentKind, kappa_ds::logical_formulae::Formula<String>)>;
+/// `separating_transitions`
+pub type SeparatingTransitions = Vec<(Rule, Vec<(String, String)>)>;
+/// `scc`
+pub type Scc = Vec<Vec<((String, String), (String, String))>>;

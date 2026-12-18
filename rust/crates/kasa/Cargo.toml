@@ -9,6 +9,11 @@ license.workspace = true
 name = "KaSa"
 path = "src/main.rs"
 
+[[bin]]
+name = "kasa-reachability-oracle"
+path = "src/oracle_main.rs"
+test = false
+
 [lib]
 path = "src/lib.rs"
 
@@ -20,6 +25,9 @@ kappa-grammar = { path = "../kappa-grammar" }
 kappa-logging = { path = "../kappa-logging" }
 kappa-params = { path = "../kappa-params" }
 kappa-kasa = { path = "../kappa-kasa" }
+kappa-mvbdu = { path = "../kappa-mvbdu" }
+kappa-numerical = { path = "../kappa-numerical" }
+kappa-reachability = { path = "../kappa-reachability" }
 kappa-toolset = { path = "../kappa-toolset" }
 kappa-sim = { path = "../kappa-sim" }
 ocaml-compat = { path = "../ocaml-compat" }

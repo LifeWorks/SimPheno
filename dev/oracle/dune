@@ -103,3 +103,27 @@
  (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa_grammar kappa_cli kappa_logging kappa_parameters kappa_errors kappa_kasa_kastor_toolset kappa_kasa_type_interface kappa_kasa_frontend kappa_kasa_remanent_state kappa_influence_map kappa_flow_analysis kappa_reachability)
  (flags
   (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_terms -open Kappa_grammar -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_kasa_kastor_toolset -open Kappa_kasa_type_interface -open Kappa_kasa_frontend -open Kappa_kasa_remanent_state -open Kappa_influence_map -open Kappa_flow_analysis -open Kappa_reachability)))
+
+; Phase 8c1: numerical domains of the counters analysis (oracle_kasa_numerical.ml header).
+(executable
+ (name oracle_kasa_numerical)
+ (modules oracle_kasa_numerical)
+ (libraries unix yojson kappa-library.generic kappa_cli kappa_logging kappa_parameters kappa_errors kappa_kasa_kastor_toolset kappa_kasa_frontend kappa_numerical_domains)
+ (flags
+  (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_kasa_kastor_toolset -open Kappa_kasa_frontend -open Kappa_numerical_domains)))
+
+; Phase 8c1: KaSa's mvbdus through Mvbdu_wrapper (oracle_kasa_mvbdu.ml header).
+(executable
+ (name oracle_kasa_mvbdu)
+ (modules oracle_kasa_mvbdu)
+ (libraries unix yojson kappa-library.generic kappa_cli kappa_logging kappa_parameters kappa_errors kappa_kasa_kastor_toolset kappa_mvbdu kappa_kasa_frontend)
+ (flags
+  (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_cli -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_kasa_kastor_toolset -open Kappa_mvbdu -open Kappa_kasa_frontend)))
+
+; Phase 8c (fork E): KaSa main + reachability state dump (oracle_kasa_reachability.ml header).
+(executable
+ (name oracle_kasa_reachability)
+ (modules oracle_kasa_reachability)
+ (libraries num yojson str kappa_staticanalyses kappa_kasa_frontend kappa_kasa_export kappa_kasa_backend kappa_kasa_site_graphs kappa_site_graphs)
+ (flags
+  (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_logging -open Kappa_errors -open Kappa_parameters -open Kappa_reachability -open Kappa_staticanalyses -open Kappa_kasa_frontend -open Kappa_kasa_export -open Kappa_kasa_type_interface -open Kappa_kasa_remanent_state -open Kappa_kasa_backend -open Kappa_kasa_site_graphs -open Kappa_kasa_kastor_toolset)))

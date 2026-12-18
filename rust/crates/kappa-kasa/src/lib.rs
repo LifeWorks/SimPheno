@@ -19,12 +19,15 @@
     clippy::too_many_arguments
 )]
 
+pub mod backend;
 pub mod flow;
 pub mod frontend;
 pub mod influence_map;
+pub mod polymer_detection;
 pub mod public_data;
 pub mod reachability_analysis;
 pub mod remanent_state;
+pub mod site_graphs;
 
 use kappa_params::exn::Exn;
 

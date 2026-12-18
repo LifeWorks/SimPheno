@@ -33,6 +33,9 @@ Case sources (--sources, default all four):
                SEED0:N (generated into DIR/fuzz-models), option sets:
                default and --debugging-mode, plus one of the examples'
                extra sets in turn (model i gets extra set i mod k)
+--option-sets NAMES keeps only these option sets of the examples / fuzz
+cases (def, dbg, gephi, safe, html, dim, imlow, dbglow, flow, dbgflow,
+bdinf).
 --extra-flags replaces the --no flags appended to every case
 (default --no-compute-reachability-analysis; the Phase 8a runs used
 "--no-compute-influence-map --no-compute-reachability-analysis",
@@ -124,10 +127,12 @@ def option_sets(src, i=0):
     return [("def", []), ("dbg", ["--debugging-mode"]), EXTRA_SETS[i % len(EXTRA_SETS)]]
 
 
-def model_cases(src, sets, extra):
+def model_cases(src, sets, extra, only=None):
     cases = []
     for i, (syn, files) in enumerate(sets):
         for name, opts in option_sets(src, i):
+            if only is not None and name not in only:
+                continue
             cases.append({"id": "%s-%05d-%s" % (src, i, name), "src": src,
                           "args": files + ["-syntax", syn] + opts + extra, "cwd": None,
                           "files": files, "syntax": syn})
@@ -338,12 +343,15 @@ def main():
     ap.add_argument("--fuzz", default=None)
     ap.add_argument("--extra-flags", default=" ".join(NOFLAGS))
     ap.add_argument("--strict-unported", action="store_true")
+    ap.add_argument("--option-sets", default=None,
+                    help="comma-separated option set names kept for the examples/fuzz cases (default: all)")
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     work = os.environ.get("TMPDIR") or out
     work = tempfile.mkdtemp(prefix="kasa_compare.", dir=work)
     extra = a.extra_flags.split()
+    only = None if a.option_sets is None else set(a.option_sets.split(","))
     srcs = a.sources.split(",")
     cases = []
     if "integration" in srcs:
@@ -354,7 +362,7 @@ def main():
         for f in sorted(glob.glob(os.path.join(REPO, "examples/**/*.ka"), recursive=True)):
             syn = "4" if ocaml_parses(a.ocaml, [f], "4", work) else "3"
             sets.append((syn, [f]))
-        cases += model_cases("examples", sets, extra)
+        cases += model_cases("examples", sets, extra, only)
     if "cli" in srcs:
         cases += cli_cases(work, extra)
     if "fuzz" in srcs:
@@ -368,7 +376,7 @@ def main():
             subprocess.run([sys.executable, "-I", os.path.join(REPO, "dev/oracle/kasa_fuzz_models.py"),
                             str(s0), str(n), fd], check=True)
             sets += read_sets(os.path.join(fd, "models.txt"))
-        cases += model_cases("fuzz", sets, extra)
+        cases += model_cases("fuzz", sets, extra, only)
     cfg = {"ocaml": os.path.abspath(a.ocaml), "rust": os.path.abspath(a.rust), "timeout": a.timeout,
            "out": out, "work": work}
     shutil.rmtree(os.path.join(out, "diffs"), ignore_errors=True)

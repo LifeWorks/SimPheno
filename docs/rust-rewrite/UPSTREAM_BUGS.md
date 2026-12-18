@@ -129,6 +129,30 @@ input, a latent bug, or a performance issue.
 | UB-108 | Low | `Algebraic_construction.check_interface` | For two dead agents the result of `deal_with` is ignored |
 | UB-109 | Low | `Local_influence_map.visit` | Backward negative influences are explored with the forward distance |
 | UB-110 | Low (latent) | `Ode_fragmentation` / `Stochastic_classes` | The flow traces drop the error log of their prints |
+| UB-111 | Low (latent) | `Mvbdu_algebra.width` | Counts the true branch twice |
+| UB-112 | Low (latent) | `Mvbdu_algebra.height` | Stops at the first node below the head |
+| UB-113 | Low (latent) | `Mvbdu_algebra.build_reverse_sorted_renaming_list` | Sorts in increasing order |
+| UB-114 | Low | `Bdu_static_views.collect_proj_bdu_test_restriction_pattern` | Keeps the last agent only |
+| UB-115 | Low (latent) | `Covering_classes_main` | Covering-class computations drop part of their error logs |
+| UB-116 | Medium (latent) | `Memo_sig` / `Mvbdu_algebra` | Imperative memo tables outlive the handler they belong to; resuming from a stale handler can make the algebra loop (`Stack_overflow`) |
+| UB-117 | Medium (latent in KaSa) | `Matrices.Matrice.merge` | Does not terminate when the first matrix runs out before a pivot-less row of the second |
+| UB-118 | Cosmetic | `Octo.affiche_mat` | Prints on stdout, not on the logger |
+| UB-119 | Low | `Mat_int.solve_inf` | First phase: negative coefficients also counted as positive, row bound read on the wrong matrix |
+| UB-120 | Low | `Site_across_bonds_domain.get_state_of_site_in_pre_post_condition_2` | When the state of the site across the bond is unknown (`Any`), the states of the bond site are listed instead |
+| UB-121 | Low (latent) | `Site_across_bonds_domain_static.collect_potential_tuple_pair_rule_rhs` | Each rule is mapped to the tuples of all the rules scanned so far, not to its own |
+| UB-122 | Cosmetic | `Site_across_bonds_domain.scan_rules` | `store_rule_partition_created_bonds_map_2` is computed with `collect_rule_partition_created_bonds_map_1` (same result) |
+| UB-123 | Low | `Agent_trace.distrib_list` | A debugging redefinition prints `DISTRIB` and site lists on stdout |
+| UB-124 | Cosmetic | `Agent_trace.agent_trace` / `Site_across_bonds_domain_static.collect_rule_partition_aux` | Swapped `pre`/`low` scratch arrays of `Graphs.add_bridges`; `check_point error error`; context message always names `site_type'_x` |
+| UB-125 | Low | `Export.compute_high_res_internal_influence_map` | Drops the errors of the reachability analysis it triggers |
+| UB-126 | Low (latent) | `Agents_domain.print` | Discards the mvbdu handler updated by `print_dead_agent` |
+| UB-127 | Low (latent for KaSa) | `Export.translate_scc_decomposition` | Adds an empty component and reverses the component order |
+| UB-128 | Low | `KaSa` backdoors | Drop the state of the SCC / constraints / influence-map calls while the mvbdu memo tables keep what those calls added |
+| UB-129 | Low | `Side_effects_domain.apply_one_side_effect` | Tests "already seen" by physical equality, which only holds when the target is the root of the set |
+| UB-130 | Low | `Parallel_bonds.apply_gen` | `Snd` case reads both other-site pre-states from `x'` |
+| UB-131 | Low (latent) | `Parallel_bonds.apply_rule` | The handler updates made by `apply_gen` are dropped (stale handler written back) |
+| UB-132 | Cosmetic | `Parallel_bonds.can_we_prove_this_is_not_the_first_application` | Returns true on the first application (name/comments inverted; behaviour correct) |
+| UB-133 | Low (latent) | `Views_domain.smash_map` | Errors checked against a stale error log: logged errors dropped, one warning per mvbdu |
+| UB-134 | Low (latent) | `Views_domain` precondition refinements | `aux` closes over the refinement's error: errors logged before a `Located` recursion are dropped |
 
 ---
 
@@ -1117,6 +1141,174 @@ input, a latent bug, or a performance issue.
 - **OCaml:** core/KaSa_rep/flow/ode_fragmentation.ml lines 1158-1176; core/KaSa_rep/reachability_analysis/stochastic_classes.ml lines 270-273.
 - **Rust:** reproduced (`flow::ode_fragmentation::scan_rule_set`, `reachability_analysis::stochastic_classes::stochastic_classes`). Pinned by the 8b influence oracle (`ode_flow`, `ctmc_flow` stages, trace variant).
 - **Fix:** thread the returned error.
+
+## UB-111: `Mvbdu_algebra.width` counts the true branch twice (Low, latent)
+
+- **Symptom:** `width` computes `b_false` from `mvbdu.branch_true` instead of `mvbdu.branch_false`, so the width of a node is twice the width of its true branch (and the false branch is never visited). Only the sanity tests and `Mvbdu_wrapper.mvbdu_width` (unused by the analyses) call it.
+- **OCaml:** core/KaSa_rep/abstract_domains/mvbdu/mvbdu_algebra.ml lines 785-791.
+- **Rust:** reproduced (`kappa_mvbdu::mvbdu_algebra::width`).
+- **Fix:** use `mvbdu.branch_false` for `b_false`.
+
+## UB-112: `Mvbdu_algebra.height` stops at the first node below the head (Low, latent)
+
+- **Symptom:** the accumulator of `aux` starts as `None`; at the first node whose variable differs from the head variable, `acc = None` logs a warning (line 844) and `aux` returns `max 0 (1 + h)` without visiting the rest of the to-do list. Every non-trivial mvbdu therefore logs an error and gets the height of one sub-mvbdu only. Not used by the analyses.
+- **OCaml:** core/KaSa_rep/abstract_domains/mvbdu/mvbdu_algebra.ml lines 813-850.
+- **Rust:** reproduced (`kappa_mvbdu::mvbdu_algebra::height`).
+- **Fix:** start from `Some 0` and continue with `aux handler error q (Some (max acc (1 + h)))`.
+
+## UB-113: `build_reverse_sorted_renaming_list` sorts in increasing order (Low, latent)
+
+- **Symptom:** `Mvbdu_wrapper.Make` defines `build_reverse_sorted_renaming_list = build_sorted_renaming_list`, so a reverse-sorted input is treated as sorted (the list is reversed). No caller in KaSa.
+- **OCaml:** core/KaSa_rep/abstract_domains/mvbdu/mvbdu_wrapper.ml line 824.
+- **Rust:** reproduced (`kappa_mvbdu::mvbdu_wrapper::make::build_reverse_sorted_renaming_list`).
+- **Fix:** `= build_reverse_sorted_association_list`.
+
+## UB-114: `Bdu_static_views.collect_proj_bdu_test_restriction_pattern` keeps the last agent only (Low)
+
+- **Symptom:** the fold over the agents of the pattern returns `get_pair_list` of the current agent instead of adding it to `store_result`, so only the restrictions of the last (proper) agent of the last rule are kept in `store_proj_bdu_test_restriction_pattern`.
+- **OCaml:** core/KaSa_rep/reachability_analysis/bdu_static_views.ml lines 830-866.
+- **Rust:** reproduced (`kappa_reachability::bdu_static_views::collect_proj_bdu_test_restriction_pattern`).
+- **Fix:** append (or key by agent id) instead of replacing.
+
+## UB-115: covering-class computations drop part of their error logs (Low, latent)
+
+- **Symptom:** in `Covering_classes_main.clean_classes`, the recursive `aux` closes over the error log of the first lookup, so the errors of the previous iterations (and the final `[] -> error, remanent` case) are dropped; in `site_covering_classes`, the inner `List.fold_left` restarts every `add_dependency_pair_sites_cv` from the error of the dictionary fold (`_error` is ignored); in `scan_rule_set_remanent` the errors of the `--dump-site-dependencies` printing are discarded (`let _ = ...`).
+- **OCaml:** core/KaSa_rep/reachability_analysis/covering_classes_main.ml lines 395-435, 533-603, 627-650.
+- **Rust:** reproduced (`kappa_reachability::covering_classes_main`).
+- **Fix:** thread the error logs.
+
+## UB-116: mvbdu memo tables outlive the handler they belong to; a stale handler can make the algebra loop (Medium, latent)
+
+- **Symptom:** the memo tables of `Memo_sig.handler` are imperative (`Int_storage.*_Imperatif`) and keyed by mvbdu / list ids, while the hash-consing dictionaries are persistent. When a computation continues from an older handler (as `Parallel_bonds.apply_rule` does, UB-131), the dictionaries reuse ids that the shared memo tables already map to mvbdus of the newer dictionaries. A memoised `clean_head` can then return an mvbdu that does not shrink, and `project_keep_only` (cmp > 0 branch) recurses forever: OCaml raises `Stack_overflow`. Found by the kappa-mvbdu oracle (seed 2325, a `save`/`restore` of handlers followed by `project_keep_only`).
+- **OCaml:** core/KaSa_rep/abstract_domains/mvbdu/boolean_mvbdu.ml (memo tables in `init_data`), mvbdu_algebra.ml lines 719-731 (`project_keep_only`), and every recursion fed by a memoised result.
+- **Rust:** reproduced; the recursive functions of `kappa_mvbdu::mvbdu_algebra` count their nesting and raise `Stack_overflow` past `MAX_DEPTH` (100 000; KaSa runs on a 1 GiB stack) instead of overflowing the Rust stack. The overflow depth is an approved approximation: see DV-3 in DEVIATIONS.md.
+- **Fix:** keep the memo tables in the persistent part of the handler (or key them by dictionary generation), or never resume from an old handler.
+
+## UB-117: `Matrices.Matrice.merge` does not terminate when the first matrix runs out before a pivot-less row of the second (Medium, latent in KaSa)
+
+- **Symptom:** `aux k1 k2` copies the row of `m` while `avant k1 k2` holds; once `k1 > n_ligne m`, `pivot m k1` fails (taken as `Affine_cst`), and if row `k2 <= n_ligne m2` of `m2` has no pivot (a constant-only or empty row, `pivot` fails too), `avant` stays `true` forever: `aux (k1+1) k2` keeps appending empty rows to `new_m` until memory runs out. Reached through `Mat_int.merge` (`Counters_domain.set`). Random `Mat_int` operation sequences hit it about once in 60 sequences (oracle job 313761: the OCaml oracle was killed after 2h+); KaSa's counter analysis was not seen to reach it (the merged matrices come from `prod_of_assignement`).
+- **OCaml:** core/KaSa_rep/abstract_domains/numerical_domains/matrices.ml lines 677-701 (`avant`, `aux`).
+- **Rust:** reproduced (`kappa_numerical::matrices::MatInner::merge` loops the same way). The differential test (`kappa-numerical/tests/oracle_numerical.rs`, `dev/oracle/oracle_kasa_numerical.ml`) predicts the loop with the same pivot walk (`merge_loops`) and answers "loop" on both sides instead of calling `merge`.
+- **Fix:** stop when `k1 > n1` and copy the remaining rows of `m2` (test `k1 > n1` before `avant`).
+
+## UB-118: `Octo.affiche_mat` prints on stdout, not on the logger (Cosmetic)
+
+- **Symptom:** the octagon dump of `--verbosity-level-for-reachability-analysis Full` (counter accuracy `octagons`) goes to the process's stdout through `print_string` (with HTML `<HR>`/`<BR>` markers), whatever the logger, while the other numerical domains print on the logger.
+- **OCaml:** core/KaSa_rep/abstract_domains/numerical_domains/octo.ml (`affiche`, used by `affiche_mat` line 202).
+- **Rust:** reproduced (`kappa_numerical::octo`, writes to the Stdlib stdout channel).
+- **Fix:** print through `Remanent_parameters.get_logger`.
+
+## UB-119: `Mat_int.solve_inf` first phase: negative coefficients also counted as positive, and the row bound read on the wrong matrix (Low)
+
+- **Symptom:** in `aux_174`/`aux2`, a row whose coefficient of `j` is negative is consed onto both `lneg` and `lpos`, and the loop bound is `M.n_ligne m` while the rows read are those of `posm`. The pivot choice `posref` can therefore be a negative row. The results stay sound over-approximations, but they are less precise.
+- **OCaml:** core/KaSa_rep/abstract_domains/numerical_domains/mat_inter.ml lines 209-221.
+- **Rust:** reproduced (`kappa_numerical::mat_inter::solve_inf_inner`).
+- **Fix:** `aux2 (i + 1) (i :: lneg) lpos` and bound on `M.n_ligne posm`.
+
+## UB-120: `Site_across_bonds_domain.get_state_of_site_in_pre_post_condition_2` lists the states of the wrong site when the precondition knows nothing (Low)
+
+- **Symptom:** when a rule modifies a site of a tuple (A,x,y,B,z,t), the potential states of the site across the bond (`site_type'_y`, reached by the path A.x -> B.z) are fetched from the precondition; if the answer is `Any`, the fallback is `Handler.state_list ... agent_type_y site_type_y`, i.e. the states of the bond site z instead of those of t. The relation recorded for the tuple then ranges over the wrong state indices (and a warning is logged when the views analysis is on).
+- **OCaml:** core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml lines 1156-1201 (line 1197).
+- **Rust:** reproduced (`kappa_reachability::site_across_bonds_domain::get_state_of_site_in_postcondition_gen`, `state_list_of_path` called with `site_in`).
+- **Fix:** list the states of `site_type'_y`.
+
+## UB-121: `Site_across_bonds_domain_static.collect_potential_tuple_pair_rule_rhs` maps each rule to the cumulative tuple set (Low, latent)
+
+- **Symptom:** `scan_rule` calls `collect_potential_tuple_pair_rule_rhs rule_id store_potential_tuple_pair` with the set of tuples collected for all the rules scanned so far, so rule r is associated with the tuples of rules 0..r. The map only feeds the wake-up relation (`store_rule_partition_*`), which is over-approximated: rules are woken up by sites they do not touch. Results are unaffected; only the cost of the fixpoint.
+- **OCaml:** core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml lines 437-452 (`scan_rule`); site_across_bonds_domain_static.ml lines 241-244.
+- **Rust:** reproduced (`site_across_bonds_domain::scan_rule`, `site_across_bonds_domain_static::collect_potential_tuple_pair_rule_rhs`).
+- **Fix:** pass the tuples of the rule itself.
+
+## UB-122: `Site_across_bonds_domain.scan_rules` computes `store_rule_partition_created_bonds_map_2` with the `_1` function (Cosmetic)
+
+- **Symptom:** copy-paste: line 595 calls `collect_rule_partition_created_bonds_map_1` for the `_2` map. Both functions re-union every partition class of a rule, so the two maps are equal anyway; no observable effect.
+- **OCaml:** core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml lines 590-598.
+- **Rust:** same call (`site_across_bonds_domain::scan_rules`).
+- **Fix:** call `collect_rule_partition_created_bonds_map_2`.
+
+## UB-123: `Agent_trace.distrib_list` debugging output on stdout (Low)
+
+- **Symptom:** `distrib_list` is redefined (line 625) by a wrapper that prints `DISTRIB`, the two input site lists and the three output lists (`%i;` per site, one line each, then an empty line) on `stdout`. It is used by `add_singular` when `--add-singular-macrostates` or `--compute-separating-transitions` is set, so these runs print debugging lines on stdout.
+- **OCaml:** core/KaSa_rep/reachability_analysis/agent_trace.ml lines 610-641.
+- **Rust:** reproduced (`kappa_reachability::agent_trace::distrib_list`, OCaml `stdout` channel).
+- **Fix:** remove the debugging redefinition.
+
+## UB-124: minor slips in `Agent_trace` and the site-across-bonds domain (Cosmetic)
+
+- **Symptom:** (a) `agent_trace` binds the result of `Graphs.add_bridges` (`error, low, pre, ...`) as `error, pre, low, ...`, swapping the two scratch arrays passed to the next call; harmless since `compute_scc` frees them at the end. (b) `Site_across_bonds_domain_static.collect_rule_partition_aux` does `check_point ... error error` (line 354), a no-op. (c) In `Site_across_bonds_domain.apply_rule_modified_explicity_gen` the error-context message names `site_type'_x` for both `Fst` and `Snd`.
+- **OCaml:** agent_trace.ml lines 1534-1537 vs. more_datastructures/graphs.ml line 324; site_across_bonds_domain_static.ml line 354; site_across_bonds_domain.ml lines 1345-1349.
+- **Rust:** reproduced.
+- **Fix:** bind in the returned order; check `error'`; use `site_type'_y` for `Snd`.
+
+## UB-125: `Export.compute_high_res_internal_influence_map` drops the errors of the reachability analysis it triggers (Low)
+
+- **Symptom:** the function reads `error = Remanent_state.get_errors state` *before* calling `get_reachability_analysis state`, then threads that stale `error` through `filter_influence_high` and stores it back with `set_errors`. When the High influence map is the first thing that needs the reachability analysis (e.g. `--influence-map-accuracy-level High` without a previous reachability output), every error/warning the analysis recorded is lost from the final error log.
+- **OCaml:** core/KaSa_rep/export/export.ml lines 975-990.
+- **Rust:** same order (`kasa::export::compute_high_res_internal_influence_map` reads the errors before `get_reachability_analysis`).
+- **Fix:** read the errors after `get_reachability_analysis`.
+
+## UB-126: `Agents_domain.print` discards the mvbdu handler updated by `print_dead_agent` (Low, latent)
+
+- **Symptom:** `print_dead_agent` runs `is_true_mvbdu` (and, for the conditionally dead agents, mvbdu operations) on the domain's dynamic information, which updates the mvbdu handler (hash-consing / memo tables), but returns only `error`; `print` then returns the original `dynamic`. The handler state after printing is therefore the one before printing, so the next domains rebuild the same mvbdus with fresh ids. Only observable through mvbdu ids/memoisation (debug traces), not through the results.
+- **OCaml:** core/KaSa_rep/reachability_analysis/agents_domain.ml lines 703-815 (`print` at 812-815).
+- **Rust:** `agents_domain::print` saves the handler before `print_dead_agent` and restores it after.
+- **Fix:** return the updated dynamic from `print_dead_agent`.
+
+## UB-127: `Export.translate_scc_decomposition` adds an empty component and reverses the component order (Low, latent for KaSa)
+
+- **Symptom:** the outer `List.fold_left` starts from `[ [] ]` instead of `[]` and conses each translated component, so the result has one extra empty component (at the end) and the components in reverse order (the pairs inside a component are reversed too). The number of SCCs computed from it is one too many. KaSa's own outputs use `get_internal_scc_decomposition` (Export_to_KaSa binds `get_scc_decomposition` to it), so only the JSON / `kasa_mpi` front-ends see this.
+- **OCaml:** core/KaSa_rep/export/export.ml lines 1442-1477.
+- **Rust:** not ported (only the JSON front-ends use it); port it with the same `[[]]` seed when those are.
+- **Fix:** start the fold from `[]` and reverse the lists.
+
+## UB-128: KaSa's backdoors drop the state of the SCC / constraints / influence-map calls while the mvbdu memo tables keep what those calls added (Low)
+
+- **Symptom:** in `KaSa.main`, the backdoor dumps call `Export_to_KaSa.get_constraints_list`, `get_influence_map` and `get_scc_decomposition` as `let _, x = f state`, so the new state is thrown away. That includes the reachability result whose mvbdu handler `f` updated. The handler's dictionaries are functional and revert, but its memo tables are imperative arrays (`Boolean_mvbdu.Hash_1/2/3`) that keep the entries `f` added. The next call (for example `--backdoor-dump-average-scc` after `--backdoor-dump-nbr-scc`) recomputes with the old dictionaries and the new memo tables, so mvbdu ids collide and memo lookups can return results for other mvbdus. With `--polymer-detection-accuracy-level` above Low, the second SCC filtering can keep or drop different contact-map edges than the first. Seen on kafuzz case 9401291: nbr-scc gives 2, then average-scc gives N/A. On kafuzz case 9402256, the edge lists differ in the trace.
+- **OCaml:** core/KaSa_rep/main/KaSa.ml lines 341, 353, 370, 417, 447, with the memo tables in core/KaSa_rep/abstract_domains/mvbdu/boolean_mvbdu.ml lines 77-89.
+- **Rust:** `kasa::export::with_dropped_state` puts the analyzer's global dynamic information (mvbdu handler, log info) back after each such call. The handler clone shares the memo tables, so the Rust behaviour matches OCaml.
+- **Fix:** thread the state through the backdoor calls.
+
+## UB-129: `Side_effects_domain.apply_one_side_effect` tests "already seen" by physical equality, which only holds when the target is the root of the set (Low)
+
+- **Symptom:** the function adds the target to `seen` with `add_when_not_in` and treats the side effect as already seen only if the result is physically equal (`==`) to the old set. `SetMap.Set.add_while_testing_freshness` returns the same set only when the element is at the root; otherwise it rebuilds the path with `balance`. So for a target already in `seen` but not at the root, the source is still removed from `not_seen_yet`. The intended behaviour would keep it. Later applications of the rule then skip those side effects. That changes when the views domain computes some mvbdus (hence the mvbdu ids in `--debugging-mode` traces) but not the results. Seen on kafuzz case 9402886.
+- **OCaml:** core/KaSa_rep/reachability_analysis/side_effects_domain.ml lines 175-180, with core/dataStructures/setMap.ml lines 505-528.
+- **Rust:** `side_effects_domain::apply_one_side_effect` tests `seen.ptr_eq(&old_seen)`. The ported sets rebuild the same paths, so the result is the same as in OCaml.
+- **Fix:** test membership (`Set.mem`) instead of physical equality.
+
+## UB-130: `Parallel_bonds.apply_gen` reads both pre-states of the other site from the same tuple in the `Snd` case (Low)
+
+- **Symptom:** when a rule creates the second bond of a potential pair of parallel bonds (`pos = Snd`), the states of the other sites are read as `pre_state1` of `x'` and `pre_state1'` of `x'` again (the `Fst` case correctly reads `x'` and `y'`). The check "are the other two sites bound to each other" therefore compares the first agent's state with itself, and the parallel/non-parallel value recorded for the pair can be wrong.
+- **OCaml:** core/KaSa_rep/reachability_analysis/parallel_bonds.ml lines 990-995 (`apply_gen`, `| Snd -> let _, _, _, _, pre_state1, _ = x' in let _, _, _, _, pre_state1', _ = x' in`).
+- **Rust:** reproduced (`kappa_reachability::parallel_bonds::apply_gen`).
+- **Fix:** read `pre_state1'` from `y'`.
+
+## UB-131: `Parallel_bonds.apply_rule` drops the mvbdu-handler updates of `apply_gen` (Low, latent)
+
+- **Symptom:** `apply_rule` reads `bdu_handler = get_mvbdu_handler dynamic` before calling `apply_gen Fst` / `apply_gen Snd`, which update the handler stored in `dynamic` (`can_only_be_parallel_bond`: `add_first_variable_to_mvbdu`, `mvbdu_is_false_for_guards`); at the end it threads the old handler through `add_value_and_event` and writes it back with `set_mvbdu_handler bdu_handler dynamic`. The dictionary entries and memo results created by `apply_gen` are lost, so the same mvbdus are rebuilt later (with fresh ids). Results are not affected as far as we know; only the handler state (ids, sharing) and the cost.
+- **OCaml:** core/KaSa_rep/reachability_analysis/parallel_bonds.ml lines 1185 (read), 1213-1225 (`apply_gen`), 1326-1399 (write back); `can_only_be_parallel_bond` lines 809-819.
+- **Rust:** reproduced (`kappa_reachability::parallel_bonds`, `impl Domain for ParallelBondsDomain::apply_rule`: the handler is cloned before `apply_gen` and written back at the end).
+- **Fix:** re-read the handler from `dynamic` after the two `apply_gen` calls.
+
+## UB-132: `Parallel_bonds.can_we_prove_this_is_not_the_first_application` returns the opposite of its name (Cosmetic, behaviour correct)
+
+- **Symptom:** the function returns `true` iff `is_the_rule_applied_for_the_first_time precondition = Sure_value true`, i.e. when the rule is surely applied for the FIRST time (the comments at its use in `apply_rule` are inverted the same way). The resulting behaviour is the sensible one: the non-parallel double bonds created by the rule's right-hand side are recorded on the first application only (`Maybe` records nothing; the rules domain always gives a `Sure_value`). The identical helper in `counters_domain.ml` (line 588) is bound to `first_application`. Do NOT "fix" the boolean: only the name and comments are wrong.
+- **OCaml:** core/KaSa_rep/reachability_analysis/parallel_bonds.ml lines 1169-1176, used at 1275-1283.
+- **Rust:** same boolean (`parallel_bonds::can_we_prove_this_is_not_the_first_application`).
+- **Fix:** rename to `is_surely_the_first_application` and correct the comments.
+
+## UB-133: `Views_domain.smash_map` checks its errors against a stale error log (Low, latent)
+
+- **Symptom:** `smash_map` binds `error'` to the error log returned by `Views_bdu.mvbdu_true` before the fold, and checks every renamed mvbdu with `Exception.check_point Exception.warn parameters error error' __POS__ Exit`. Once anything has been logged during the fold (e.g. a missing site correspondence), `error` is no longer physically `error'`, so each later check returns `warn error'`: the errors logged in the fold are dropped and replaced by one warning per mvbdu. Only observable when an error is logged while smashing (stabilize, local traces, non-relational properties without guards).
+- **OCaml:** core/KaSa_rep/reachability_analysis/views_domain.ml lines 2959-2984 (`smash_map`).
+- **Rust:** reproduced (`kappa_reachability::views_domain::smash_map`).
+- **Fix:** check against the error log before the call (`let error' = error` at the start of each iteration), or drop the check.
+
+## UB-134: the views-domain precondition refinements drop the errors logged before a recursive navigation (Low, latent)
+
+- **Symptom:** in `compute_precondition_enable` and `maybe_reachable_aux`, the recursive `aux dynamic path` closes over the error log of the refinement (`error` after `scan_bot_warn`), not over the error of the navigation. When the navigation reaches a `Located` agent (`precondition_inside_pattern` / `precondition_step_pattern`), the result of `aux dynamic next_path` replaces the error log: the errors logged by `compute_pattern_navigation` / `follow_path_inside_cc` before the recursive call are lost (and, for rules, `check_point` at line 1804 then adds a warning).
+- **OCaml:** core/KaSa_rep/reachability_analysis/views_domain.ml lines 1593-1601, 1862-1900 (`compute_precondition_enable`), 2117-2126, 2541-2570 (`maybe_reachable_aux`).
+- **Rust:** reproduced (`views_domain::enable_aux` / `reach_aux` keep the captured error).
+- **Fix:** pass the current error to `aux`.
 
 ### Not bugs (recorded so they are not "fixed" by mistake)
 

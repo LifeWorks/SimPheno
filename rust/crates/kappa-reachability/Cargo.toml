@@ -1,0 +1,25 @@
+[package]
+name = "kappa-reachability"
+description = "Port of core/KaSa_rep/reachability_analysis (the KaSa reachability analysis and its domains), Phase 8c"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ocaml-compat = { path = "../ocaml-compat" }
+kappa-ds = { path = "../kappa-ds" }
+kappa-terms = { path = "../kappa-terms" }
+kappa-grammar = { path = "../kappa-grammar" }
+kappa-logging = { path = "../kappa-logging" }
+kappa-params = { path = "../kappa-params" }
+kappa-toolset = { path = "../kappa-toolset" }
+kappa-mvbdu = { path = "../kappa-mvbdu" }
+kappa-kasa = { path = "../kappa-kasa" }
+kappa-numerical = { path = "../kappa-numerical" }
+
+[dev-dependencies]
+serde_json = "1"
+oracle-client = { path = "../oracle-client" }
+
+[lints]
+workspace = true

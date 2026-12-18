@@ -265,6 +265,7 @@ dependencies = [
  "kappa-ds",
  "kappa-grammar",
  "kappa-logging",
+ "kappa-mvbdu",
  "kappa-params",
  "kappa-terms",
  "kappa-toolset",
@@ -285,12 +286,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "kappa-mvbdu"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-toolset",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
+name = "kappa-numerical"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-kasa",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-toolset",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
 name = "kappa-params"
 version = "0.1.0"
 dependencies = [
  "kappa-ds",
  "kappa-logging",
  "libc",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
+name = "kappa-reachability"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-kasa",
+ "kappa-logging",
+ "kappa-mvbdu",
+ "kappa-numerical",
+ "kappa-params",
+ "kappa-terms",
+ "kappa-toolset",
  "ocaml-compat",
  "oracle-client",
  "serde_json",
@@ -363,7 +409,10 @@ dependencies = [
  "kappa-grammar",
  "kappa-kasa",
  "kappa-logging",
+ "kappa-mvbdu",
+ "kappa-numerical",
  "kappa-params",
+ "kappa-reachability",
  "kappa-sim",
  "kappa-toolset",
  "libc",

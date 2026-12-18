@@ -109,6 +109,60 @@ pub fn formula_of_json<A>(value_of_json: &dyn Fn(&Json) -> JResult<A>, json: &Js
     }
 }
 
+/// `Logical_formulae.print_formula acc f_print_string formula` (Phase 8c)
+pub fn print_formula<A, Acc>(acc: Acc, f_print_string: &mut dyn FnMut(&str, Acc) -> Acc, p: &mut dyn FnMut(&A, Acc) -> Acc, formula: &Formula<A>) -> Acc {
+    // `P x -> f_print_string x acc`: the atom printer is `p`
+    #[derive(Clone, Copy)]
+    enum Scheme {
+        Other,
+        Or,
+        And,
+    }
+    fn arg<A, Acc>(
+        acc: Acc,
+        fs: &mut dyn FnMut(&str, Acc) -> Acc,
+        p: &mut dyn FnMut(&A, Acc) -> Acc,
+        scheme: Scheme,
+        f: &Formula<A>,
+    ) -> Acc {
+        match (f, scheme) {
+            (P(_) | True | False, _) | (Or(_, _), Scheme::Or) | (And(_, _), Scheme::And) => go(acc, fs, p, f),
+            _ => {
+                let acc = fs("(", acc);
+                let acc = go(acc, fs, p, f);
+                fs(")", acc)
+            }
+        }
+    }
+    fn go<A, Acc>(acc: Acc, fs: &mut dyn FnMut(&str, Acc) -> Acc, p: &mut dyn FnMut(&A, Acc) -> Acc, f: &Formula<A>) -> Acc {
+        match f {
+            P(x) => p(x, acc),
+            Not(x) => {
+                let acc = fs(".not.", acc);
+                arg(acc, fs, p, Scheme::Other, x)
+            }
+            Or(x1, x2) => {
+                let acc = arg(acc, fs, p, Scheme::Or, x1);
+                let acc = fs(".or.", acc);
+                arg(acc, fs, p, Scheme::Or, x2)
+            }
+            And(x1, x2) => {
+                let acc = arg(acc, fs, p, Scheme::And, x1);
+                let acc = fs(".and.", acc);
+                arg(acc, fs, p, Scheme::And, x2)
+            }
+            Imply(x1, x2) => {
+                let acc = arg(acc, fs, p, Scheme::Other, x1);
+                let acc = fs("=>", acc);
+                arg(acc, fs, p, Scheme::Other, x2)
+            }
+            True => fs(".T.", acc),
+            False => fs(".F.", acc),
+        }
+    }
+    go(acc, f_print_string, p, formula)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
