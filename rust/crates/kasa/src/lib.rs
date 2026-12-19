@@ -1,15 +1,20 @@
 //! The KaSa command line (core/KaSa_rep/main/KaSa.ml), Phase 8a: option
 //! parsing (`Superarg`, `Get_option`), the session (`Export`), the
-//! compilation and the raw contact map. Analyses that are not ported yet
-//! are refused (see [`unported`]) before anything is computed.
+//! compilation and the raw contact map; Phase 8b/8c/8d: every analysis
+//! (the last one, `--compute-symmetries`, in [`export_sym`]).
 //!
 //! As in OCaml, the standard channels are buffered and flushed at exit
 //! (`kappa_logging::channel::at_exit`); an escaping exception prints
 //! `Fatal error: exception ...` on stderr after the flushes, exit 2.
 
 pub mod export;
+pub mod export_api;
+pub mod export_to;
+pub mod export_sym;
 mod fe;
 pub mod get_option;
+pub mod kasa_json;
+pub mod kasa_mpi;
 pub mod malloc;
 mod oracle_dump;
 pub mod superarg;
@@ -19,7 +24,6 @@ use kappa_kasa::public_data::AccuracyLevel;
 use kappa_kasa::remanent_state::{self as rs, State};
 use kappa_logging::channel;
 use kappa_logging::loggers::{fprintf, print_newline};
-use kappa_params::config::{self, Config};
 use kappa_params::exception;
 use kappa_params::exn::Exn;
 use kappa_params::remanent_parameters::{self as rp, get_logger, get_logger_backdoor};
@@ -37,8 +41,6 @@ pub enum Fatal {
     Text(String),
     /// OCaml's lexer would not terminate (UB-3)
     Diverges,
-    /// an analysis that is not ported yet was requested
-    Unported(&'static str),
 }
 
 /// `strerror` of an I/O error (the `Sys_error` text)
@@ -55,73 +57,6 @@ pub fn strerror(e: &std::io::Error) -> String {
         }
         None => e.to_string(),
     }
-}
-
-/// The analyses the options request that are not ported yet (Phase 8b:
-/// everything that needs the reachability analysis), decided from the
-/// options alone (before anything is printed): the first one, in the
-/// order KaSa.ml would reach them.
-pub fn unported(c: &Config) -> Option<&'static str> {
-    let low = |s: &str| matches!(s, "None" | "Low");
-    // `get_influence_map_accuracy_level`: High and Full need the
-    // reachability analysis (an unknown level is left to the real code,
-    // which raises)
-    let im_high = {
-        use kappa_params::remanent_parameters_sig::AccuracyLevel as A;
-        match c.influence_map_accuracy_level.to_ascii_lowercase().as_str() {
-            "indirect" | "direct" => false,
-            "realisable" | "realizable" => true,
-            _ => matches!(rp::fetch_accuracy_level(&c.influence_map_accuracy_level), Ok(A::High | A::Full)),
-        }
-    };
-    if c.do_symmetries {
-        return Some("--compute-symmetries");
-    }
-    // the domains of the reachability analysis that are not ported yet
-    let domains = || {
-        kappa_reachability::domain_selection::select_domain_of(&rp::reachability_parameters_of_config(c))
-            .err()
-            .map(|_| "the reachability analysis (domain not ported yet)")
-    };
-    // the polymer detection runs the reachability analysis
-    if c.do_scc {
-        if let Some(what) = domains() {
-            return Some(what);
-        }
-    }
-    if c.do_contact_map && !low(&c.contact_map_accuracy_level) {
-        if let Some(what) = domains() {
-            return Some(what);
-        }
-    }
-    if c.do_influence_map && im_high {
-        if let Some(what) = domains() {
-            return Some(what);
-        }
-    }
-    // `Remanent_parameters.get_do_reachability_analysis` is
-    // `do_reachability_analysis || compute_local_traces`
-    if c.do_reachability_analysis || c.compute_local_traces || c.compute_separating_transitions {
-        if let Some(what) = domains() {
-            return Some(what);
-        }
-    }
-    if c.backdoor_nbr_of_constraints || c.backdoor_nbr_of_nr_constraints {
-        if let Some(what) = domains() {
-            return Some(what);
-        }
-    }
-    if c.backdoor_nbr_of_influences && im_high {
-        if let Some(what) = domains() {
-            return Some(what);
-        }
-    }
-    if c.backdoor_nbr_of_scc || c.backdoor_average_size_of_scc {
-        if let Some(what) = domains() {
-            return Some(what);
-        }
-    }
-    None
 }
 
 /// the contact map and SCC accuracy levels of the polymer detection
@@ -142,7 +77,8 @@ fn scc_levels(parameters: &kappa_params::remanent_parameters_sig::Parameters) ->
 fn main_body(args: &[String], input: &mut Vec<String>, start_time: f64, oracle: bool) -> Result<(), Fatal> {
     let state = export::init(args, input)?;
     let parameters = state.parameters.clone();
-    // (symmetries: refused by `unported`)
+    let state = if rp::get_compute_symmetries(&parameters) { export_sym::get_env(state)?.0 } else { state };
+    let parameters = state.parameters.clone();
     let (cm_level, scc_level) = scc_levels(&parameters);
     let state = if rp::get_do_scc(&parameters) {
         export::output_scc_decomposition(cm_level, scc_level, state)?
@@ -193,7 +129,21 @@ fn main_body(args: &[String], input: &mut Vec<String>, start_time: f64, oracle: 
     } else {
         state
     };
-    // (symmetries: refused by `unported`)
+    let state = if rp::get_compute_symmetries(&parameters) {
+        match rp::get_contact_map_accuracy_level(&parameters) {
+            kappa_params::remanent_parameters_sig::AccuracyLevel::Medium
+            | kappa_params::remanent_parameters_sig::AccuracyLevel::High
+            | kappa_params::remanent_parameters_sig::AccuracyLevel::Full => {
+                export_sym::output_symmetries(AccuracyLevel::Medium, state)?
+            }
+            kappa_params::remanent_parameters_sig::AccuracyLevel::None
+            | kappa_params::remanent_parameters_sig::AccuracyLevel::Low => {
+                export_sym::output_symmetries(AccuracyLevel::Low, state)?
+            }
+        }
+    } else {
+        state
+    };
     // flows of information
     let state = if rp::get_do_stochastic_flow_of_information(&parameters) {
         export::get_ctmc_flow(state)?.0
@@ -340,6 +290,20 @@ pub fn run_with_oracle_dump(argv: &[String]) -> i32 {
 }
 
 fn run_gen(argv: &[String], oracle: bool) -> i32 {
+    run_main(argv, |args, input, start_time| main_body(args, input, start_time, oracle))
+}
+
+/// `KaSa_json.main ()` on `argv` (core/KaSa_rep/main/KaSa_json.ml, not an
+/// executable of OCaml's: dev/oracle/oracle_kasa_json.ml links it)
+pub fn run_json(argv: &[String]) -> i32 {
+    run_main(argv, |args, input, _| kasa_json::main_body(args, input))
+}
+
+/// a main after the first `get_option`, with KaSa's exit protocol
+fn run_main(
+    argv: &[String],
+    body: impl FnOnce(&[String], &mut Vec<String>, f64) -> Result<(), Fatal>,
+) -> i32 {
     channel::init_ocaml_channels();
     let start_time = channel::sys_time();
     let args = argv.get(1..).unwrap_or(&[]);
@@ -351,10 +315,7 @@ fn run_gen(argv: &[String], oracle: bool) -> i32 {
             GetOption::BadOption => return Err(Fatal::Exn(Exn::Failure("bad option".into()))),
             GetOption::Exn(e) => return Err(Fatal::Exn(e)),
         }
-        if let Some(what) = unported(&config::get()) {
-            return Err(Fatal::Unported(what));
-        }
-        main_body(args, &mut input, start_time, oracle)
+        body(args, &mut input, start_time)
     });
     let r = match r {
         Ok(r) => r,
@@ -380,12 +341,6 @@ fn run_gen(argv: &[String], oracle: bool) -> i32 {
         Err(Fatal::Diverges) => {
             channel::at_exit();
             stdio::print_err("KaSa (Rust): the OCaml lexer would not terminate on this input (UB-3)\n");
-            stdio::flush_err();
-            3
-        }
-        Err(Fatal::Unported(what)) => {
-            channel::at_exit();
-            stdio::print_err(format!("KaSa (Rust): {what} is not ported yet\n"));
             stdio::flush_err();
             3
         }

@@ -16,7 +16,8 @@
 # RUST_BIN / OCAML_BIN (default: rust/target/release/kasa-reachability-oracle
 # and _build/default/dev/oracle/oracle_kasa_reachability.exe) can be set in
 # the environment; EXTRA is appended to every set (e.g. to switch off the
-# domains that are not ported yet). Exit 1 when a set fails.
+# domains that are not ported yet). Exit 1 when a set fails. Sets 21 and
+# 22 (Phase 8d) add --compute-symmetries.
 set -u
 R=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$1
@@ -41,6 +42,7 @@ SETS=(
   "--no-views-domain --no-double-bonds-domain --no-sites-across-bonds-domain --no-counters-domain"
   "--no-double-bonds-domain --no-sites-across-bonds-domain"
   "--counters-accuracy octagons"
+  "--counters-accuracy octo"
   "--counters-accuracy non-relational"
   "--counters-accuracy mi"
   "--contact-map-accuracy-level High"
@@ -50,6 +52,8 @@ SETS=(
   "--compute-separating-transitions"
   "--compute-local-traces"
   "--print-efficiency --backdoor-dump-nbr-dead-rules --backdoor-dump-nbr-rules --backdoor-dump-nbr-constraints --backdoor-dump-nbr-nr-constraints --backdoor-dump-nbr-non-weakly-reversible-transitions --backdoor-dump-nbr-of-rules-with-non-weakly-reversible-transitions --backdoor-dump-nbr-scc --backdoor-dump-average-scc"
+  "--compute-symmetries"
+  "--compute-symmetries --contact-map-accuracy-level High --verbosity-level-for-reachability-analysis Full"
 )
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)

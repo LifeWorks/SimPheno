@@ -10,6 +10,7 @@ pub mod matching;
 pub mod model;
 pub mod pattern;
 pub mod pattern_compiler;
+pub mod pattern_decompiler;
 pub mod primitives;
 pub mod raw_mixture;
 

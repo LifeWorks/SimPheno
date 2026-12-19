@@ -11,6 +11,10 @@ docs/rust-rewrite/FUZZ.md describes the design.  Run with `python3 -I`
   kafuzz.py stats DIR                     (re)write DIR/summary.txt
   kafuzz.py recheck DIR                   rerun the divergences of DIR
   kafuzz.py merge OUT SHARD...            merge the results of several runs
+  kafuzz.py kasa --out DIR [--budget S] [--jobs N] [--seed0 N] [--runs K] [--no-sym]
+                                          KaSa mode: random models x random KaSa option sets
+  kafuzz.py kasa-recheck DIR              rerun the KaSa-mode divergences of DIR
+  kafuzz.py kasa-minimise RUN_DIR         delta-debug one KaSa-mode divergence
 
 Binaries: env OCAMLBIN (default _build/install/default/bin), RUSTBIN
 (default rust/target/release; must hold KaSim and trace-diff).
@@ -1870,6 +1874,435 @@ def cmd_check(args):
     return 0 if res["verdict"] != "DIFF" else 1
 
 
+# ---------------------------------------------------------------------------
+# KaSa mode (Phase 8d): random models x random KaSa option sets
+# ---------------------------------------------------------------------------
+#
+#   kafuzz.py kasa --out DIR [--budget S] [--jobs N] [--seed0 N] [--cases N]
+#                  [--runs K] [--corpus-ratio F] [--timeout S] [--no-sym]
+#                  [--case-list F] [--no-minimise]
+#   kafuzz.py kasa-recheck DIR       rerun the divergences of DIR
+#   kafuzz.py kasa-minimise RUN_DIR  delta-debug one saved divergence
+#
+# Each case is a model (generated, or a corpus mutant with --corpus-ratio)
+# and K (default 2) random KaSa command lines drawn from the whole option
+# table of core/parameters/get_option.ml (every analysis, domain, accuracy,
+# format, verbosity, output file/directory, backdoor, the --do-all /
+# --reset-all macros, enable/disable-every-domain, the choice aliases, the
+# --no- forms, repeated options), all decided by the case number.  Both
+# KaSa binaries (OCAMLBIN/KaSa, RUSTBIN/KaSa: private copies under
+# DIR/.bin-kasa-*) run in fresh directories with a time limit (killed by
+# process group after --timeout s, plus a `timeout -s KILL` backstop) and an
+# address-space cap (KAFUZZ_MEM_GB, default 16); exit code, stdout, stderr
+# and every file left behind are compared after the masking of
+# kasa_compare.py (launch date/host, version, CPU times).  An OCaml timeout
+# or out-of-memory skips the run.  A Rust "is not ported yet" refusal is a
+# divergence.  Divergences go to DIR/divergences/caseN/runK (model.ka,
+# cmd.json, the two working directories, STDOUT/STDERR/EXIT) and are
+# minimised (ddmin over the model's lines, same options) into min.ka.
+
+KASA_ANALYSES = ["contact-map", "influence-map", "ODE-flow-of-information", "stochastic-flow-of-information",
+                 "potential-cycles", "reachability-analysis"]
+KASA_CHOICES = [
+    # (flag, values, weight)
+    ("--contact-map-domain", ["static", "dynamic"], 2),
+    ("--counters-accuracy", ["non-relational", "octagons", "mi", "oct", "octo", "octagon", "MI", "Mi", "Oct",
+                             "Octo", "Octagon", "Octagons", "nr", "non-rel", "non_rel", "non_relational",
+                             "Non-relational", "Nr", "Non-rel", "Non_rel", "Non_relational"], 3),
+    ("--verbosity-level-for-view-analysis", ["Mute", "Low", "Medium", "High", "Full"], 1),
+    ("--verbosity-level-for-reachability-analysis", ["Mute", "Low", "Medium", "High", "Full"], 4),
+    ("--output-mode-for-reachability-analysis", ["raw", "kappa", "english"], 3),
+    ("--contact-map-format", ["DOT", "GEPHI"], 2),
+    ("--contact-map-accuracy-level", ["Low", "High"], 3),
+    ("--polymer-detection-accuracy-level", ["Low", "High"], 2),
+    ("--influence-map-accuracy-level", ["Indirect", "Direct", "Realisable", "Low", "Medium", "High", "Full"], 3),
+    ("--influence-map-format", ["DOT", "DIM", "HTML"], 2),
+    ("--local-traces-format", ["DOT", "HTML"], 1),
+]
+KASA_BOOLS = [
+    # (option without --, weight); each is drawn as --X or --no-X
+    ("views-domain", 2), ("counters-domain", 2), ("double-bonds-domain", 2), ("sites-across-bonds-domain", 1),
+    ("sites-accross-bonds-domain", 1), ("compute-symmetries", 4), ("hide-one-d-relations-from-cartesian-decomposition", 1),
+    ("smash-relations", 1), ("compute-local-traces", 2), ("show-rule-names-in-local-traces", 1),
+    ("use-macrotransitions-in-local-traces", 1), ("ignore-trivial-losanges", 1), ("add-singular-macrostates", 1),
+    ("add-singular-microstates", 1), ("compute-separating-transitions", 2), ("pure-contact", 1),
+    ("debugging-mode", 3), ("debug", 1), ("debug-mode", 1), ("unsafe-mode", 1), ("print-efficiency", 1),
+    ("backdoor-dump-nbr-rules", 1), ("backdoor-dump-nbr-constraints", 1), ("backdoor-dump-nbr-nr-constraints", 1),
+    ("backdoor-dump-nbr-influences", 1), ("backdoor-dump-nbr-dead-rules", 1),
+    ("backdoor-dump-nbr-non-weakly-reversible-transitions", 1),
+    ("backdoor-dump-nbr-of-rules-with-non-weakly-reversible-transitions", 1), ("backdoor-dump-nbr-scc", 1),
+    ("backdoor-dump-average-scc", 1),
+]
+KASA_STRINGS = [
+    ("--output-directory", ["outd", "o/p", "."], 1),
+    ("--output-contact-map-directory", ["cmd", "."], 1),
+    ("--output-contact-map", ["cm", "cm.dot", "contact.txt"], 1),
+    ("--output-influence-map-directory", ["imd"], 1),
+    ("--output-influence-map", ["im", "im.html", "infl.dim"], 1),
+    ("--output-local-traces-directory", ["ltd"], 1),
+    ("--output-log-directory", ["logd"], 1),
+    ("--backdoor-file", ["bd.txt"], 1),
+    ("--backdoor-directory", ["bdd"], 1),
+]
+KASA_NO_SYM = False
+
+
+def kasa_gen_options(r, syntax):
+    """A random KaSa command line (without the model file)."""
+    o = []
+    m = r.random()
+    if m < 0.15:
+        o.append("--reset-all")
+    elif m < 0.25:
+        o.append("--do-all")
+    # the analyses: mostly the defaults, each toggled now and then
+    for a in KASA_ANALYSES:
+        x = r.random()
+        if x < 0.12:
+            o.append("--compute-" + a)
+        elif x < 0.22:
+            o.append("--no-compute-" + a)
+    x = r.random()
+    if x < 0.08:
+        o.append(r.choice(["--enable-every-domain", "--disable-every-domain"]))
+    n = wchoice(r, [(2, 0), (4, 1), (4, 2), (3, 3), (2, 4), (1, 6)])
+    for _ in range(n):
+        flag, vals, _w = wchoice(r, [(c[2], c) for c in KASA_CHOICES])
+        o += [flag, r.choice(vals)]
+    n = wchoice(r, [(2, 0), (4, 1), (4, 2), (2, 3), (1, 5)])
+    for _ in range(n):
+        b = wchoice(r, [(w, b) for b, w in KASA_BOOLS])
+        if KASA_NO_SYM and b == "compute-symmetries":
+            continue
+        o.append(("--no-" if r.random() < 0.25 else "--") + b)
+    if r.random() < 0.15:
+        flag, vals, _w = r.choice(KASA_STRINGS)
+        o += [flag, r.choice(vals)]
+    if r.random() < 0.03:
+        o.append("--void")
+    # the model's syntax, in one of its spellings
+    o += ["-syntax", r.choice({"3": ["3", "V3", "v3"], "4": ["4", "V4", "v4"]}[syntax])]
+    # shuffle the groups a little (options are read left to right, last wins)
+    groups = []
+    i = 0
+    while i < len(o):
+        if i + 1 < len(o) and not o[i + 1].startswith("-") and o[i] not in ("--reset-all", "--do-all"):
+            groups.append(o[i:i + 2])
+            i += 2
+        else:
+            groups.append([o[i]])
+            i += 1
+    if r.random() < 0.5:
+        head = [g for g in groups if g[0] in ("--reset-all", "--do-all")]
+        rest = [g for g in groups if g[0] not in ("--reset-all", "--do-all")]
+        r.shuffle(rest)
+        groups = head + rest
+    return [x for g in groups for x in g]
+
+
+class KasaEnv:
+    def __init__(self, out, timeout, recopy=False):
+        self.out = os.path.abspath(out)
+        self.timeout = timeout
+        os.makedirs(self.out, exist_ok=True)
+        ob = os.environ.get("OCAMLBIN", os.path.join(ROOT, "_build/install/default/bin"))
+        rb = os.environ.get("RUSTBIN", os.path.join(ROOT, "rust/target/release"))
+        # private copies: other builds may replace the binaries during a run
+        self.bins = {}
+        for side, d in (("ocaml", ob), ("rust", rb)):
+            p = os.path.join(self.out, ".bin-kasa-" + side)
+            if not os.path.exists(p) or recopy or os.environ.get("KAFUZZ_RECOPY"):
+                shutil.copy(os.path.realpath(os.path.join(d, "KaSa")), p + ".tmp")
+                os.replace(p + ".tmp", p)
+            self.bins[side] = p
+        base = os.environ.get("KAFUZZ_WORK") or os.environ.get("TMPDIR") or self.out
+        os.makedirs(base, exist_ok=True)
+        self.work = tempfile.mkdtemp(prefix="kafuzz-kasa.", dir=base)
+
+
+def kasa_run_side(env, w, side, opts):
+    """Runs one KaSa in w/side on ../model.ka; returns (status, stdout,
+    stderr): status is the exit code, "timeout" or "oom"."""
+    cwd = os.path.join(w, side)
+    shutil.rmtree(cwd, ignore_errors=True)
+    os.makedirs(cwd)
+    hard = "%d" % (int(env.timeout) + 15)
+    cmd = ["prlimit", "--as=%d" % MEM_CAP, "timeout", "-s", "KILL", hard, env.bins[side], "../model.ka"] + opts
+    so_p, se_p = os.path.join(w, side + ".stdout"), os.path.join(w, side + ".stderr")
+    with open(so_p, "wb") as so, open(se_p, "wb") as se:
+        p = subprocess.Popen(cmd, cwd=cwd, stdout=so, stderr=se, stdin=subprocess.DEVNULL, start_new_session=True)
+        with LIVE_LOCK:
+            LIVE[p.pid] = p.pid
+        try:
+            st = p.wait(timeout=env.timeout)
+            if st == 137 or st == -signal.SIGKILL:
+                st = "timeout"
+        except subprocess.TimeoutExpired:
+            st = "timeout"
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+        finally:
+            with LIVE_LOCK:
+                LIVE.pop(p.pid, None)
+    out, err = open(so_p, "rb").read(), open(se_p, "rb").read()
+    if st != "timeout" and (b"Out of memory" in err or b"out of memory" in err or b"memory allocation of" in err
+                            or b"Cannot allocate memory" in err):
+        st = "oom"
+    return st, out, err
+
+
+def _kc():
+    sys.path.insert(0, os.path.join(ROOT, "dev", "oracle"))
+    import kasa_compare  # noqa: E402
+    return kasa_compare
+
+
+def kasa_compare_run(env, w, opts):
+    kc = _kc()
+    res = {"opts": opts}
+    so = kasa_run_side(env, w, "ocaml", opts)
+    if so[0] in ("timeout", "oom"):
+        res.update(verdict="skip", reason="OCaml " + so[0])
+        return res
+    sr = kasa_run_side(env, w, "rust", opts)
+    res["status"] = so[0]
+    kinds = []
+    if kc.UNPORTED in sr[2]:
+        kinds.append("unported")
+    if sr[0] in ("timeout", "oom"):
+        kinds.append("Rust " + sr[0])
+    if so[0] != sr[0]:
+        kinds.append("exit %s vs %s" % (so[0], sr[0]))
+    if kc.mask(so[1]) != kc.mask(sr[1]):
+        kinds.append("stdout")
+    if kc.mask(so[2]) != kc.mask(sr[2]):
+        kinds.append("stderr")
+    fo, fr = kc.produced(os.path.join(w, "ocaml")), kc.produced(os.path.join(w, "rust"))
+    for p in sorted(set(fo) | set(fr)):
+        if p not in fo or p not in fr:
+            kinds.append("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"))
+        elif os.path.basename(p) == "profiling.html":
+            continue
+        elif kc.mask(fo[p]) != kc.mask(fr[p]):
+            kinds.append("file %s" % p)
+    res["verdict"] = "DIFF" if kinds else "identical"
+    res["kinds"] = kinds
+    return res
+
+
+def kasa_ocaml_syntax(env, w):
+    """4 when OCaml KaSa parses w/model.ka in syntax 4, else 3"""
+    d = os.path.join(w, "syn")
+    os.makedirs(d, exist_ok=True)
+    cmd = [env.bins["ocaml"], "../model.ka", "--reset-all", "--compute-contact-map", "-syntax", "4"]
+    try:
+        p = subprocess.run(cmd, cwd=d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, timeout=60, start_new_session=True)
+        st = p.returncode
+    except subprocess.TimeoutExpired:
+        st = 0
+    shutil.rmtree(d, ignore_errors=True)
+    return "3" if st == 3 else "4"
+
+
+def kasa_run_case(env, case, corpus, runs):
+    text, syn, origin, feat = make_case(case, corpus)
+    w0 = os.path.join(env.work, "case%d" % case)
+    shutil.rmtree(w0, ignore_errors=True)
+    os.makedirs(w0)
+    with open(os.path.join(w0, "model.ka"), "wb") as f:
+        f.write(text.encode("latin-1"))
+    if syn is None:
+        syn = kasa_ocaml_syntax(env, w0)
+    syn = str(syn)
+    r = random.Random("kasa-case-%d" % case)
+    c = {"case": case, "origin": origin, "syntax": syn, "features": dict(feat), "runs": []}
+    for k in range(runs):
+        opts = kasa_gen_options(r, syn)
+        w = os.path.join(w0, "run%d" % k)
+        os.makedirs(w)
+        shutil.copy(os.path.join(w0, "model.ka"), os.path.join(w, "model.ka"))
+        res = kasa_compare_run(env, w, opts)
+        res["run"] = k
+        if res["verdict"] == "DIFF":
+            dd = os.path.join(env.out, "divergences", "case%d" % case, "run%d" % k)
+            shutil.rmtree(dd, ignore_errors=True)
+            shutil.copytree(w, dd, symlinks=True)
+            with open(os.path.join(dd, "cmd.json"), "w") as f:
+                json.dump({"opts": opts, "kinds": res["kinds"]}, f)
+        c["runs"].append(res)
+    shutil.rmtree(w0, ignore_errors=True)
+    return c
+
+
+def kasa_minimise(env, run_dir):
+    cmd = json.load(open(os.path.join(run_dir, "cmd.json")))
+    lines = open(os.path.join(run_dir, "model.ka"), "rb").read().decode("latin-1").split("\n")
+    kinds0 = set(k for k in cmd["kinds"] if not k.startswith("file "))
+    def test(ls):
+        # unique per thread and call (several minimisations run at once)
+        w = tempfile.mkdtemp(prefix="min-", dir=env.work)
+        with open(os.path.join(w, "model.ka"), "wb") as f:
+            f.write("\n".join(ls).encode("latin-1"))
+        res = kasa_compare_run(env, w, cmd["opts"])
+        shutil.rmtree(w, ignore_errors=True)
+        if res["verdict"] != "DIFF":
+            return False
+        k = set(x for x in res["kinds"] if not x.startswith("file "))
+        return bool(k & kinds0) or (not kinds0)
+    m = ddmin(lines, test)
+    with open(os.path.join(run_dir, "min.ka"), "wb") as f:
+        f.write("\n".join(m).encode("latin-1"))
+    return os.path.join(run_dir, "min.ka")
+
+
+def kasa_summarise(out, wall=None):
+    res = []
+    p = os.path.join(out, "results.jsonl")
+    if os.path.exists(p):
+        res = [json.loads(x) for x in open(p) if x.strip()]
+    verdicts, skips, statuses, flags = Counter(), Counter(), Counter(), Counter()
+    origins, syn = Counter(), Counter()
+    div = []
+    for c in res:
+        origins["gen" if c["origin"] == "gen" else ("driver" if c["origin"] == "driver" else "mutant")] += 1
+        if "skip" in c:
+            skips[c["skip"]] += 1
+            continue
+        syn[c.get("syntax")] += 1
+        for run in c["runs"]:
+            verdicts[run["verdict"]] += 1
+            if run["verdict"] == "skip":
+                skips[run["reason"]] += 1
+                continue
+            statuses[str(run["status"])] += 1
+            for o in run["opts"]:
+                if o.startswith("-"):
+                    flags[o] += 1
+            if run["verdict"] == "DIFF":
+                div.append((c["case"], run["run"], run["kinds"]))
+    L = ["kafuzz kasa summary (%s)" % time.strftime("%Y-%m-%d %H:%M:%S")]
+    if wall is not None:
+        L.append("wall clock: %.0f s" % wall)
+    L.append("models: %d (generated %d, corpus mutants %d, driver errors %d; syntax %s)" % (
+        len(res), origins["gen"], origins["mutant"], origins["driver"],
+        ", ".join("%s: %d" % kv for kv in sorted((str(k), v) for k, v in syn.items()))))
+    L.append("runs: %d identical, %d DIFF, %d skipped" % (verdicts["identical"], verdicts["DIFF"], verdicts["skip"]))
+    L.append("skips: " + ", ".join("%s: %d" % kv for kv in sorted(skips.items())))
+    L.append("exit statuses (OCaml): " + ", ".join("%s: %d" % kv for kv in sorted(statuses.items())))
+    L.append("option use (runs): " + ", ".join("%s %d" % kv for kv in sorted(flags.items())))
+    L.append("")
+    L.append("divergences (case, run, kinds):")
+    for d in div:
+        L.append("  case%d run%d %s" % d)
+    if not div:
+        L.append("  none")
+    txt = "\n".join(L) + "\n"
+    with open(os.path.join(out, "summary.txt"), "w") as f:
+        f.write(txt)
+    return txt, len(div)
+
+
+def cmd_kasa(args):
+    import argparse
+    ap = argparse.ArgumentParser(prog="kafuzz.py kasa")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--budget", type=float, default=600, help="seconds")
+    ap.add_argument("--jobs", type=int, default=default_jobs())
+    ap.add_argument("--seed0", type=int, default=0)
+    ap.add_argument("--cases", type=int, default=None)
+    ap.add_argument("--runs", type=int, default=2, help="option sets per model")
+    ap.add_argument("--corpus-ratio", type=float, default=0.2)
+    ap.add_argument("--timeout", type=float, default=120)
+    ap.add_argument("--no-sym", action="store_true", help="never draw --compute-symmetries")
+    ap.add_argument("--no-minimise", action="store_true")
+    ap.add_argument("--case-list", default=None)
+    a = ap.parse_args(args)
+    global CORPUS_RATIO, KASA_NO_SYM
+    CORPUS_RATIO = a.corpus_ratio
+    KASA_NO_SYM = a.no_sym
+    # a new run always takes the current binaries (a stale copy in an old
+    # OUT would otherwise be reused)
+    env = KasaEnv(a.out, a.timeout, recopy=True)
+    corpus = corpus_files() if a.corpus_ratio > 0 else []
+    t0 = time.time()
+    resf = open(os.path.join(env.out, "results.jsonl"), "a")
+    case = a.seed0
+    last = case + a.cases if a.cases else None
+    todo = None
+    if a.case_list:
+        todo = [int(x) for x in open(a.case_list).read().split()]
+        case, last = 0, len(todo)
+    done = 0
+    with ThreadPoolExecutor(a.jobs) as ex:
+        pending = set()
+
+        def submit():
+            nonlocal case
+            if time.time() - t0 > a.budget or (last is not None and case >= last):
+                return False
+            n = todo[case] if todo is not None else case
+            pending.add(ex.submit(kasa_run_case, env, n, corpus, a.runs))
+            case += 1
+            return True
+        for _ in range(a.jobs * 2):
+            if not submit():
+                break
+        while pending:
+            fut = next(as_completed(pending))
+            pending.discard(fut)
+            try:
+                c = fut.result()
+            except Exception as e:  # keep fuzzing; record the driver error
+                c = {"case": -1, "origin": "driver", "features": {}, "runs": [], "skip": "driver error: %r" % e}
+            resf.write(json.dumps(c) + "\n")
+            resf.flush()
+            done += 1
+            if any(r["verdict"] == "DIFF" for r in c["runs"]):
+                print("DIVERGENCE case%d" % c["case"], flush=True)
+            if done % 200 == 0:
+                print("%d cases, %.0f s" % (done, time.time() - t0), flush=True)
+            submit()
+    resf.close()
+    with open(os.path.join(env.out, "wall.txt"), "w") as f:
+        f.write("%.0f\n" % (time.time() - t0))
+    divdir = os.path.join(env.out, "divergences")
+    if not a.no_minimise and os.path.isdir(divdir):
+        runs = [os.path.join(divdir, c, r) for c in sorted(os.listdir(divdir))
+                for r in sorted(os.listdir(os.path.join(divdir, c)))
+                if not os.path.exists(os.path.join(divdir, c, r, "min.ka"))]
+        with ThreadPoolExecutor(a.jobs) as ex:
+            for m in ex.map(lambda d: kasa_minimise(env, d), runs):
+                print("minimised:", m, flush=True)
+    shutil.rmtree(env.work, ignore_errors=True)
+    txt, ndiff = kasa_summarise(env.out, time.time() - t0)
+    print(txt)
+    return 1 if ndiff else 0
+
+
+def cmd_kasa_recheck(d):
+    d = os.path.abspath(d)
+    env = KasaEnv(os.environ.get("KAFUZZ_OUT") or d, float(os.environ.get("KAFUZZ_TIMEOUT", "120")))
+    bad = 0
+    dd = os.path.join(d, "divergences")
+    for case in sorted(os.listdir(dd)) if os.path.isdir(dd) else []:
+        for run in sorted(os.listdir(os.path.join(dd, case))):
+            rd = os.path.join(dd, case, run)
+            cmd = json.load(open(os.path.join(rd, "cmd.json")))
+            w = os.path.join(env.work, case, run)
+            os.makedirs(w)
+            shutil.copy(os.path.join(rd, "model.ka"), os.path.join(w, "model.ka"))
+            res = kasa_compare_run(env, w, cmd["opts"])
+            print(case, run, res["verdict"], res.get("kinds", res.get("reason", "")), flush=True)
+            bad += res["verdict"] == "DIFF"
+    shutil.rmtree(env.work, ignore_errors=True)
+    return 1 if bad else 0
+
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -1883,6 +2316,14 @@ def main(argv):
         return 0
     if c == "run":
         return cmd_run(argv[2:])
+    if c == "kasa":
+        return cmd_kasa(argv[2:])
+    if c == "kasa-recheck":
+        return cmd_kasa_recheck(argv[2])
+    if c == "kasa-minimise":
+        out = os.environ.get("KAFUZZ_OUT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(argv[2]))))
+        print(kasa_minimise(KasaEnv(out, float(os.environ.get("KAFUZZ_TIMEOUT", "120"))), os.path.abspath(argv[2])))
+        return 0
     if c == "check":
         return cmd_check(argv[2:])
     if c == "minimise":

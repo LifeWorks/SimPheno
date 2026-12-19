@@ -35,7 +35,11 @@ Case sources (--sources, default all four):
                extra sets in turn (model i gets extra set i mod k)
 --option-sets NAMES keeps only these option sets of the examples / fuzz
 cases (def, dbg, gephi, safe, html, dim, imlow, dbglow, flow, dbgflow,
-bdinf).
+bdinf, and the Phase 8d symmetry sets sym, symdbg, symcm, symdbgcm,
+symlow: --compute-symmetries alone, with --debugging-mode, at contact map
+accuracy Medium / High (with --debugging-mode) / Low without the
+influence map; the fuzz cases get one of them in turn, as the extra
+sets).
 --extra-flags replaces the --no flags appended to every case
 (default --no-compute-reachability-analysis; the Phase 8a runs used
 "--no-compute-influence-map --no-compute-reachability-analysis",
@@ -120,11 +124,22 @@ EXTRA_SETS = [
 ]
 
 
+# Phase 8d: the symmetries (KaSa has no rate-convention option: biochemist)
+SYM_SETS = [
+    ("sym", ["--compute-symmetries"]),
+    ("symdbg", ["--compute-symmetries", "--debugging-mode"]),
+    ("symcm", ["--compute-symmetries", "--contact-map-accuracy-level", "Medium"]),
+    ("symdbgcm", ["--compute-symmetries", "--debugging-mode", "--contact-map-accuracy-level", "High"]),
+    ("symlow", ["--compute-symmetries", "--contact-map-accuracy-level", "Low", "--no-compute-influence-map"]),
+]
+
+
 def option_sets(src, i=0):
     if src == "examples":
         return [("def", []), ("dbg", ["--debugging-mode"]), ("gephi", ["--contact-map-format", "GEPHI"]),
-                ("safe", ["--no-unsafe-mode"])] + EXTRA_SETS
-    return [("def", []), ("dbg", ["--debugging-mode"]), EXTRA_SETS[i % len(EXTRA_SETS)]]
+                ("safe", ["--no-unsafe-mode"])] + EXTRA_SETS + SYM_SETS
+    return [("def", []), ("dbg", ["--debugging-mode"]), EXTRA_SETS[i % len(EXTRA_SETS)],
+            SYM_SETS[i % len(SYM_SETS)]]
 
 
 def model_cases(src, sets, extra, only=None):

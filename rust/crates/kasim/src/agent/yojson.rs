@@ -922,6 +922,18 @@ impl<'a> Lb<'a> {
         }
     }
 
+    /// `Basic.from_string` (`from_lexbuf ~stream:false`): the value must be
+    /// followed by spaces only
+    pub fn basic_from_string(&mut self) -> R<Json> {
+        let x = self.basic_from_lexbuf()?;
+        self.read_space()?;
+        if self.read_eof() {
+            Ok(x)
+        } else {
+            Err(self.fail("Junk after end of JSON value"))
+        }
+    }
+
     /// `Basic.from_lexbuf ~stream:true`
     pub fn basic_from_lexbuf(&mut self) -> R<Json> {
         self.read_space()?;

@@ -590,6 +590,9 @@ pub enum RuleDirection {
     ReverseRule,
     Variable,
     DummyRuleDirection,
+    /// `Both_directions` (never built by KaSa; read back by
+    /// `Public_data.json_to_direction`)
+    BothDirections,
 }
 
 /// `(label, position, direction, ast, guard, id)` of `info_of_rule` / `info_of_var`

@@ -80,7 +80,20 @@ c8-bd-inf-high|--reset-all --backdoor-dump-nbr-influences --influence-map-accura
 c8-reach|--reset-all --compute-reachability-analysis abc.ka
 c8-scc|--reset-all --compute-potential-cycles abc.ka
 c8-cm-high|--reset-all --compute-contact-map --contact-map-accuracy-level High abc.ka
-refuse-sym|--reset-all --compute-symmetries abc.ka
+c8d-sym|--reset-all --compute-symmetries abc.ka
+c8d-sym-dbg|--compute-symmetries --debugging-mode abc.ka
+c8d-sym-cm|--compute-symmetries --contact-map-accuracy-level Medium abc.ka
+c8d-sym-model|--compute-symmetries sym.ka
+c8d-sym-model-dbg|--compute-symmetries --debugging-mode --contact-map-accuracy-level High sym.ka
+c8d-sym-v3|-syntax 3 --compute-symmetries v3.ka
+c8d-sym-synerr|--compute-symmetries synerr.ka
+c8d-sym-dangling|--compute-symmetries dangling.ka
+c8d-sym-latin1|--compute-symmetries latin1.ka
+c8d-sym-split|--compute-symmetries split1.ka split2.ka
+c8d-sym-missing|--compute-symmetries nofile.ka
+c8d-sym-counters|--compute-symmetries counters.ka
+c8d-sym-counters-dbg|--compute-symmetries --debugging-mode counters.ka
+c8d-sym-only|--reset-all --compute-symmetries --no-compute-contact-map sym.ka
 c8-sep|--reset-all --compute-separating-transitions abc.ka
 c8-traces|--reset-all --compute-local-traces abc.ka
 flow-ode|--reset-all --compute-ODE-flow-of-information abc.ka

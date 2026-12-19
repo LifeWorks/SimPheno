@@ -243,3 +243,31 @@ agents.
 
 - `--version` prints the Rust build's version string (as `KaSim`;
   DEVIATIONS.md DV-2).
+
+## `KaSaAgent` (Phase 8d)
+
+The static-analysis agent of `KappaSwitchman` (core/agents/KaSaAgent.ml,
+core/KaSa_rep/export/kasa_mpi.ml on `Export_to_json`) is the `KaSaAgent`
+binary of the `kasa` crate (`kasa::kasa_mpi`, the public views in
+`kasa::export_api`, the JSON in `kappa_kasa::public_data_json` /
+`remanent_state_json`). Protocol: `{"id":N,"data":request}` (exactly these
+two fields, either order) ended by the delimiter; the answer is
+`{"id":N,"code":"SUCCESS","data":...}`, or `"code":"ERROR"` with the
+session's error log (kept until the next `INIT`), or, for an undecodable
+message, `{"code":"ERROR","data":...}` without id. A request whose
+arguments cannot be read (accuracy, radius, origin) or an exception raised
+by an analysis kills the agent (`Fatal error: exception ...`, exit 2), as
+in OCaml. Output: the answers go through a model of `Lwt_io.stdout` (a
+4096-byte buffer written straight to the file descriptor when full and
+while the agent waits for input); what the analyses print (`Format`,
+`Printf`) goes through the `stdout` channel, whose buffer is separate (the
+relative order of the two streams depends on it).
+
+Gate: `dev/oracle/kasa_agent_compare.sh OCAML_BIN RUST_BIN OUT [STREAMS
+[FUZZ_SEED0:N]]` (driver `dev/oracle/agent/kasa_agent_diff.py`): the AST of
+each integration / example / kafuzz model (`oracle_kasa_ast.exe`) and
+seeded random streams (requests before `INIT`, `INIT` of the model, of
+other models and of broken ASTs, every request kind with valid and invalid
+arguments, invalid requests, malformed messages) sent to both agents; plus
+command-line cases. `agent_compare.sh` with `RUST_KASA_AGENT=1` puts the
+Rust `KaSaAgent` next to `KappaSwitchman` (kappy scenarios on it).

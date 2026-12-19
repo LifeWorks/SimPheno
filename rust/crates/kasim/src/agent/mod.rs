@@ -397,9 +397,23 @@ const USAGE_OPTIONS: &[(&str, &str)] = &[
     ("--delimiter", "Delimiter for message passing"),
 ];
 
-fn usage() -> String {
-    let mut s = String::from("kappa stdio simulator\n");
+/// The command line of an agent (`Arg.parse options _ usage_msg`)
+pub struct AgentCli {
+    /// `usage_msg`
+    pub usage_msg: &'static str,
+    /// with `App_args.options` (`--development`, `--log`, `--level`)
+    pub app_args: bool,
+}
+
+/// `KaSimAgent`'s command line
+pub const KASIM_AGENT: AgentCli = AgentCli { usage_msg: "kappa stdio simulator", app_args: true };
+
+fn usage_of(cli: &AgentCli) -> String {
+    let mut s = format!("{}\n", cli.usage_msg);
     for (k, d) in USAGE_OPTIONS {
+        if !cli.app_args && matches!(*k, "--development" | "--log" | "--level") {
+            continue;
+        }
         s.push_str(&format!("  {k} {d}\n"));
     }
     s.push_str("  -help  Display this list of options\n  --help  Display this list of options\n");
@@ -453,7 +467,7 @@ fn unescaped(s: &[u8]) -> Option<Vec<u8>> {
     Some(o)
 }
 
-fn write_all(fd: i32, b: &[u8]) {
+pub fn write_all(fd: i32, b: &[u8]) {
     let mut off = 0;
     while off < b.len() {
         // SAFETY: writing from a live buffer
@@ -468,13 +482,18 @@ fn write_all(fd: i32, b: &[u8]) {
     }
 }
 
-fn arg_error(prog: &str, msg: &str) -> i32 {
-    write_all(2, format!("{prog}: {msg}.\n{}", usage()).as_bytes());
+fn arg_error(cli: &AgentCli, prog: &str, msg: &str) -> i32 {
+    write_all(2, format!("{prog}: {msg}.\n{}", usage_of(cli)).as_bytes());
     2
 }
 
 /// `Arg.parse` of the agent's options: the delimiter, or the exit code
 fn parse_args(argv: &[std::ffi::OsString]) -> Result<u8, i32> {
+    parse_agent_args(&KASIM_AGENT, argv)
+}
+
+/// `Arg.parse` of an agent's options: the delimiter, or the exit code
+pub fn parse_agent_args(cli: &AgentCli, argv: &[std::ffi::OsString]) -> Result<u8, i32> {
     use std::os::unix::ffi::OsStrExt;
     let prog = argv.first().map_or_else(String::new, |s| String::from_utf8_lossy(s.as_bytes()).into_owned());
     let mut delimiter = 0x1eu8;
@@ -490,14 +509,19 @@ fn parse_args(argv: &[std::ffi::OsString]) -> Result<u8, i32> {
             None => (a, None),
         };
         let key_s = String::from_utf8_lossy(key).into_owned();
-        let takes_arg = matches!(key, b"--log" | b"--level" | b"--delimiter");
+        let app = cli.app_args;
+        let takes_arg = (app && matches!(key, b"--log" | b"--level")) || key == b"--delimiter";
         let help = follow.is_none() && matches!(key, b"-help" | b"--help");
-        let known = help || takes_arg || matches!(key, b"--development" | b"--version" | b"--debug" | b"--backtrace" | b"--gluttony");
+        let known = help
+            || takes_arg
+            || (app && key == b"--development")
+            || matches!(key, b"--version" | b"--debug" | b"--backtrace" | b"--gluttony");
         if !known || (!takes_arg && follow.is_some()) {
             if !known {
-                return Err(arg_error(&prog, &format!("unknown option '{}'", String::from_utf8_lossy(a))));
+                return Err(arg_error(cli, &prog, &format!("unknown option '{}'", String::from_utf8_lossy(a))));
             }
             return Err(arg_error(
+                cli,
                 &prog,
                 &format!(
                     "wrong argument '{}'; option '{}' expects no argument",
@@ -507,7 +531,7 @@ fn parse_args(argv: &[std::ffi::OsString]) -> Result<u8, i32> {
             ));
         }
         if help {
-            write_all(1, usage().as_bytes());
+            write_all(1, usage_of(cli).as_bytes());
             return Err(0);
         }
         let value: Option<Vec<u8>> = if takes_arg {
@@ -518,7 +542,7 @@ fn parse_args(argv: &[std::ffi::OsString]) -> Result<u8, i32> {
                         i += 1;
                         Some(argv[i - 1].as_bytes().to_vec())
                     } else {
-                        return Err(arg_error(&prog, &format!("option '{key_s}' needs an argument")));
+                        return Err(arg_error(cli, &prog, &format!("option '{key_s}' needs an argument")));
                     }
                 }
             }
@@ -555,17 +579,18 @@ fn parse_args(argv: &[std::ffi::OsString]) -> Result<u8, i32> {
             b"--level" => {
                 let v = value.unwrap_or_default();
                 if !matches!(&v[..], b"debug" | b"info" | b"warning" | b"error" | b"app") {
-                    return Err(arg_error(&prog, &format!("\"{}\" is not a valid level", String::from_utf8_lossy(&v))));
+                    return Err(arg_error(cli, &prog, &format!("\"{}\" is not a valid level", String::from_utf8_lossy(&v))));
                 }
             }
             b"--delimiter" => {
                 let v = value.unwrap_or_default();
                 let vs = String::from_utf8_lossy(&v).into_owned();
                 match unescaped(&v) {
-                    None => return Err(arg_error(&prog, &format!("failed to parse delimeter '{vs}'"))),
+                    None => return Err(arg_error(cli, &prog, &format!("failed to parse delimeter '{vs}'"))),
                     Some(d) if d.len() == 1 => delimiter = d[0],
                     Some(d) => {
                         return Err(arg_error(
+                            cli,
                             &prog,
                             &format!("delimeter has multiple characters '{}'", String::from_utf8_lossy(&d)),
                         ))
@@ -597,7 +622,7 @@ fn stdin_ready() -> bool {
 }
 
 /// `read(0, buf, 4096)` (`Lwt_io.stdin` refills): `None` at EOF
-fn read_stdin() -> Option<Vec<u8>> {
+pub fn read_stdin() -> Option<Vec<u8>> {
     let mut buf = vec![0u8; 4096];
     loop {
         // SAFETY: reading into a live buffer of that size

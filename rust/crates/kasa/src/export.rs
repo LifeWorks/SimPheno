@@ -52,7 +52,7 @@ pub fn init(args: &[String], input: &mut Vec<String>) -> Result<State, Fatal> {
 }
 
 /// `title_only_in_kasa`
-fn title_only_in_kasa(parameters: &Parameters) -> bool {
+pub(crate) fn title_only_in_kasa(parameters: &Parameters) -> bool {
     match get_called_from(parameters) {
         CalledFrom::Server | CalledFrom::Internalised | CalledFrom::KaSim => false,
         CalledFrom::KaSa => true,
@@ -64,15 +64,15 @@ fn always(_: &Parameters) -> bool {
 }
 
 /// The optional arguments of `get_gen`
-struct Gen {
-    debug_mode: bool,
-    dump_result: bool,
-    stack_title: Option<&'static str>,
-    do_we_show_title: fn(&Parameters) -> bool,
-    log_title: Option<&'static str>,
-    log_main_title: Option<&'static str>,
-    log_prefix: Option<&'static str>,
-    phase: Option<StepKind>,
+pub(crate) struct Gen {
+    pub(crate) debug_mode: bool,
+    pub(crate) dump_result: bool,
+    pub(crate) stack_title: Option<&'static str>,
+    pub(crate) do_we_show_title: fn(&Parameters) -> bool,
+    pub(crate) log_title: Option<&'static str>,
+    pub(crate) log_main_title: Option<&'static str>,
+    pub(crate) log_prefix: Option<&'static str>,
+    pub(crate) phase: Option<StepKind>,
 }
 
 impl Default for Gen {
@@ -91,7 +91,7 @@ impl Default for Gen {
 }
 
 /// `compute_show_title do_we_show_title log_title state`
-fn show_title(g: &Gen, state: &State) {
+pub(crate) fn show_title(g: &Gen, state: &State) {
     let parameters = &state.parameters;
     if (g.do_we_show_title)(parameters) {
         if let Some(title) = g.log_title {
@@ -102,11 +102,11 @@ fn show_title(g: &Gen, state: &State) {
     }
 }
 
-type Show<'a> = &'a dyn Fn(&State);
+pub(crate) type Show<'a> = &'a dyn Fn(&State);
 type Dump<'a, T> = &'a dyn Fn(State, &T) -> State;
 
 /// `get_gen ... get compute state`
-fn get_gen<T: Clone>(
+pub(crate) fn get_gen<T: Clone>(
     g: Gen,
     get: impl Fn(&State) -> Option<T>,
     compute: impl FnOnce(Show<'_>, State) -> Result<(State, T), Fatal>,
@@ -463,9 +463,9 @@ fn get_raw_internal_influence_map(state: State) -> Result<(State, Rc<InternalInf
 /// runs `compute_pos_of_rules_and_vars` and `convert_influence_map` (the
 /// `Public_data` views of the map, for the API): KaSa never reads them and
 /// their error logs are overwritten by the `error` taken before them
-/// (export.ml lines 409-454), so they have no observable effect and are
-/// not run here (they cannot raise either: every flattened id they
-/// convert is below `nrules + nvars`).
+/// (export.ml lines 409-454), so they have no observable effect on KaSa
+/// and are only run for the API views (`export_api::api_views`, Phase 8d:
+/// they fill the caches the API reads).
 fn compute_intermediary_internal_influence_map(
     show: Show<'_>,
     state: State,
@@ -475,6 +475,13 @@ fn compute_intermediary_internal_influence_map(
     let (state, raw) = get_raw_internal_influence_map(state)?;
     let parameters = state.parameters.clone();
     let error = state.errors.clone();
+    // the API views (Phase 8d): computed for their caches only, their
+    // errors are dropped (`error` was read before)
+    let state = if crate::export_api::api_views() {
+        crate::export_api::compute_pos_of_rules_and_vars(&|_: &State| (), state)?.0
+    } else {
+        state
+    };
     show(&state);
     let (error, wake_up_map) =
         algebraic_construction::filter_influence(&parameters, error, &handler, &compil, &raw.1, true);
@@ -482,6 +489,13 @@ fn compute_intermediary_internal_influence_map(
         algebraic_construction::filter_influence(&parameters, error, &handler, &compil, &raw.2, false);
     let im = Rc::new((raw.0.clone(), wake_up_map, inhibition_map));
     let internal_influence_map = state.internal_influence_map.add(AccuracyLevel::Medium, im.clone());
+    let state = if crate::export_api::api_views() {
+        let state = State { internal_influence_map: internal_influence_map.clone(), ..state };
+        let (state, output) = crate::export_api::convert_influence_map(state, &im)?;
+        State { influence_map: state.influence_map.add(AccuracyLevel::Medium, output), ..state }
+    } else {
+        state
+    };
     let trace = get_trace(&parameters) || PRINT_QUARKS_TRACE;
     let error = if trace { print_quarks::print_wake_up_map(&parameters, error, &handler, &compil, &im.1) } else { error };
     let error = if trace { print_quarks::print_inhibition_map(&parameters, error, &handler, &compil, &im.2) } else { error };
@@ -552,6 +566,16 @@ fn compute_high_res_internal_influence_map(
     );
     let im = Rc::new((medium.0.clone(), wake_up_map, inhibition_map));
     let internal_influence_map = state.internal_influence_map.add(AccuracyLevel::High, im.clone());
+    // the API view (Phase 8d): its conversion errors are kept
+    let (state, error) = if crate::export_api::api_views() {
+        let state = State { errors: error, internal_influence_map: internal_influence_map.clone(), ..state };
+        let (state, output) = crate::export_api::convert_influence_map(state, &im)?;
+        let state = State { influence_map: state.influence_map.add(AccuracyLevel::High, output), ..state };
+        let error = state.errors.clone();
+        (state, error)
+    } else {
+        (state, error)
+    };
     let trace = get_trace(&parameters) || PRINT_QUARKS_TRACE;
     let error = if trace { print_quarks::print_wake_up_map(&parameters, error, &handler, &compil, &im.1) } else { error };
     let error = if trace { print_quarks::print_inhibition_map(&parameters, error, &handler, &compil, &im.2) } else { error };
@@ -645,7 +669,7 @@ pub fn get_ode_flow(state: State) -> Result<(State, Rc<OdeFrag>), Fatal> {
 /// `Remanent_state.reachability_state`
 pub type ReachabilityResult = Rc<std::cell::RefCell<kappa_reachability::analyzer::Analyzer>>;
 
-fn get_reachability_result(state: &State) -> Option<ReachabilityResult> {
+pub(crate) fn get_reachability_result(state: &State) -> Option<ReachabilityResult> {
     state
         .reachability_state
         .as_ref()
@@ -653,7 +677,7 @@ fn get_reachability_result(state: &State) -> Option<ReachabilityResult> {
 }
 
 /// `compute_reachability_result show_title state`
-fn compute_reachability_result(show: Show<'_>, state: State) -> Result<(State, ReachabilityResult), Fatal> {
+pub(crate) fn compute_reachability_result(show: Show<'_>, state: State) -> Result<(State, ReachabilityResult), Fatal> {
     let (state, c_compil) = get_c_compilation(state)?;
     let (state, handler) = get_handler(state)?;
     show(&state);
@@ -663,7 +687,8 @@ fn compute_reachability_result(show: Show<'_>, state: State) -> Result<(State, R
     let error = state.errors.clone();
     let inits = match kappa_reachability::domain_selection::select_domain(&parameters) {
         Ok(l) => l,
-        Err(what) => return Err(Fatal::Unported(what)),
+        // every domain is ported: `select_domain` cannot refuse
+        Err(what) => return Err(Fatal::Text(format!("KaSa (Rust): unknown domain {what}"))),
     };
     let (error, log_info, mut analyzer) =
         kappa_reachability::analyzer::main(&parameters, log_info, error, bdu_handler.clone(), c_compil, handler, &inits);

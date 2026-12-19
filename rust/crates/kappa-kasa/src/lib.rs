@@ -20,13 +20,17 @@
 )]
 
 pub mod backend;
+pub mod counting_enumerating_species;
 pub mod flow;
 pub mod frontend;
 pub mod influence_map;
 pub mod polymer_detection;
 pub mod public_data;
+pub mod public_data_json;
 pub mod reachability_analysis;
 pub mod remanent_state;
+pub mod remanent_state_json;
+pub mod sanity_test;
 pub mod site_graphs;
 
 use kappa_params::exn::Exn;

@@ -985,6 +985,16 @@ pub fn get_do_scc(p: &Parameters) -> bool {
     p.marshalisable_parameters.do_scc
 }
 
+/// `get_compute_symmetries`
+pub fn get_compute_symmetries(p: &Parameters) -> bool {
+    p.marshalisable_parameters.do_symmetries_analysis
+}
+
+/// `get_rate_convention`
+pub fn get_rate_convention(p: &Parameters) -> crate::remanent_parameters_sig::RateConvention {
+    p.marshalisable_parameters.rate_convention
+}
+
 /// the reachability parameters the options give (Phase 8c: lets KaSa
 /// decide which domains are selected before the parameters are built)
 pub fn reachability_parameters_of_config(c: &Config) -> ReachabilityParameters {

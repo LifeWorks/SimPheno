@@ -8,6 +8,10 @@ differential or unit test pins each one. Do not fix them piecemeal during
 the rewrite: a fix changes results versus the OCaml oracle and breaks the
 lockstep/golden comparisons that tell us the port is correct.
 
+## GitHub issues
+
+Every entry below has a GitHub issue in LifeWorks/SimPheno (label `upstream-bug` plus a severity label), created 2026-12-19 with the cause and a detailed fix plan; the mapping from UB id to issue is in `UPSTREAM_ISSUES.tsv`. Several issues correct their entry here (drifted line numbers, incomplete fixes, severity); read the issue before fixing a bug. Close the issue in the commit that fixes it.
+
 ## How to fix (after the rewrite)
 
 For each bug, in its own commit:
@@ -153,6 +157,13 @@ input, a latent bug, or a performance issue.
 | UB-132 | Cosmetic | `Parallel_bonds.can_we_prove_this_is_not_the_first_application` | Returns true on the first application (name/comments inverted; behaviour correct) |
 | UB-133 | Low (latent) | `Views_domain.smash_map` | Errors checked against a stale error log: logged errors dropped, one warning per mvbdu |
 | UB-134 | Low (latent) | `Views_domain` precondition refinements | `aux` closes over the refinement's error: errors logged before a `Located` recursion are dropped |
+| UB-135 | Low | `Affine_combinations.minus` (symmetries) | A term only in the second operand keeps its coefficient: `a - b` adds `b`'s atoms instead of subtracting them |
+| UB-136 | Low (efficiency, trace) | `LKappa_group_action.check_orbit` (symmetries) | The rules of a checked orbit are set back to `to_be_checked = true` (instead of false): each rule of an orbit checks it again |
+| UB-137 | Cosmetic | `Kade_backend.Utils.print_binding_type_symbol` (symmetries) | A binding type `s.A` is printed with the agent printer applied to the site id (`pr_type p`, not `pr_type a`) |
+| UB-138 | Low (latent) | `Remanent_state.to_json` | `add_scc_map` gets the title and the label swapped: a non-empty scc map makes `to_json` raise `Type_error` |
+| UB-139 | Low | `Int_inf.bi_n_n_plus_1_divided_by_2` | `big_two` is `Big_int.unit_big_int` (1): computes n(n+1), not n(n+1)/2 |
+| UB-140 | Low (crash on huge species) | `List_util.smart_map` in `Instantiation.subst_map_agent_in_event` (via `Pattern_compiler.connected_components_of_mixture`) | Non-tail recursion over the tests of a species: `KaSa --compute-symmetries` on big_1 dies with `Stack_overflow` (8 MB stack); emulated by DV-4 |
+| UB-141 | Medium | KaSa `--counters-accuracy` | The documented spelling `octagons` (and `Octagons`) silently selects the `Mi` counters domain, not octagons |
 
 ---
 
@@ -1310,6 +1321,49 @@ input, a latent bug, or a performance issue.
 - **Rust:** reproduced (`views_domain::enable_aux` / `reach_aux` keep the captured error).
 - **Fix:** pass the current error to `aux`.
 
+## UB-135: `Affine_combinations.minus` adds the terms of its second operand that the first one lacks (Low)
+
+- **Symptom:** `apply_2 op aff1 aff2` merges the linear parts with `monadic_fold2`; a key present only in `aff2` is added with `aff2`'s coefficient as is, `op` is not applied (`fun _ err k a map -> err, add k a map`). For `sum` that is right; for `minus` the term gets the wrong sign: `linearise ('k' - |A()|)` is `k + |A()|`. Used by the symmetries to compare the rates of the rules of an orbit (`check_orbit`): two rates `x - y` and `x + y` are taken as equal.
+- **OCaml:** core/symmetries/affine_combinations.ml lines 60-75 (`apply_2`), 78 (`minus`).
+- **Rust:** reproduced (`kappa_symmetries::affine_combinations::apply_2`).
+- **Fix:** add `op zero a` for the keys only in `aff2`.
+
+## UB-136: the symmetry orbits are checked again from each of their rules (Low, efficiency and trace)
+
+- **Symptom:** after visiting the orbit of a rule, `check_orbit` resets the counters of the rules met and sets `to_be_checked.(i) <- true`; its interface says that `false` marks a rule already in a visited orbit, so the orbit is visited again from each of its rules (and from each copy: `cannonic_form_from_syntactic_rules` pairs every rule with every initial species). The results are the same, the `--debugging-mode` trace ("Check an orbit ...") repeats the orbit and the work grows accordingly.
+- **OCaml:** core/symmetries/lKappa_group_action.ml lines 760-766 (and the comments of lKappa_group_action.mli).
+- **Rust:** reproduced (`kappa_symmetries::lkappa_group_action::check_orbit`).
+- **Fix:** `to_be_checked.(i) <- false`.
+
+## UB-137: KaDE's printers print the agent of a binding type from the site id (Cosmetic)
+
+- **Symptom:** `print_binding_type_symbol symbol_table pr_port pr_type p f a` prints `pr_port a p`, the separator, then `pr_type p`: the agent type printed is the one whose id is the site number. Reached by the KaDE backends (`Kade_backend.LKappa`, `Ast.print_link`) on `LNK_TYPE` links.
+- **OCaml:** core/symmetries/kade_backend.ml lines 14-19.
+- **Rust:** reproduced (`kappa_symmetries::kade_backend::utils::print_binding_type_symbol`).
+- **Fix:** `pr_type a`.
+
+## UB-138: `Remanent_state.to_json` raises when the state holds an scc decomposition (Low, latent)
+
+- **Symptom:** `to_json` calls `add_scc_map get_scc_decomposition scc_contact_map scc_contact_maps Public_data.scc_to_json` but `add_scc_map` takes `get title label to_json`: the label is "scc contact maps", which never matches the "contact map scc" field written by `scc_to_json`, so the first scc entry raises `Type_error ("Not a correct `scc contact map`: ...", _)`. No OCaml main calls `to_json` on a state with polymers (`KaSa_json` does not compute them, the agent never calls `to_json`).
+- **OCaml:** core/KaSa_rep/remanent_state/remanent_state.ml lines 384-397.
+- **Rust:** reproduced (`kappa_kasa::remanent_state_json::to_json` returns the error).
+- **Fix:** swap the two labels in `add_scc_map_to_json`.
+
+## UB-139: `Int_inf.bi_n_n_plus_1_divided_by_2` does not divide by two (Low)
+
+- **Symptom:** `big_two` is `Big_int.unit_big_int`, i.e. 1: every n is "even" and the result is n(n+1). The counting engine uses it for the number of symmetric species (`square`); the sanity test's expected counts (41, +oo) were recorded with it.
+- **OCaml:** core/KaSa_rep/counting_enumerating_species/int_inf.ml (`big_two`, `bi_n_n_plus_1_divided_by_2`).
+- **Rust:** reproduced (`counting_enumerating_species::int_inf`).
+- **Fix:** `big_two = Big_int.big_int_of_int 2`.
+
+## UB-140: `List_util.smart_map` overflows the stack on the tests of a huge species (Low, crash)
+
+- **Symptom:** `KaSa examples/large/big/big_1.ka -syntax 3 --compute-symmetries` (one %init of a single 50 000-agent DNA species) dies after ~490-550 s / 2.1 GB with `Fatal error: exception Stack overflow`, exit 2 (OCaml 4.14.2, `ulimit -s 8192`, the hard limit on the cluster nodes; jobs 315322, 315340, 315357). `Symmetry_interface.species_of_initial_state_env` turns each initial species into a pattern; `Pattern_compiler.connected_components_of_mixture` then renames the pattern's event with `Instantiation.subst_map_agent_in_event`, whose `List_util.smart_map (List_util.smart_map (subst_map_agent_in_test f)) e.tests` is not tail recursive: one stack frame per test of the species (hundreds of thousands here).
+- **Backtrace** (OCAMLRUNPARAM=b, job 315340): `List_util.smart_map` (list_util.ml:52, repeated) <- `List_util.smart_map` (list_util.ml:53) <- `Instantiation.subst_map_agent_in_event` (instantiation.ml:459) <- `Pattern_compiler.connected_components_of_mixture.aux` (pattern_compiler.ml:684) <- `List_util.fold_right_map` (list_util.ml:143) <- `Pattern_compiler.connected_components_sum_of_ambiguous_mixture` (pattern_compiler.ml:734) <- `Pattern_decompiler.patterns_of_mixture` (pattern_decompiler.ml:69, 66) <- `Symmetry_interface.connected_components_of_mixture_sigs` (symmetry_interface.ml:183) <- `Symmetry_interface.species_of_initial_state_env` (symmetry_interface.ml:620, 616) <- `Export.compute_symmetries` (export.ml:2024) <- `Export.output_symmetries` (export.ml:2049) <- `KaSa.main` (KaSa.ml:149).
+- **OCaml:** core/dataStructures/list_util.ml `smart_map`; core/term/instantiation.ml `subst_map_agent_in_event` (also `subst_map2_agent_in_event`, and the other `smart_map` users such as core/cflow/kappa_instantiation.ml and pattern_compiler.ml 674-683, which have the same depth limit on long lists).
+- **Rust:** the Rust maps are iterative; DV-4 reproduces the crash in this call context with a calibrated depth limit (`kappa_terms::instantiation::with_smart_map_depth_limit`, set by `kasa::export_sym::compute_symmetries`).
+- **Fix (after the rewrite):** make `smart_map` tail recursive (e.g. a reversed accumulator that keeps the physical-equality sharing check, or `List.map` from OCaml >= 5.1, which is tail-recursive modulo cons) or traverse the tests iteratively; then drop DV-4.
+
 ### Not bugs (recorded so they are not "fixed" by mistake)
 
 - `SetMap.Map.join` only rebalances the root, so `split`/`update`/`diff`/`map2`
@@ -1320,3 +1374,13 @@ input, a latent bug, or a performance issue.
   `compil_of_json ∘ compil_to_json = id` is false for files with several
   `%guard_param` lines in ascending order. The data is preserved.
 - OCaml 4.14 `nan` has bit pattern `0x7FF0000000000001`.
+
+## UB-141: `--counters-accuracy octagons` silently selects the Mi domain (Medium)
+
+- **OCaml:** `core/parameters/get_option.ml` lines 162–197 (the `--counters-accuracy` Superarg `Choice`: keys `non-relational`, `octagons`, `mi`, plus aliases including `Octagons`); `core/parameters/remanent_parameters.ml` lines 297–305 (string to `counter_domain`).
+- **Symptom:** `KaSa --counters-accuracy octagons`, the spelling the help shows, runs the `Mi` domain, so its output equals `--counters-accuracy mi`. Only `oct`, `octo` and `octagon` (any case) select octagons. No warning.
+- **Cause:** Superarg accepts `octagons` and stores the raw string. The mapping matches `"octagon" | "oct" | "octo"` after `Tools.lowercase`, and its catch-all `_ -> Mi` takes `"octagons"`.
+- **Fix:** add `"octagons"` to the octagon case and replace the catch-all with explicit cases for every accepted key, so that a new alias cannot fall through silently. Add a test that maps every key and alias.
+- **Rust:** reproduced in `rust/crates/kappa-params/src/remanent_parameters.rs` (the `counter_domain` match, around line 278).
+- **Testing note:** the reachability oracle set `--counters-accuracy octagons` therefore compared `Mi`. An option set `--counters-accuracy octo` was added to `dev/oracle/kasa_reachability_oracle.sh` (2026-12-19) so that the octagon counters domain is compared end to end; kafuzz already draws `oct`/`octo`/`octagon` at random.
+

@@ -10,6 +10,7 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 | DV-1 | `-make-sim` / `-load-sim` | Rust writes its own blob format instead of OCaml `Marshal` | user, 2026-12-09 |
 | DV-2 | `--version` and version strings (KaSim, KaSimAgent; extended to every ported tool: KaSa, KaStor, KaDE, agents) | prints the Rust build's version string, not the OCaml build's | user, 2026-12-10; extended to all tools 2026-12-16 |
 | DV-3 | mvbdu stack overflow depth (KaSa; UB-116) | Rust raises `Stack_overflow` at a fixed recursion depth of 100 000 (`MAX_DEPTH`, 1 GiB main stack), not at OCaml's stack limit | user, 2026-12-18 |
+| DV-4 | `List_util.smart_map` stack overflow on huge species (KaSa `--compute-symmetries`; UB-140) | Rust raises `Stack_overflow` when the depth of the tests map passes 174 534, OCaml's measured limit at `ulimit -s 8192`, not at the real stack limit | user, 2026-12-18 |
 
 ## DV-1: simulation blobs (`-make-sim` / `-load-sim`)
 
@@ -70,4 +71,20 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 **Where output can differ.** Only for an mvbdu whose recursion is finite but deeper than one implementation's limit and shallower than the other's: one side then reports `Stack_overflow` and the other finishes. Endless recursion (the UB-116 case) gives the same error on both sides. No real or fuzzed model has come close to this depth.
 
 **Decision.** Accepted by the user on 2026-12-18 as an approximation. Revisit when UB-116 is fixed after the rewrite, since the fix removes the endless recursion.
+
+## DV-4: `List_util.smart_map` stack overflow on huge species (KaSa `--compute-symmetries`, UB-140)
+
+**What OCaml does.** With `--compute-symmetries`, KaSa turns each initial species into a pattern (`Symmetry_interface.species_of_initial_state_env` -> `Pattern_decompiler.patterns_of_mixture` -> `Pattern_compiler.connected_components_of_mixture`), and renames its event with `Instantiation.subst_map_agent_in_event`. That uses `List_util.smart_map (List_util.smart_map ...)` over the tests, which is not tail recursive (UB-140). On a species with hundreds of thousands of tests, such as the 50 000-agent DNA molecule of `examples/large/big/big_1.ka`, the 8 MB native stack runs out and KaSa dies with `Fatal error: exception Stack overflow` (exit 2). Everything printed before that, such as the parser and compiler log lines, stays printed. The depth at which this happens depends on the stack limit, the frame sizes and the stack already in use, so it cannot be reproduced call for call.
+
+**What Rust does.** The Rust maps are iterative. In this one call context only (`kasa::export_sym::compute_symmetries` wraps `species_of_initial_state_env` in `kappa_terms::instantiation::with_smart_map_depth_limit`), `subst_map_agent_in_event` computes the depth the OCaml recursion would reach: the maximum over the tests lists of (position from the head + 1 + list length). When that depth exceeds `DV4_SMART_MAP_DEPTH = 174 534`, Rust raises the same `Stack_overflow` at the same point. The other fields of the event are mapped first, as OCaml evaluates them first. KaSim, KaStor and every other caller of `subst_map_agent_in_event` are unchanged and have no limit.
+
+**Calibration** (OCaml 4.14.2 KaSa, `ulimit -s 8192`, the hard limit on the cluster nodes, under PBS). The test models were big_1-shaped single-species DNA ladders (`runs/8/d-C/dv4/gen.py A NB`: A DNA agents, plus NB `B(x)` agents bound to `pol` sites, each adding one test). Jobs:
+- 315378 and 315419: coarse grid, A from 100 to 50 000. Every size up to 9 950 finished; 9 975 and 10 000 overflowed.
+- 315427: odd A from 9 941 to 9 985, three repetitions each. Up to 9 973 finished, 9 975 and above overflowed, with no run-to-run jitter.
+- 315428: A = 9 973 with NB from 0 to 30, three repetitions each. NB ≤ 3 finished, NB ≥ 4 overflowed, in every repetition.
+- 315430: an instrumented Rust build measured the depths: 174 534 at (9 973, 3) and 174 535 at (9 973, 4), so the limit is 174 534 (about 48 bytes of stack per level). big_1's depth is 875 003, which Rust reaches after 226 s; OCaml takes about 490 s to reach the same point.
+
+**Where output can differ.** For a species whose depth lies within a few hundred levels of 174 534, OCaml's result depends on its environment. A larger environment or argument list leaves less stack and moves OCaml's boundary down, while Rust's limit is fixed; in job 315438, 64 KiB of extra environment made OCaml overflow already at (9 973, 1). Other OCaml stack limits (`ulimit -s` other than 8 MB) move the boundary, and so do other OCaml call contexts that hit the same `smart_map`, such as KaDE `--with-symmetries` (Phase 9 will calibrate its own context). Every model far from the boundary gives the same result on both sides: big_1 overflows on both, and all integration, example and fuzz models finish on both. Jobs 315438 and 315480 compared OCaml and Rust KaSa byte for byte on big_1 and on the ladders (2 001, 0), (9 973, 3), (9 973, 4) and (9 975, 0), with the default analyses and with the symmetry option sets: all cases were identical, including the boundary pair, where (9 973, 3) finishes and (9 973, 4) overflows on both sides. OCaml KaSim and Rust KaSim compile big_1 and (9 975, 0) without overflowing (job 315438): KaSim never builds a pattern from a whole initial species, so it does not reach this path.
+
+**Decision.** User, 2026-12-18: emulate with a calibrated limit. Revisit when UB-140 is fixed after the rewrite; the fix removes the overflow and this deviation.
 

@@ -127,3 +127,27 @@
  (libraries num yojson str kappa_staticanalyses kappa_kasa_frontend kappa_kasa_export kappa_kasa_backend kappa_kasa_site_graphs kappa_site_graphs)
  (flags
   (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_logging -open Kappa_errors -open Kappa_parameters -open Kappa_reachability -open Kappa_staticanalyses -open Kappa_kasa_frontend -open Kappa_kasa_export -open Kappa_kasa_type_interface -open Kappa_kasa_remanent_state -open Kappa_kasa_backend -open Kappa_kasa_site_graphs -open Kappa_kasa_kastor_toolset)))
+
+; Phase 8d (fork J): KaSa_json (core/KaSa_rep/main/KaSa_json.ml, copied).
+(executable
+ (name oracle_kasa_json)
+ (modules oracle_kasa_json)
+ (libraries num yojson str kappa_staticanalyses kappa_kasa_frontend kappa_kasa_export kappa_kasa_backend kappa_kasa_site_graphs kappa_site_graphs)
+ (flags
+  (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_logging -open Kappa_errors -open Kappa_parameters -open Kappa_reachability -open Kappa_staticanalyses -open Kappa_kasa_frontend -open Kappa_kasa_export -open Kappa_kasa_type_interface -open Kappa_kasa_remanent_state -open Kappa_kasa_backend -open Kappa_kasa_site_graphs -open Kappa_kasa_kastor_toolset)))
+
+; Phase 8d (fork J): a model's AST as JSON (KaSaAgent INIT requests).
+(executable
+ (name oracle_kasa_ast)
+ (modules oracle_kasa_ast)
+ (libraries yojson kappa_cli kappa_grammar)
+ (flags
+  (:standard -w @a-70 -open Kappa_grammar -open Kappa_cli)))
+
+; Phase 8d (fork S): core/symmetries (oracle_kasa_symmetries.ml header).
+(executable
+ (name oracle_kasa_symmetries)
+ (modules oracle_kasa_symmetries)
+ (libraries unix yojson kappa-library.generic kappa-library.mixtures kappa-library.terms kappa-library.runtime kappa_cli kappa_grammar kappa_logging kappa_parameters kappa_errors kappa_symmetries)
+ (flags
+  (:standard -w @a-4-40-42-70 -open Kappa_data_structures -open Kappa_site_graphs -open Kappa_terms -open Kappa_runtime -open Kappa_cli -open Kappa_grammar -open Kappa_logging -open Kappa_parameters -open Kappa_errors -open Kappa_symmetries)))

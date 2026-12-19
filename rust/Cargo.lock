@@ -267,6 +267,7 @@ dependencies = [
  "kappa-logging",
  "kappa-mvbdu",
  "kappa-params",
+ "kappa-sitegraph",
  "kappa-terms",
  "kappa-toolset",
  "ocaml-compat",
@@ -367,6 +368,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "kappa-symmetries"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-sitegraph",
+ "kappa-terms",
+ "kasim",
+ "ocaml-compat",
+ "oracle-client",
+ "serde_json",
+]
+
+[[package]]
 name = "kappa-terms"
 version = "0.1.0"
 dependencies = [
@@ -414,7 +431,11 @@ dependencies = [
  "kappa-params",
  "kappa-reachability",
  "kappa-sim",
+ "kappa-sitegraph",
+ "kappa-symmetries",
+ "kappa-terms",
  "kappa-toolset",
+ "kasim",
  "libc",
  "mimalloc",
  "ocaml-compat",

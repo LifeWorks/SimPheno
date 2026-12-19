@@ -67,6 +67,23 @@ pub struct State {
     pub separating_transitions: Option<crate::public_data::SeparatingTransitions>,
     pub transition_system_length: Option<Vec<i64>>,
     pub scc_decomposition: AccuracyMap<AccuracyMap<crate::public_data::Scc>>,
+    // Phase 8d (the API views: `Export_to_json`, `Kasa_mpi`)
+    /// `contact_map`: the public contact maps
+    pub contact_map: AccuracyMap<crate::public_data_json::ContactMap>,
+    /// `influence_map`: the public influence maps
+    pub influence_map: AccuracyMap<crate::public_data::InfluenceMap>,
+    pub bidirectional_influence_map: AccuracyMap<std::rc::Rc<BidirectionalInfluenceMap>>,
+    pub pos_of_rules_and_vars: Option<crate::public_data_json::PosOfRulesAndVars>,
+    // Phase 8d (the symmetries, fork S)
+    /// `env`: the KaSim compilation of the model (`Model.t option option`)
+    pub env: Option<Option<std::rc::Rc<kappa_terms::model::Model>>>,
+    /// `contact_map_int` (`Contact_map.t option option`)
+    pub contact_map_int: Option<Option<std::rc::Rc<kappa_terms::contact_map::ContactMap>>>,
+    /// `init_state`: the initial states of the KaSim compilation
+    pub init_state: Option<std::rc::Rc<Vec<kappa_grammar::eval::Init>>>,
+    /// `symmetric_sites` (a `kappa_symmetries::symmetries::SymmetriesT`
+    /// option, per accuracy)
+    pub symmetric_sites: AccuracyMap<Option<std::rc::Rc<dyn std::any::Any>>>,
 }
 
 /// `create_state ?errors parameters init` (the mvbdu handler is created
@@ -104,6 +121,14 @@ pub fn create_state(errors: Option<Errors>, parameters: Parameters, init: Init) 
         separating_transitions: None,
         transition_system_length: None,
         scc_decomposition: AccuracyMap::empty(),
+        contact_map: AccuracyMap::empty(),
+        influence_map: AccuracyMap::empty(),
+        bidirectional_influence_map: AccuracyMap::empty(),
+        pos_of_rules_and_vars: None,
+        env: None,
+        contact_map_int: None,
+        init_state: None,
+        symmetric_sites: AccuracyMap::empty(),
     }
 }
 

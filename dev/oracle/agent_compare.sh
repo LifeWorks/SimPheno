@@ -19,6 +19,8 @@
 #    (malformed.py, with 400 random mutants);
 # 6. structural mutants of the corpus ASTs (astfuzz.py: 2000 random,
 #    2000 with two broken siblings; env JOBS: parallel runs, default 8).
+# env RUST_KASA_AGENT=1 puts the Rust KaSaAgent next to every
+# KappaSwitchman (kappy's static analyses then run on it).
 set -u
 O=$(cd "$1" && pwd); R=$(cd "$2" && pwd); OUT=$3; NFUZZ=${4:-300}
 PY=${PYTHON:-python3}
@@ -29,6 +31,8 @@ OEXE=$(readlink -f "$O/KaSimAgent")
 mk_bin() { # dir agent
   mkdir -p "$1"; cp -f "$(readlink -f "$O/KappaSwitchman")" "$1/KappaSwitchman"
   for x in KaMoHa KaSaAgent KaStor; do ln -sfn "$(readlink -f "$O/$x")" "$1/$x"; done
+  # env RUST_KASA_AGENT=1: the Rust KaSaAgent in every bin dir (Phase 8d)
+  if [ -n "${RUST_KASA_AGENT:-}" ]; then ln -sfn "$(readlink -f "$R/KaSaAgent")" "$1/KaSaAgent"; fi
   ln -sfn "$2" "$1/KaSimAgent"
 }
 mk_bin "$OUT/kbin-ocaml/bin" "$OEXE"

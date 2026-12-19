@@ -412,6 +412,7 @@ fn make_instantiation(
     place: Place,
     links: &Map<i64, Test<Place>>,
     event: Event<Place>,
+    cur_rev: &mut Vec<Test<Place>>,
     ref_ports: &[RaPort],
     is_erased: bool,
     syntax: &Option<(Vec<RaPort>, Vec<RuleInternal>)>,
@@ -426,11 +427,15 @@ fn make_instantiation(
         }
         Some((ports, ints)) => {
             let mut e = event;
+            // the head of `e.tests` (the tests of the CC being built) is
+            // kept out of `e.tests`, reversed, in `cur_rev` by
+            // `add_agents_in_cc`: pushing = OCaml's cons, linear on big
+            // species instead of quadratic `insert(0, _)`
             if e.tests.is_empty() {
                 return Err(pc_assert(322, 12));
             }
-            let mut tests = e.tests.remove(0);
-            tests.insert(0, Test::IsHere(place));
+            let tests = cur_rev;
+            tests.push(Test::IsHere(place));
             if is_erased {
                 e.actions.insert(0, Action::Remove(place));
             }
@@ -440,12 +445,12 @@ fn make_instantiation(
                     RuleInternal::IAny | RuleInternal::IAnyErased => {}
                     RuleInternal::IAnyChanged(j) => e.actions.insert(0, Action::ModInternal((place, site_id), j)),
                     RuleInternal::IValChanged(i, j) => {
-                        tests.insert(0, Test::HasInternal((place, site_id), i));
+                        tests.push(Test::HasInternal((place, site_id), i));
                         if i != j {
                             e.actions.insert(0, Action::ModInternal((place, site_id), j));
                         }
                     }
-                    RuleInternal::IValErased(i) => tests.insert(0, Test::HasInternal((place, site_id), i)),
+                    RuleInternal::IValErased(i) => tests.push(Test::HasInternal((place, site_id), i)),
                 }
                 let s = *s;
                 match l {
@@ -458,29 +463,28 @@ fn make_instantiation(
                         add_side_site(&mut e.side_effects_src, BindingState::Any, place, site_id, s);
                     }
                     L::LnkFree => {
-                        tests.insert(0, Test::IsFree((place, site_id)));
+                        tests.push(Test::IsFree((place, site_id)));
                         add_instantiation_free(&mut e.actions, place, site_id, s);
                     }
                     L::LnkSome => {
-                        tests.insert(0, Test::IsBound((place, site_id)));
+                        tests.push(Test::IsBound((place, site_id)));
                         add_instantiation_free(&mut e.actions, place, site_id, s);
                         add_side_site(&mut e.side_effects_src, BindingState::Bound, place, site_id, s);
                     }
                     L::LnkType(b, a) => {
-                        tests.insert(0, Test::HasBindingType((place, site_id), (*a, *b)));
+                        tests.push(Test::HasBindingType((place, site_id), (*a, *b)));
                         add_instantiation_free(&mut e.actions, place, site_id, s);
                         add_side_site(&mut e.side_effects_src, BindingState::BoundType((*a, *b)), place, site_id, s);
                     }
                     L::LnkValue(i, _) => {
                         if let Some(x) = links.find_option(i).copied() {
-                            tests.insert(0, x);
+                            tests.push(x);
                             links = links.remove(i);
                         }
                         add_instantiation_free(&mut e.actions, place, site_id, s);
                     }
                 }
             }
-            e.tests.insert(0, tests);
             Ok(e)
         }
     }
@@ -506,10 +510,24 @@ fn add_agents_in_cc(
 ) -> KResult<CcBuild> {
     let mut r_l: Map<i64, (usize, usize, usize)> = Map::empty(); // link -> (node id, node type, site)
     let (mut transf, mut l_t, mut event, mut re, mut acc) = (transf, links_transf, event, remains, todo);
+    // the head of event.tests, reversed (see make_instantiation); a
+    // placeholder stays at index 0 so that `e.tests` is not empty
+    let mut cur_rev: Vec<Test<Place>> = match event.tests.first_mut() {
+        Some(h) => {
+            let mut v = std::mem::take(h);
+            v.reverse();
+            v
+        }
+        None => Vec::new(),
+    };
     loop {
         if acc.is_empty() {
             if let Some((key, _)) = r_l.root() {
                 return Err(link_occurence_failure(*key, &Loc::dummy()));
+            }
+            if let Some(h) = event.tests.first_mut() {
+                cur_rev.reverse();
+                *h = cur_rev;
             }
             return Ok(CcBuild { wk, transf, links_transf: l_t, event, remains: re });
         }
@@ -593,8 +611,9 @@ fn add_agents_in_cc(
                         } else {
                             r_l = r_l.add(i, (node.0, node.1, site_id));
                             (transf, l_t) = define_positive_transformation(transf, l_t, place, site_id, s);
+                            // moved, not cloned (`re` is replaced or the build fails)
                             let (yes, no): (Vec<RuleAgent>, Vec<RuleAgent>) =
-                                re.iter().cloned().partition(|x| is_linked_on(i, x));
+                                std::mem::take(&mut re).into_iter().partition(|x| is_linked_on(i, x));
                             match yes.len() {
                                 0 => {
                                     if acc.iter().filter(|x| is_linked_on(i, x)).count() == 1 {
@@ -605,7 +624,8 @@ fn add_agents_in_cc(
                                 }
                                 1 if no_other(&acc) => {
                                     re = no;
-                                    acc.insert(0, yes[0].clone());
+                                    acc.extend(yes);
+                                    acc.rotate_right(1);
                                 }
                                 _ => return Err(link_occurence_failure(i, &pos)),
                             }
@@ -614,7 +634,7 @@ fn add_agents_in_cc(
                 },
             }
         }
-        event = make_instantiation(place, &c_l, event, &ag.ra_ports, ag.ra_erased, &ag.ra_syntax)?;
+        event = make_instantiation(place, &c_l, event, &mut cur_rev, &ag.ra_ports, ag.ra_erased, &ag.ra_syntax)?;
     }
 }
 

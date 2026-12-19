@@ -28,6 +28,7 @@ fn rule(r: &Rule) -> String {
         RuleDirection::ReverseRule => "reverse",
         RuleDirection::DummyRuleDirection => "dummy",
         RuleDirection::Variable => "variable",
+        RuleDirection::BothDirections => "both",
     };
     format!(
         "{}|{}|{}|{}|{}|{}",

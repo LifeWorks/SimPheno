@@ -1228,7 +1228,7 @@ the long link_passing traces: +1% on lp3 3 000, equal on lp3 4 000, and
 +9% to +21% with `--strong` alone on link_passing_strong1 4 000 (1.70 GB
 vs 1.40-1.56 GB, job 311814).
 
-#### Phase 8: KaSa — in progress (started 2026-12-16; 8a, 8b, 8c done)
+#### Phase 8: KaSa — done (2026-12-16 to 2026-12-19; 8a, 8b, 8c, 8d)
 Sub-phases, in the dependency order of `core/KaSa_rep/*/dune` (each keeps
 every earlier gate green). Every KaSa integration kind runs the default
 analyses, and the defaults include the influence map (Direct = Medium,
@@ -1546,3 +1546,13 @@ Coordinator gate run: gates.sh (8c version; 8b copy gates.sh.8b) job
   The remaining gaps (n_phos_sites_10 time, big_1 / n_phos memory) are
   the parser's, identical with the reachability analysis off: deferred to
   after Phase 8 with the shared-AST redesign.
+
+#### Phase 8d: symmetries, JSON, KaSaAgent, counting, sanity test — done (2026-12-19)
+Ported the rest of KaSa: `core/symmetries` in the new crate `kappa-symmetries` (reused by Phase 9), the `--compute-symmetries` glue, `KaSa_json` and the JSON exports (`public_data_json`, `remanent_state_json`, `export_api`), `kasa_mpi` and the `KaSaAgent` binary, `counting_enumerating_species` (arbitrary-precision counts), `type_interface`, and the `sanity_test` (identical to OCaml's). The Rust KaSa refuses nothing any more.
+
+- **New oracles:** `oracle_kasa_symmetries.ml` + `kasa_symmetries_oracle.sh`, `oracle_kasa_json.ml`, `oracle_kasa_ast.ml`, `kasa_agent_compare.sh`; a KaSa mode in `dev/fuzz/kafuzz.py` (random option sets, symmetries included); reachability option set `--counters-accuracy octo` (UB-141: `octagons` selects Mi, so the octagon domain had not been compared end to end before).
+- **My verification, gates.sh 8d (job 315644, 4 h on kevlishvili), all green:** build, `cargo test`, clippy 0; integration 159/159, and 264/264 with the Rust KaSa on all eight KaSa kinds (symmetries included); KaSa CLI 117/117; frontend 1512+12000 and influence 1890+15000 oracle runs, 0 failures; kasa_compare with no analysis off: integration 157, examples 2268 (+4 SKIP), CLI 59, kafuzz 11860 (+140 OCaml-timeout SKIP), 0 DIFF, 0 UNPORTED; reachability oracle, 24 option sets × (integration 157, examples 284, about 2000 kafuzz), 0 DIFF (octo set: 157/284/2000 SAME); mvbdu 12000, numerical 14400 and symmetries 16072 runs, 0 failures; JSON oracle 4461 SAME, 0 DIFF; KaSaAgent 4005 SAME, 0 DIFF; kafuzz KaSa 32735 identical, 0 DIFF; earlier gates (mixed 45/45, lockstep 57, interactive, agents, malformed 540, AST 2000×2) unchanged.
+- **Coordinator runs:** gates 315436 and 315497 green; 1-hour KaSa fuzz 315479: 50993 models, 101166 runs identical, 0 DIFF, 820 SKIP (OCaml timeout 818, OOM 2).
+- **Perf (job 315498, 3 runs, mean time / max RSS, Rust vs OCaml):** symmetries are faster on every model (TGF_21 0.82 vs 1.39 s, fceri_fyn_trimer 1.45 vs 2.42 s, machine 0.50 vs 0.83 s); KaSaAgent is faster on every model (n_phos_sites_10 0.73 vs 2.73 s, fceri_fyn_trimer 6.59 vs 9.31 s). Memory is at or below OCaml except n_phos_sites_9/10 (the parser gap, already deferred) and symmetries-only runs on TGF_21 (25 vs 23 MB) and machine (20 vs 19 MB), within 2 MB.
+- **big_1 with symmetries:** OCaml dies with `Stack overflow` (UB-140); Rust emulates it at a calibrated depth (DV-4, user 2026-12-18) with the same output, 229 s vs 550 s.
+- **Upstream bugs:** UB-135..UB-141. Every UB entry now has a GitHub issue (LifeWorks/SimPheno #1–#126; mapping in `docs/rust-rewrite/UPSTREAM_ISSUES.tsv`; user request 2026-12-19).

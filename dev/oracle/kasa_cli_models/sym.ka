@@ -1,0 +1,14 @@
+%agent: A(x{u p}[a.B] y{u p}[a.B] z{u p})
+%agent: B(a[x.A y.A])
+%var: 'k' 2
+A(x{u/p}) @ 'k'
+A(y{u/p}) @ 'k'
+A(x{p/u}) @ 1
+A(y{p/u}) @ 1
+A(x[./1]), B(a[./1]) @ 0.1
+A(y[./1]), B(a[./1]) @ 0.1
+A(z{u/p}) @ |A(x{p})|
+%init: 100 A(x{u} y{u} z{u})
+%init: 50 B()
+%obs: 'Ax' |A(x{p})|
+%obs: 'Ay' |A(y{p})|

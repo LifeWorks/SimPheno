@@ -10,8 +10,17 @@ name = "KaSa"
 path = "src/main.rs"
 
 [[bin]]
+name = "KaSaAgent"
+path = "src/agent_main.rs"
+
+[[bin]]
 name = "kasa-reachability-oracle"
 path = "src/oracle_main.rs"
+test = false
+
+[[bin]]
+name = "kasa-json-oracle"
+path = "src/json_oracle_main.rs"
 test = false
 
 [lib]
@@ -25,11 +34,15 @@ kappa-grammar = { path = "../kappa-grammar" }
 kappa-logging = { path = "../kappa-logging" }
 kappa-params = { path = "../kappa-params" }
 kappa-kasa = { path = "../kappa-kasa" }
+kappa-sitegraph = { path = "../kappa-sitegraph" }
 kappa-mvbdu = { path = "../kappa-mvbdu" }
 kappa-numerical = { path = "../kappa-numerical" }
 kappa-reachability = { path = "../kappa-reachability" }
+kappa-symmetries = { path = "../kappa-symmetries" }
+kappa-terms = { path = "../kappa-terms" }
 kappa-toolset = { path = "../kappa-toolset" }
 kappa-sim = { path = "../kappa-sim" }
+kasim = { path = "../kasim" }
 ocaml-compat = { path = "../ocaml-compat" }
 
 [lints]
