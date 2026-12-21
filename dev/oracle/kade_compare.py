@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+"""Whole-binary comparison of two KaDE binaries (Phase 9).
+
+    python3 -I dev/oracle/kade_compare.py --out DIR [--ocaml BIN] [--rust BIN]
+        [--jobs N] [--timeout S] [--sources integration,examples,cli,fuzz]
+        [--models FILE]... [--fuzz SEED0:N] [--option-sets NAMES]
+        [--backends NAMES] [--matrix full|diag] [--mem-gb G]
+
+Each case runs both binaries in fresh, separate working directories and
+compares the exit code, stdout, stderr and every file the run leaves
+behind (paths and bytes). Masked on both sides: the version in
+"KaDE (VERSION)" (DV-2: the two builds may describe different git
+states) and the time of --print-efficiency's "CPU time: T s.".
+
+Case sources (--sources, default all four):
+  integration  every "${KAPPABIN}"KaDE command of tests/integration/*/*/README
+               (the kade and symmetries kinds), each run alone in a copy of
+               its test directory (symlinks; an empty output/ directory)
+  examples     every examples/**/*.ka (syntax 4, or 3 when OCaml KaSa says
+               the file does not parse in 4) x backend x option set
+  cli          help, version, option errors, wrong choices, missing and
+               malformed files, an existing output file with and without
+               batch mode, ...
+  fuzz         the model sets of --models FILE (lines "SYNTAX<TAB>FILES",
+               see kasa_fuzz_models.py) and of --fuzz SEED0:N (generated into
+               DIR/fuzz-models)
+
+Backends (--backends, default all): oct (the default, Octave), matlab,
+mathematica, maple, sbml, dotnet.  Option sets (--option-sets, default
+all): see VARIANTS below.  --matrix full runs every backend x every option
+set on each model (default for examples; with --profile, the examples
+slower than 5 s in OCaml get only the MEDIUM_SETS and those slower than
+60 s or timing out only the HEAVY_SETS); diag (default for fuzz) runs
+every backend with the default options plus, for model i, the option
+sets i, i+7, i+13 (mod the number of sets) each with a rotating backend.
+
+A run that exceeds --timeout (default 120 s), or that the OCaml side
+ends with "Out of memory", skips the case (SKIP) when it is the OCaml run;
+a Rust timeout or OOM is a difference. Processes are run in their own
+session under `prlimit --as` (--mem-gb, default 16) and killed by process
+group on timeout.
+
+The network oracle (dev/oracle/kade/oracle_kade_network.ml and its Rust
+twin kade-network-oracle: KaDE up to network_from_compil, then a dump of
+the network instead of the export) is compared with the same driver:
+--ocaml _build/default/dev/oracle/kade/oracle_kade_network.exe
+--rust rust/target/release/kade-network-oracle --kasa .../KaSa.
+
+Writes DIR/results.jsonl (one line per case, with the two run times),
+DIR/summary.txt, and for each difference DIR/diffs/CASE/{ocaml,rust}/.
+Exit status 1 when a case differs, 0 otherwise.
+"""
+import argparse
+import glob
+import json
+import multiprocessing
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+INTEG = os.path.join(REPO, "tests", "integration")
+
+VERSION_RE = re.compile(rb"KaDE \([^)\n]*\)")
+CPU_RE = re.compile(rb"CPU time: [0-9.e+-]+ s\.")
+OOM = (b"Out of memory", b"out of memory", b"memory allocation of", b"Cannot allocate memory")
+
+
+def mask(b):
+    b = CPU_RE.sub(b"CPU time: T s.", b)
+    return VERSION_RE.sub(b"KaDE (VERSION)", b)
+
+
+BACKENDS = [
+    ("oct", []),
+    ("matlab", ["--ode-backend", "Matlab"]),
+    ("mathematica", ["--ode-backend", "MATHEMATICA"]),
+    ("maple", ["--ode-backend", "maple"]),
+    ("sbml", ["--ode-backend", "SBML"]),
+    ("dotnet", ["--ode-backend", "DOTNET"]),
+]
+
+VARIANTS = [
+    ("def", []),
+    ("kasim", ["--rate-convention", "KaSim"]),
+    ("bioch", ["--rule-rate-convention", "Biochemist", "--reaction-rate-convention", "Biochemist"]),
+    ("rrk", ["--reaction-rate-convention", "KaSim", "--rule-rate-convention", "KaSim"]),
+    ("rrdiv", ["--rule-rate-convention", "Biochemist", "--reaction-rate-convention",
+               "Divide_by_nbr_of_autos_in_lhs"]),
+    ("occ", ["--count", "Occurrences"]),
+    ("imocc", ["--internal-meaning", "Occurrences"]),
+    ("occim", ["--count", "Occurrences", "--internal-meaning", "Occurrences"]),
+    ("fwd", ["--with-symmetries", "Forward"]),
+    ("bwd", ["--with-symmetries", "Backward"]),
+    ("bwdocc", ["--with-symmetries", "Backward", "--count", "Occurrences", "--rate-convention", "KaSim"]),
+    ("fwdbio", ["--with-symmetries", "Forward", "--rule-rate-convention", "Biochemist"]),
+    ("showsym", ["--show-symmetries"]),
+    ("symnodom", ["--with-symmetries", "Forward", "--show-symmetries", "--no-views-domain",
+                  "--no-double-bonds-domain", "--no-site-across-bonds-domain"]),
+    ("trunc", ["--truncate", "3"]),
+    ("trunc6", ["--max-size-for-species", "6"]),
+    ("smash", ["--smash-reactions"]),
+    ("cprop", ["--constant-propagation"]),
+    ("nojac", ["--no-compute-jacobian"]),
+    ("nonneg", ["--nonnegative", "--show-time-advance"]),
+    ("noreact", ["--no-show-reactions"]),
+    ("csv", ["--csv-separator", ","]),
+    ("time", ["-initial", "1", "-l", "5", "-p", "0.25", "--initial-step", "0.001", "--max-step", "0.5",
+              "--relative-tolerance", "1e-6", "--absolute-tolerance", "1e-9"]),
+    ("prefix", ["--output", "pre", "--output-plot", "plot.csv"]),
+    ("eff", ["--print-efficiency", "-d", "outd"]),
+    ("dbg", ["--debug"]),
+    ("mix", ["--smash-reactions", "--constant-propagation", "--no-compute-jacobian", "--truncate", "4",
+             "--count", "Occurrences"]),
+]
+
+
+def option_sets(src, i, matrix, backends, variants):
+    if matrix == "full":
+        return [(b + "-" + v, bo + vo) for b, bo in backends for v, vo in variants]
+    out = [(b + "-def", bo) for b, bo in backends]
+    nv = [x for x in variants if x[0] != "def"]
+    if nv:
+        for k, off in enumerate((0, 7, 13)):
+            v, vo = nv[(i + off) % len(nv)]
+            b, bo = backends[(i + k) % len(backends)]
+            out.append((b + "-" + v, bo + vo))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# cases: dicts {"id", "src", "args", "cwd": None | (kind, test), "stdin",
+# "pre": {file: bytes}}
+
+
+def integration_cases():
+    cases = []
+    for kind in sorted(os.listdir(INTEG)):
+        kd = os.path.join(INTEG, kind)
+        if not os.path.isdir(kd):
+            continue
+        for test in sorted(os.listdir(kd)):
+            readme = os.path.join(kd, test, "README")
+            if not os.path.isfile(readme):
+                continue
+            k = 0
+            for line in open(readme, errors="replace"):
+                m = re.match(r'\s*"\$\{KAPPABIN\}"KaDE\b(.*)$', line)
+                if not m:
+                    continue
+                cmd = re.split(r"\|\|", m.group(1))[0]
+                try:
+                    args = shlex.split(cmd)
+                except ValueError:
+                    continue
+                cases.append({"id": "integ-%s-%s-%d" % (kind, test, k), "src": "integration",
+                              "args": args, "cwd": [kind, test]})
+                k += 1
+    return cases
+
+
+MEDIUM_SETS = ["def", "trunc", "bwd", "kasim", "smash", "occ"]
+HEAVY_SETS = ["trunc"]
+
+
+def read_profile(path):
+    """{model path: OCaml seconds (None: timeout)} from lines
+    "SECONDS<TAB>PATH" (PATH relative to the repository)"""
+    prof = {}
+    if path:
+        for line in open(path):
+            if line.strip() and not line.startswith("#"):
+                t, f = line.rstrip("\n").split("\t", 1)
+                prof[os.path.join(REPO, f)] = None if t == "timeout" else float(t)
+    return prof
+
+
+def model_cases(src, sets, matrix, backends, variants, profile=None, light=5.0, medium=60.0):
+    """profile (examples): models slower than `light` seconds get only the
+    MEDIUM_SETS, slower than `medium` (or timing out) only the HEAVY_SETS"""
+    cases = []
+    for i, (syn, files) in enumerate(sets):
+        vs = variants
+        if profile and files[0] in profile:
+            t = profile[files[0]]
+            if t is None or t > medium:
+                vs = [v for v in variants if v[0] in HEAVY_SETS]
+            elif t > light:
+                vs = [v for v in variants if v[0] in MEDIUM_SETS]
+        for name, opts in option_sets(src, i, matrix, backends, vs):
+            cases.append({"id": "%s-%05d-%s" % (src, i, name), "src": src,
+                          "args": files + ["-syntax", syn] + opts, "cwd": None})
+    return cases
+
+
+CLI_MODELS = {
+    "synerr.ka": "%agent: A(x\n",
+    "dangling.ka": "%agent: A(x)\n%init: 10 A(x[1])\nA(x[.]) -> A(x[.]) @ 1\n",
+    "unknown_agent.ka": "%agent: A(x)\nA(x[.]), B(y[.]) -> A(x[1]), B(y[1]) @ 1\n",
+    "unknown_var.ka": "%agent: A(x)\nA(x[.]) -> @ 'k'\n%init: 10 A()\n",
+    "dup_var.ka": "%var: 'k' 1\n%var: 'k' 2\n%agent: A(x)\nA(x[.]) -> @ 'k'\n",
+    "empty.ka": "",
+    "tokens.ka": "%agent: A(x)\n%token: t\n%init: 10 A()\n%init: 2.5 t\n"
+                 "A(x[.]), A(x[.]) -> A(x[1]), A(x[1]) | 2 t @ 0.1\nA(x[1]), A(x[1]) -> A(x[.]), A(x[.]) @ 1\n"
+                 "%obs: 'tok' |t|\n%obs: 'AA' |A(x[1]), A(x[1])|\n",
+    "time.ka": "%agent: A(x)\n%var: 'k' 1 + [T]\n%init: 10 A()\nA(x[.]), A(x[.]) -> A(x[1]), A(x[1]) @ 'k'\n"
+               "%obs: 'A' |A()|\n%obs: 't' [T]\n",
+    "local.ka": "%agent: A(x,y)\n%init: 10 A()\nA(x[.]), A(y[.]) -> A(x[1]), A(y[1]) @ 1 {2}\n"
+                "A(x[1]), A(y[1]) -> A(x[.]), A(y[.]) @ 1\n",
+    "unbounded.ka": "%agent: A(x,y)\n%init: 10 A()\nA(x[.]), A(y[.]) -> A(x[1]), A(y[1]) @ 1\n",
+    "abc3.ka": "%agent: A(x)\n%agent: B(x)\n%init: 10 A(x)\n%init: 10 B(x)\nA(x),B(x) -> A(x!1),B(x!1) @ 1\n",
+}
+
+
+def cli_cases(scratch):
+    abc = os.path.join(INTEG, "cflows", "abc", "abc.ka")
+    sym = os.path.join(INTEG, "symmetries", "sym_alg", "sym_alg.ka")
+    m = {}
+    for n, t in CLI_MODELS.items():
+        p = os.path.join(scratch, n)
+        with open(p, "w") as f:
+            f.write(t)
+        m[n[:-3]] = p
+    s4 = ["-syntax", "4"]
+    l = [
+        [], ["-h"], ["--help"], ["-help"], ["--version"], ["--version", abc], ["-h", abc], ["--expert", "-h"],
+        ["--expert", "--help"], ["--no-expert", "-h"], ["--foo"], ["--foo", abc], ["-x", abc],
+        ["--ode-backend"], ["--ode-backend", "FOO", abc], ["--ode-backend", "octave", abc],
+        ["--ode-backend", "Sbml", abc], ["--ode-backend", "Dotnet", abc],
+        ["--rate-convention", "bad", abc], ["--rule-rate-convention", "biobhemist", abc],
+        ["--rule-rate-convention", "BIOCHEMIST", abc], ["--reaction-rate-convention", "Biochemist", abc],
+        ["--reaction-rate-convention", "kasim", "--ode-backend", "SBML", abc],
+        ["--reaction-rate-convention", "DIVIDE_BY_NBR_OF_AUTOS_IN_LHS", "--ode-backend", "DOTNET", abc],
+        ["--count", "x", abc], ["--count", "OCCURRENCES", abc], ["--count", "instances", abc],
+        ["--internal-meaning", "EMBEDDINGS", abc], ["--with-symmetries", "maybe", abc],
+        ["--with-symmetries", "true", abc], ["--with-symmetries", "FALSE", abc],
+        ["--with-symmetries", "TRUE", sym] + s4, ["--with-symmetries", "BACKWARD", "--show-symmetries", sym] + s4,
+        ["--show-symmetries", sym] + s4, ["-syntax", "5", abc], ["-syntax"], ["-syntax", "3", abc],
+        ["--truncate", "x", abc], ["--truncate", "", abc], ["--truncate", "-1", abc], ["--truncate", "0", abc],
+        ["-l", "abc", abc], ["-l", "", abc], ["-l", "0", abc], ["-p", "0", abc], ["-initial", "2", "-l", "1", abc],
+        ["-t", "5", abc], ["-o", "plot.csv", abc], ["--output-plot", "p.csv", abc], ["--data-file", "d.csv", abc],
+        ["/nonexistent/file.ka"], [m["synerr"]], [m["dangling"]], [m["unknown_agent"]], [m["unknown_var"]],
+        [m["dup_var"]], [m["empty"]], [m["tokens"]], [m["tokens"], "--ode-backend", "SBML"],
+        [m["tokens"], "--ode-backend", "DOTNET"], [m["tokens"], "--ode-backend", "MATHEMATICA"],
+        [m["time"]], [m["time"], "--ode-backend", "SBML"], [m["time"], "--ode-backend", "DOTNET"],
+        [m["time"], "--ode-backend", "Maple"], [m["local"], "--truncate", "3"], [m["local"], "--ode-backend", "DOTNET", "--truncate", "3"],
+        [m["unbounded"], "--truncate", "4"], [m["unbounded"], "--truncate", "4", "--ode-backend", "SBML"],
+        [m["abc3"], "-syntax", "3"], [m["abc3"]], [abc, abc], ["-i", abc], ["-i", abc, abc],
+        ["-d", "outdir", abc], ["-d", "out/nested", abc], [abc, "--output", "x"], ["--no-output", abc],
+        ["--octave-output", "foo.m", abc], ["--no-octave-output", abc], ["--matlab-output", "mat.m", abc],
+        ["--matlab-output", "mat.m", "--ode-backend", "matlab", abc],
+        ["--maple-output", "m.mws", "--ode-backend", "maple", abc],
+        ["--mathematica-output", "m.nb", "--ode-backend", "mathematica", abc],
+        ["--dotnet-output", "n.net", "--ode-backend", "dotnet", abc],
+        ["--sbml-output", "s.xml", "--ode-backend", "sbml", abc], ["--no-sbml-output", "--ode-backend", "sbml", abc],
+        ["-mode", "batch", abc], ["-mode", "interactive", abc], ["-mode", "foo", abc],
+        ["--csv-separator", "", abc], ["--csv-separator", ";", abc], ["--initial-step", "x", abc],
+        ["--max-step", "0.1", abc], ["--relative-tolerance", "1e-5", "--absolute-tolerance", "1e-7", abc],
+        ["--print-efficiency", abc], ["--debug", abc], ["--backtrace", abc], ["--gluttony", abc], ["--void", abc],
+        ["--no-void", abc], ["-", abc], ["--", abc], [abc, "--propagate-constants"], [abc, "--no-show-reactions"],
+        [abc, "--no-compute-jacobian", "--nonnegative", "--show-time-advance"],
+        [abc, "--views-domain", "--double-bonds-domain", "--site-across-bonds-domain"],
+    ]
+    cases = [{"id": "cli-%03d" % i, "src": "cli", "args": a, "cwd": None} for i, a in enumerate(l)]
+    # an existing output file: no batch mode -> question on stderr, the
+    # answer on stdin
+    n = len(cases)
+    for k, (args, stdin) in enumerate([([abc], b""), ([abc], b"y\n"), ([abc], b"n\n"),
+                                       ([abc, "-mode", "batch"], b""), ([abc, "--octave-output", "ode.m"], b"yes\n")]):
+        cases.append({"id": "cli-%03d" % (n + k), "src": "cli", "args": args, "cwd": None, "stdin": stdin,
+                      "pre": {"ode.m": b"old\n"}})
+    return cases
+
+
+def read_sets(path):
+    sets = []
+    for line in open(path):
+        line = line.rstrip("\n")
+        if line.strip():
+            syn, files = line.split("\t", 1)
+            sets.append((syn, files.split(" ")))
+    return sets
+
+
+# ---------------------------------------------------------------------------
+# running
+
+
+def setup_cwd(root, case):
+    """The working directory of a case under root: fresh, or for an
+    integration case a symlink copy of tests/integration where the test's
+    directory is real (its files symlinked, an empty output/), so that
+    relative paths such as ../../cflows/abc/abc.ka work and outputs land
+    in root."""
+    os.makedirs(root)
+    if case["cwd"] is None:
+        for f, b in case.get("pre", {}).items():
+            with open(os.path.join(root, f), "wb") as fh:
+                fh.write(b)
+        return root
+    kind, test = case["cwd"]
+    for k in os.listdir(INTEG):
+        if k != kind:
+            os.symlink(os.path.join(INTEG, k), os.path.join(root, k))
+    kd = os.path.join(root, kind)
+    os.makedirs(kd)
+    for t in os.listdir(os.path.join(INTEG, kind)):
+        if t != test:
+            os.symlink(os.path.join(INTEG, kind, t), os.path.join(kd, t))
+    td = os.path.join(kd, test)
+    os.makedirs(td)
+    src = os.path.join(INTEG, kind, test)
+    for f in os.listdir(src):
+        if f in ("output", "error.log", "LOG"):
+            continue
+        os.symlink(os.path.join(src, f), os.path.join(td, f))
+    os.makedirs(os.path.join(td, "output"))
+    return td
+
+
+def run_one(binary, cwd, args, timeout, stdin=b"", mem_gb=16):
+    """(exit code | "timeout" | "oom", stdout, stderr, seconds)"""
+    cmd = ["prlimit", "--as=%d" % int(mem_gb * 2 ** 30), binary] + args
+    t0 = time.time()
+    p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         start_new_session=True)
+    try:
+        out, err = p.communicate(stdin, timeout=timeout)
+        st = p.returncode
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        out, err = p.communicate()
+        st = "timeout"
+    dt = time.time() - t0
+    if st != "timeout" and any(x in err for x in OOM):
+        st = "oom"
+    return st, out, err, dt
+
+
+def produced(root):
+    """{relative path: bytes} of the regular files under root (symlinks
+    excluded)"""
+    out = {}
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if not os.path.islink(os.path.join(d, x))]
+        for f in files:
+            p = os.path.join(d, f)
+            if os.path.islink(p):
+                continue
+            with open(p, "rb") as fh:
+                out[os.path.relpath(p, root)] = fh.read()
+        for x in dirs:
+            out.setdefault(os.path.relpath(os.path.join(d, x), root) + "/", b"")
+    return out
+
+
+def diff_kinds(o, r):
+    """o, r: (root, status, stdout, stderr); the list of differences"""
+    kinds = []
+    if r[1] in ("timeout", "oom"):
+        kinds.append("Rust " + r[1])
+    if o[1] != r[1]:
+        kinds.append("exit %s vs %s" % (o[1], r[1]))
+    if mask(o[2]) != mask(r[2]):
+        kinds.append("stdout")
+    if mask(o[3]) != mask(r[3]):
+        kinds.append("stderr")
+    fo, fr = produced(o[0]), produced(r[0])
+    for p in sorted(set(fo) | set(fr)):
+        if p not in fo or p not in fr:
+            kinds.append("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"))
+        elif mask(fo[p]) != mask(fr[p]):
+            kinds.append("file %s" % p)
+    return kinds
+
+
+def compare_case(job):
+    case, cfg = job
+    base = tempfile.mkdtemp(prefix=case["id"][:40] + ".", dir=cfg["work"])
+    res = {"id": case["id"], "src": case["src"], "args": case["args"]}
+    sides = {}
+    for side in ("ocaml", "rust"):
+        root = os.path.join(base, side)
+        cwd = setup_cwd(root, case)
+        st, out, err, dt = run_one(cfg[side], cwd, case["args"], cfg["timeout"], case.get("stdin", b""),
+                                   cfg["mem_gb"])
+        res["t_" + side] = round(dt, 3)
+        sides[side] = (root, st, out, err)
+        if side == "ocaml" and st in ("timeout", "oom"):
+            res["verdict"] = "SKIP"
+            res["why"] = "OCaml " + st
+            shutil.rmtree(base, ignore_errors=True)
+            return res
+    res["status"] = sides["ocaml"][1]
+    diffs = diff_kinds(sides["ocaml"], sides["rust"])
+    if diffs:
+        res["verdict"] = "DIFF"
+        res["why"] = diffs
+        dd = os.path.join(cfg["out"], "diffs", case["id"])
+        shutil.rmtree(dd, ignore_errors=True)
+        os.makedirs(dd)
+        for side in ("ocaml", "rust"):
+            root, code, out, err = sides[side]
+            shutil.copytree(root, os.path.join(dd, side), symlinks=True)
+            for n, b in (("STDOUT", out), ("STDERR", err), ("EXIT", str(code).encode())):
+                with open(os.path.join(dd, side + "." + n), "wb") as fh:
+                    fh.write(b)
+        with open(os.path.join(dd, "cmd"), "w") as fh:
+            fh.write("cd %s && KaDE %s\n" % (case["cwd"] and "/".join(case["cwd"]) or ".",
+                                             " ".join(shlex.quote(a) for a in case["args"])))
+    else:
+        res["verdict"] = "SAME"
+    shutil.rmtree(base, ignore_errors=True)
+    return res
+
+
+def ocaml_parses(kasa, files, syn, work):
+    """Does OCaml KaSa parse the files in syntax syn (exit 3 = syntax
+    error)?"""
+    d = tempfile.mkdtemp(dir=work)
+    try:
+        p = subprocess.run([kasa, "--reset-all", "--compute-contact-map", "-syntax", syn] + files, cwd=d,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, start_new_session=True)
+        return p.returncode != 3
+    except subprocess.TimeoutExpired:
+        return True
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def pick(table, names):
+    if names is None:
+        return table
+    keep = names.split(",")
+    unknown = [n for n in keep if n not in dict(table)]
+    if unknown:
+        sys.exit("unknown name(s): %s" % ",".join(unknown))
+    return [x for x in table if x[0] in keep]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--ocaml", default=os.path.join(REPO, "_build/install/default/bin/KaDE"))
+    ap.add_argument("--rust", default=os.path.join(REPO, "rust/target/release/KaDE"))
+    ap.add_argument("--kasa", default=None, help="OCaml KaSa for the syntax check (default: next to --ocaml)")
+    ap.add_argument("--jobs", type=int, default=int(os.environ.get("JOBS", "4")))
+    ap.add_argument("--timeout", type=float, default=120)
+    ap.add_argument("--mem-gb", type=float, default=16)
+    ap.add_argument("--sources", default="integration,examples,cli,fuzz")
+    ap.add_argument("--models", action="append", default=[])
+    ap.add_argument("--fuzz", default=None)
+    ap.add_argument("--option-sets", default=None)
+    ap.add_argument("--backends", default=None)
+    ap.add_argument("--matrix", default=None, help="full|diag (default: full for examples, diag for fuzz)")
+    ap.add_argument("--examples-glob", default="examples/**/*.ka")
+    ap.add_argument("--profile", default=os.path.join(REPO, "dev/oracle/kade_examples_profile.txt"),
+                    help="OCaml KaDE time per example (see read_profile); empty: every model gets every set")
+    a = ap.parse_args()
+    out = os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="kade_compare.", dir=os.environ.get("TMPDIR") or out)
+    backends = pick(BACKENDS, a.backends)
+    variants = pick(VARIANTS, a.option_sets)
+    kasa = a.kasa or os.path.join(os.path.dirname(os.path.abspath(a.ocaml)), "KaSa")
+    srcs = a.sources.split(",")
+    cases = []
+    if "integration" in srcs:
+        cases += integration_cases()
+    if "examples" in srcs:
+        sets = []
+        for f in sorted(glob.glob(os.path.join(REPO, a.examples_glob), recursive=True)):
+            syn = "4" if ocaml_parses(kasa, [f], "4", work) else "3"
+            sets.append((syn, [f]))
+        prof = read_profile(a.profile) if a.profile and os.path.exists(a.profile) else None
+        cases += model_cases("examples", sets, a.matrix or "full", backends, variants, prof)
+    if "cli" in srcs:
+        cases += cli_cases(work)
+    if "fuzz" in srcs:
+        sets = []
+        for m in a.models:
+            sets += read_sets(m)
+        if a.fuzz:
+            s0, n = (int(x) for x in a.fuzz.split(":"))
+            fd = os.path.join(out, "fuzz-models")
+            shutil.rmtree(fd, ignore_errors=True)
+            subprocess.run([sys.executable, "-I", os.path.join(REPO, "dev/oracle/kasa_fuzz_models.py"),
+                            str(s0), str(n), fd], check=True)
+            sets += read_sets(os.path.join(fd, "models.txt"))
+        cases += model_cases("fuzz", sets, a.matrix or "diag", backends, variants)
+    cfg = {"ocaml": os.path.abspath(a.ocaml), "rust": os.path.abspath(a.rust), "timeout": a.timeout,
+           "out": out, "work": work, "mem_gb": a.mem_gb}
+    shutil.rmtree(os.path.join(out, "diffs"), ignore_errors=True)
+    counts = {}
+    fails = []
+    t0 = time.time()
+    with open(os.path.join(out, "results.jsonl"), "w") as rf, multiprocessing.Pool(a.jobs) as pool:
+        for res in pool.imap_unordered(compare_case, [(c, cfg) for c in cases], chunksize=1):
+            rf.write(json.dumps(res) + "\n")
+            rf.flush()
+            v = res["verdict"]
+            counts[(res["src"], v)] = counts.get((res["src"], v), 0) + 1
+            if v == "DIFF":
+                fails.append(res)
+    shutil.rmtree(work, ignore_errors=True)
+    lines = ["kade_compare: %d cases, %.0f s, ocaml=%s rust=%s" % (len(cases), time.time() - t0, cfg["ocaml"],
+                                                                  cfg["rust"])]
+    for src in srcs:
+        c = {v: n for (s, v), n in counts.items() if s == src}
+        lines.append("  %-12s SAME %d  DIFF %d  SKIP %d" % (src, c.get("SAME", 0), c.get("DIFF", 0),
+                                                            c.get("SKIP", 0)))
+    for f in sorted(fails, key=lambda r: r["id"])[:200]:
+        lines.append("FAIL %s: %s" % (f["id"], f.get("why")))
+    lines.append("RESULT: %s" % ("FAIL (%d)" % len(fails) if fails else "OK"))
+    text = "\n".join(lines) + "\n"
+    with open(os.path.join(out, "summary.txt"), "w") as fh:
+        fh.write(text)
+    sys.stdout.write(text)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

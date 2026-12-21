@@ -96,7 +96,7 @@ fn sv(s: Syntax) -> SyntaxVersion {
     }
 }
 
-fn parse_failure(o: ParseOutcome) -> Failure {
+pub fn parse_failure(o: ParseOutcome) -> Failure {
     match o {
         ParseOutcome::Errors(l) => Failure::Syntax(l),
         ParseOutcome::InternalError(m, l) => Failure::Kappa(KappaError::InternalError(m, l)),

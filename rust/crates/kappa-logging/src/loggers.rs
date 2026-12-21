@@ -141,8 +141,49 @@ fn clean_string(s: &[u8]) -> Vec<u8> {
     s.iter().copied().filter(|&c| c != b'\n').collect()
 }
 
+/// The fast path of [`format_to_bytes`]: a format without any `@`
+/// (no box, break or flush directive) whose conversions are only `%s`,
+/// `%i`, `%d`, `%c` and `%%` prints its text as is in a fresh formatter
+/// (text tokens never break lines), so it is built directly. `None`: use
+/// the formatter.
+fn format_simple(fmt: &str, args: &[Arg<'_>]) -> Option<Vec<u8>> {
+    let fb = fmt.as_bytes();
+    if fb.contains(&b'@') {
+        return None;
+    }
+    let mut out = Vec::with_capacity(fb.len() + 16);
+    let mut args = args.iter();
+    let mut i = 0;
+    while i < fb.len() {
+        let c = fb[i];
+        if c != b'%' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        match (fb.get(i + 1), args.clone().next()) {
+            (Some(b'%'), _) => out.push(b'%'),
+            (Some(b's'), Some(Arg::S(s))) => out.extend_from_slice(s),
+            (Some(b'i' | b'd'), Some(Arg::I(n))) => out.extend_from_slice(n.to_string().as_bytes()),
+            (Some(b'c'), Some(Arg::C(ch))) => out.push(*ch),
+            _ => return None,
+        }
+        if fb[i + 1] != b'%' {
+            args.next();
+        }
+        i += 2;
+    }
+    if args.next().is_some() {
+        return None;
+    }
+    Some(out)
+}
+
 /// Format into a fresh `formatter_of_buffer`, flushed
 fn format_to_bytes(fmt: &str, args: &mut [Arg<'_>]) -> Vec<u8> {
+    if let Some(b) = format_simple(fmt, args) {
+        return b;
+    }
     let mut f = Formatter::new();
     let r = f.printf(fmt, args);
     debug_assert!(r.is_ok(), "bad format {fmt:?}: {r:?}");
@@ -156,14 +197,13 @@ fn fprintf_gen(logger: &Logger, fprintnewline: bool, fmt: &str, args: &mut [Arg<
         Kind::Devnul => {}
         Kind::Formatter(f) if b => f.printf(fmt, args),
         Kind::Formatter(f) => {
-            let s = format_to_bytes(fmt, args);
-            f.with(|ff| {
-                for &c in s.iter() {
-                    if c != b'\n' {
-                        ff.print_char(c);
-                    }
-                }
-            })
+            // OCaml's `clean` prints the characters one by one (`"%c"`),
+            // newlines dropped; `Format`'s output does not depend on how
+            // its text is cut into tokens, so the cleaned text goes as one
+            let s = clean_string(&format_to_bytes(fmt, args));
+            if !s.is_empty() {
+                f.with(|ff| ff.print_string(s.as_slice()))
+            }
         }
         Kind::Circular(_) | Kind::Infinite(_) => {
             let s = format_to_bytes(fmt, args);

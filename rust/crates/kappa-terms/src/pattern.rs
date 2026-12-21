@@ -1879,18 +1879,13 @@ pub struct PreEnv {
     used_by_a_begin_new: Rc<Cell<bool>>,
 }
 
-fn all_prepoints(domain: &Domain) -> Vec<Prepoint> {
-    let mut out = Vec::new();
-    for (_, m) in bindings(domain) {
-        for (_, l) in bindings(&m) {
-            out.extend(l.iter().cloned());
-        }
-    }
-    out
+/// the largest `p_id` of the domain (without copying its prepoints)
+fn max_p_id(domain: &Domain) -> Id {
+    domain.fold(0, &mut |_, mm, acc| mm.fold(acc, &mut |_, l: &Rc<Vec<Prepoint>>, acc| l.iter().fold(acc, |m, p| m.max(p.p_id))))
 }
 
 fn fresh_cc_id(domain: &Domain) -> Id {
-    1 + all_prepoints(domain).iter().fold(0, |acc, p| acc.max(p.p_id))
+    1 + max_p_id(domain)
 }
 
 /// `IntMap.fold (fun _ -> List.rev_append) m []`
@@ -2035,7 +2030,7 @@ fn saturate_level(
 
 fn saturate(debug_mode: bool, sharing: SharingLevel, sigs: &Signatures, domain: Domain) -> KResult<(Id, Domain)> {
     let Some(&l) = domain.max_key() else { return Ok((0, domain)) };
-    let si = all_prepoints(&domain).iter().fold(0, |m, p| m.max(p.p_id));
+    let si = max_p_id(&domain);
     match sharing {
         SharingLevel::NoSharing => Ok((si, domain)),
         _ => saturate_level(debug_mode, sharing, sigs, l, l, (si, domain)),

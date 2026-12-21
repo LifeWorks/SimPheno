@@ -1556,3 +1556,71 @@ Ported the rest of KaSa: `core/symmetries` in the new crate `kappa-symmetries` (
 - **Perf (job 315498, 3 runs, mean time / max RSS, Rust vs OCaml):** symmetries are faster on every model (TGF_21 0.82 vs 1.39 s, fceri_fyn_trimer 1.45 vs 2.42 s, machine 0.50 vs 0.83 s); KaSaAgent is faster on every model (n_phos_sites_10 0.73 vs 2.73 s, fceri_fyn_trimer 6.59 vs 9.31 s). Memory is at or below OCaml except n_phos_sites_9/10 (the parser gap, already deferred) and symmetries-only runs on TGF_21 (25 vs 23 MB) and machine (20 vs 19 MB), within 2 MB.
 - **big_1 with symmetries:** OCaml dies with `Stack overflow` (UB-140); Rust emulates it at a calibrated depth (DV-4, user 2026-12-18) with the same output, 229 s vs 550 s.
 - **Upstream bugs:** UB-135..UB-141. Every UB entry now has a GitHub issue (LifeWorks/SimPheno #1–#126; mapping in `docs/rust-rewrite/UPSTREAM_ISSUES.tsv`; user request 2026-12-19).
+
+#### Phase 9: KaDE — split (written at the start, 2026-12-19)
+Port `core/odes` (KaDE.ml, odes.ml, ode_loggers(_sig), sbml_backend,
+lin_comb, network_handler), `core/parameters/ode_args.ml`, the KaDE half
+of `core/cli` (`Run_cli_args.options_gui`, `Common_args.options_gui`, the
+split `Cli_init` entry points `get_ast_from_cli_args` / `preprocess_ast` /
+`get_compilation_from_preprocessed_ast`), the KaDE part of
+`symmetries/symmetry_interface.ml` (the `compil` record, `get_compil` with
+`saturate_domain_with_symmetric_patterns`, the network printers) and
+`KaSa_rep/export/export_to_KaDE`. `core/symmetries` itself is in
+`kappa-symmetries` (8d). New crates: `kappa-odes` (the loggers: every
+backend, SBML, lin_comb) and `kade` (odes, ode_args, the `KaDE` binary).
+Sub-phases (milestones; each keeps every earlier gate green):
+- **9a, network and Octave:** compilation, `network_from_compil`
+  (species, reactions, truncation, smash), `export_network` with the
+  Octave/Matlab loggers; gate: the Octave `kade` integration commands
+  identical.
+- **9b, every backend:** Mathematica, Maple, SBML (`sbml_backend`), DOTNET,
+  every rate convention, `--with-symmetries` Forward/Backward,
+  `--show-symmetries`, propagate constants, jacobian, nonnegative,
+  time advance; gate: `kade` and `symmetries` integration identical with
+  the Rust KaDE (`RUST_TOOLS="KaSim KaStor KaSa KaDE"`).
+- **9c, CLI, oracles, fuzz, perf:** help / option errors / exit codes /
+  `--version` (DV-2), per-module oracles `dev/oracle/oracle_kade_*.ml`
+  (network generation; each logger backend) with scripts, a KaDE whole-
+  binary compare (integration, examples, kafuzz models; backend × option
+  sets), a `kade` mode in `dev/fuzz/kafuzz.py` (1 h on the cluster),
+  performance vs OCaml, gates.sh 9.
+Work split over forks (disjoint files; UB ids reserved per fork,
+renumbered without gaps at the end): L (`kappa-odes`: ode_loggers_sig,
+ode_loggers, sbml_backend, lin_comb; UB-142..149), N (`kade`: odes,
+ode_args, symmetry_interface compil, export_to_KaDE glue, Cli_init split,
+KaDE main; UB-150..159), O (harness: oracles, compare scripts, kafuzz
+kade mode, integration_compare.sh, CLI cases; UB-160..164). Final ids:
+UB-142 (L), UB-143 (N, was UB-150).
+
+#### Phase 9: KaDE — done (2026-12-21)
+- **Ported:** crate `kappa-odes` (4.8k lines: `ode_loggers_sig`, `ode_loggers`, `sbml_backend`, `lin_comb`, `network_handler`, and `core/term/alg_expr_extra` (simplification, differentiation)); crate `kade` (5.1k: `odes` (network generation, truncation, smash, symmetries Forward/Backward), `export` (`export_network` for every backend), `interface` (the KaDE part of `symmetry_interface`: `compil`, `get_compil` with `saturate_domain_with_symmetric_patterns`), `cli` (the split `Cli_init` entry points), `args`/`superarg` (`Ode_args`, `Run_cli_args`/`Common_args` GUI options), the `KaDE` binary); crate `kade-oracle` (1.2k, Rust twins of the oracles). Every backend (Octave, Matlab, Mathematica, Maple, SBML, DOTNET), rate conventions, `--count`/`--internal-meaning`, `--with-symmetries`, `--show-symmetries`, `--truncate`, smash, constant propagation, Jacobian, nonnegative, time advance, help/errors/exit codes; `--version` per DV-2.
+- **Shared-code edits:** `kasim::cli_init::parse_failure` public, `kasim::set_argv0`; `kappa-ds` `Renaming::poly_compare`, `Loc::dummy()` shares its empty file name (one allocation per derivative node otherwise); `kappa-terms::pattern` (`fresh_cc_id`/`saturate` no longer clone every prepoint: KaDE 2x faster); `kappa-logging::loggers` (simple formats built directly; the non-breakable kind prints the cleaned text as one string); `kappa-symmetries::kade_backend` (`decompiled_rule` break, `print_rates` literal `@`, printer errors propagated as in OCaml); test corpora skip `dev/oracle/kade_models`.
+- **Harness:** `integration_compare.sh` with `RUST_TOOLS="KaSim KaStor KaSa KaDE"`; `dev/oracle/kade_compare.py` (whole binary: integration commands, every example × 6 backends × 27 option sets, CLI cases, kafuzz models, `--models` regression lists); `dev/oracle/kade/oracle_kade_network.ml` and `oracle_kade_loggers.ml` (+ `kade_loggers_oracle.py`); `kafuzz.py kade` / `kade-recheck` / `kade-minimise`; `kade_dv4_probe.sh` + `dv4_ladder.py`; regression model `dev/oracle/kade_models/fuzz_3111200.ka`.
+- **Gates (gates.sh 9, job 316926 on maggard, final build 316924; cargo test / clippy rerun 317007 after excluding `dev/oracle/kade_models` from the test corpora: 103 suites, 0 failed, clippy 0):** build; clippy 0 warnings; `cargo test --release` green; integration 159/159, 264/264 with Rust KaSa, and 264/264 with Rust KaSa + KaDE (`kade` + `symmetries` kinds identical, 27 kade tests); KaSa CLI 117; KaSa frontend 1512+12000 and influence 1890+15000 runs, 0 failures; kasa_compare (8b flags / no analysis off / 8a flags / JSON) 0 DIFF; reachability oracle 24 sets 0 DIFF; mvbdu 12000, numerical 14400, symmetries 16072 runs 0 failures; KaSaAgent 4005 SAME; kafuzz KaSa 28748 identical; mixed 45/45; lockstep 57; interactive 124; agents direct 453 + switchman 39; KaDE loggers oracle 20000 SAME; network oracle integration 67, examples 3025, fuzz 11044 SAME, 0 DIFF; whole-binary KaDE compare integration 67, examples 17064, CLI 112, fuzz 24908 SAME, 0 DIFF (SKIP = OCaml timeouts); DV-4 probe 8/8 SAME; kafuzz KaDE (15 min) 18444 identical, 0 DIFF.
+- **1-hour KaDE fuzz:** 316928 (final binary): 20086 models, 58170 runs identical, 0 DIFF, 2088 OCaml-timeout skips. Earlier runs: 316045 (22232 models, 64482 identical, 0 DIFF); 316444 found one divergence, a Rust timeout (case 3111200: Rust 51.8 s vs OCaml 26.8 s in the Jacobian export), fixed (see perf) and kept as a regression model.
+- **Performance (job 316927, 3 runs, mean time / max RSS, OCaml vs Rust; every output identical):**
+  | model | OCaml | Rust |
+  |---|---|---|
+  | kin_phos_6 `-syntax 3` | 15.28 s / 43 MB | 6.44 s / 24 MB |
+  | kin_phos_6 `-syntax 3 --ode-backend SBML` | 14.70 s / 43 MB | 6.08 s / 24 MB |
+  | kin_phos_equal_rate_6 `-syntax 3` | 15.84 s / 43 MB | 6.36 s / 24 MB |
+  | kin_phos_5 `-syntax 3 --with-symmetries Backward` | 0.10 s / 12 MB | 0.06 s / 6 MB |
+  | fceri_fyn_lig `-syntax 3` | 30.98 s / 71 MB | 14.78 s / 38 MB |
+  | fceri_fyn_lig `-syntax 3 --ode-backend DOTNET` | 24.22 s / 71 MB | 11.38 s / 39 MB |
+  | fceri_lyn_745 `-syntax 3` | 4.86 s / 29 MB | 2.40 s / 14 MB |
+  | fceri_ji `-syntax 3 --with-symmetries Forward` | 0.88 s / 18 MB | 0.48 s / 9 MB |
+  | fceri_gamma2 `-syntax 3 --with-symmetries Backward` | 60.52 s / 146 MB | 22.70 s / 82 MB |
+  | n_phos_sites_with_counter_10 `-syntax 3` | 4.55 s / 39 MB | 1.93 s / 21 MB |
+  | n_phos_sites_10 `-syntax 3` | 28.39 s / 300 MB | 2.31 s / 284 MB |
+  | n_phos_sites_10 `-syntax 3 --with-symmetries Backward` | 26.09 s / 2693 MB | 21.17 s / 2298 MB |
+  | sos | 3.74 s / 22 MB | 2.06 s / 14 MB |
+  | minikai_counters | 3.03 s / 99 MB | 1.83 s / 15 MB |
+  | machine `-syntax V3 --truncate 3` | 0.29 s / 18 MB | 0.06 s / 9 MB |
+  | NTactivationTGF_21 `-syntax V3 --truncate 2` | 0.75 s / 22 MB | 0.09 s / 14 MB |
+  | big_1 `-syntax 3 --truncate 1` (both: Stack overflow, DV-4) | 1039.88 s / 1583 MB | 369.89 s / 1278 MB |
+  | fuzz_3111200 (fuzz regression, its options) | 26.83 s / 63 MB | 16.69 s / 63 MB |
+  | autos `--with-symmetries Backward`, convention SBML | ≤ 0.01 s / 9-10 MB | ≤ 0.01 s / 3-6 MB |
+  Perf fixes during the gate: the Jacobian export kept a deep copy of every derivative in the logger (minikai 172 MB; now dropped, never read back), `VMAP` was a linear list, `simplify` reallocated every node and copies of subtrees were simplified again for each variable (now a borrowed `simplify_ref` in the printers, box reuse, and a fused `simplify_diff_*` with one memo of simplified subtrees per expression and a zero-product shortcut; property test `simplify_ref_matches_simplify` checks results and errors against the plain path on 200 000 random expressions and derivatives).
+- **DV-4 extended to KaDE** (user policy 2026-12-20: emulate): OCaml KaDE overflows on big_1 when it turns the initial state into species (316047, 316049); `kade::odes::species_of_initial_state` runs under the smart_map depth limit, calibrated for KaDE at 174 536 (job 316133); near the boundary OCaml's result depends on the node and environment (gpu014 vs n086/n100, jobs 316233, 316442), documented in DEVIATIONS.md; probe `kade_dv4_probe.sh` in the gates. Even-sized ladders are only slow in OCaml (A = 4000: 416 s vs Rust 22 s, identical output; A = 8000: OCaml > 3000 s, Rust 147 s; job 316442): no divergence on any run OCaml finishes.
+- **Upstream bugs:** UB-142 (`Alg_expr_extra.simplify` rewrites four shapes wrongly, High; `(2*k)/0` → `Division_by_zero` verified, job 315823), UB-143 (unary applications of binary rules reuse a consumed mixture: `edges.ml` assertion; emulated). Issue drafts: `runs/9/issues/UB-142.md`, `UB-143.md`.
+- **Fork runs:** L 315756, 315759, 315768, 315787; N 315767, 315775, 315783, 315785, 315801, 315861, 315862, 315914, 315943, 315952, 316259, 316261; O 315751, 315764, 315766, 315774, 315778, 315799, 315850. Coordinator: builds 316043, 316223, 316330, 316924; gates 316044, 316441 (earlier binaries, green), 316926; post-check 316233; perf 316046 (invalid script), 316234, 316443, 316927; fuzz 316045, 316444, 316928.

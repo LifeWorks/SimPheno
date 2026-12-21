@@ -1,0 +1,32 @@
+[package]
+name = "kade-oracle"
+description = "Rust twins of the KaDE oracles (dev/oracle/kade/oracle_kade_{network,loggers}.ml), Phase 9"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kade-network-oracle"
+path = "src/network_main.rs"
+test = false
+
+[[bin]]
+name = "kade-loggers-oracle"
+path = "src/loggers_main.rs"
+test = false
+
+[dependencies]
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
+ocaml-compat = { path = "../ocaml-compat" }
+kappa-ds = { path = "../kappa-ds" }
+kappa-logging = { path = "../kappa-logging" }
+kappa-params = { path = "../kappa-params" }
+kappa-terms = { path = "../kappa-terms" }
+kappa-sim = { path = "../kappa-sim" }
+kappa-symmetries = { path = "../kappa-symmetries" }
+kappa-odes = { path = "../kappa-odes" }
+kade = { path = "../kade" }
+kasim = { path = "../kasim" }
+
+[lints]
+workspace = true

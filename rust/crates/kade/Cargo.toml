@@ -1,0 +1,33 @@
+[package]
+name = "kade"
+description = "The KaDE ODE generator (core/odes/KaDE.ml, odes.ml, core/parameters/ode_args.ml, the KaDE part of core/cli and core/symmetries/symmetry_interface.ml), Phase 9"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "KaDE"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
+ocaml-compat = { path = "../ocaml-compat" }
+kappa-ds = { path = "../kappa-ds" }
+kappa-grammar = { path = "../kappa-grammar" }
+kappa-logging = { path = "../kappa-logging" }
+kappa-params = { path = "../kappa-params" }
+kappa-kasa = { path = "../kappa-kasa" }
+kappa-sitegraph = { path = "../kappa-sitegraph" }
+kappa-symmetries = { path = "../kappa-symmetries" }
+kappa-terms = { path = "../kappa-terms" }
+kappa-sim = { path = "../kappa-sim" }
+kappa-odes = { path = "../kappa-odes" }
+kasim = { path = "../kasim" }
+kasa = { path = "../kasa" }
+
+[lints]
+workspace = true

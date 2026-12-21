@@ -899,9 +899,8 @@ pub mod lkappa_pr {
         f: &mut Formatter,
         r: &Rule,
     ) -> KResult<()> {
-        f.print_string(" ");
-        f.print_space();
-        f.print_string("@ ");
+        // `" @@ %a"`: `@@` is a literal `@` in a Format string, not a break
+        f.print_string(" @ ");
         pr_alg_l(no_counters, sigs, st, pr_tok, pr_var, f, &r.r_rate.0)?;
         if let Some(((ra, _), max_dist)) = &r.r_un_rate {
             f.print_string(" {");
@@ -1009,20 +1008,38 @@ pub mod kappa_printer_pr {
 
     /// `alg_expr ~noCounters ?env ?symbol_table f e`
     pub fn alg_expr(f: &mut Formatter, no_counters: bool, env: Option<&Model>, st: &SymbolTable, e: &PAlgExpr) -> KResult<()> {
+        // OCaml's printers raise (e.g. `counter_value_cc` on a pending
+        // chain): the first error stops the printing and escapes
+        let err: std::cell::RefCell<KResult<()>> = std::cell::RefCell::new(Ok(()));
+        let keep = |r: KResult<()>| {
+            if let Err(x) = r {
+                let mut b = err.borrow_mut();
+                if b.is_ok() {
+                    *b = Err(x);
+                }
+            }
+        };
+        let failed = || err.borrow().is_err();
         alg_expr::print(
             &|f: &mut Formatter, m: &Vec<Vec<Id>>| {
-                let _ = cc_mix(f, no_counters, env, st, m);
+                if !failed() {
+                    keep(cc_mix(f, no_counters, env, st, m))
+                }
             },
             &|f: &mut Formatter, t: &usize| {
-                let _ = model::print_token(f, env, *t);
+                if !failed() {
+                    keep(model::print_token(f, env, *t))
+                }
             },
             &|f: &mut Formatter, t: &usize| {
-                let _ = model::print_alg(f, env, *t);
+                if !failed() {
+                    keep(model::print_alg(f, env, *t))
+                }
             },
             f,
             e,
         );
-        Ok(())
+        err.into_inner()
     }
 
     fn print_rate_tail(f: &mut Formatter, no_counters: bool, env: Option<&Model>, st: &SymbolTable, r: &ElementaryRule) -> KResult<()> {
@@ -1067,7 +1084,9 @@ pub mod kappa_printer_pr {
             &r.delta_tokens,
         )?;
         if full {
-            f.print_string(" @ ");
+            // `" @@@ %a"`: a literal `@`, then a break hint
+            f.print_string(" @");
+            f.print_space();
             print_rate_tail(f, no_counters, Some(env), st, r)?;
         }
         Ok(())

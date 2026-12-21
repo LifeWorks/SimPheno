@@ -47,13 +47,16 @@ for f in "$OCAMLBIN"/*; do ln -s "$f" "$OUTDIR/.bin-rust/"; ln -s "$f" "$OUTDIR/
 # RUST_TOOLS (default: KaSim, plus KaStor when RUSTBIN has one) are the Rust
 # binaries copied into the "rust" side; e.g. RUST_TOOLS=KaStor compares
 # OCaml KaSim + Rust KaStor (stories from OCaml-written traces) with OCaml.
+# RUST_TOOLS may list KaDE (Phase 9): the Rust KaDE then runs every KaDE
+# command on the rust side (the kade and symmetries kinds), in both passes
+# below (.bin-rust-nokasa is a copy of .bin-rust with only KaSa switched).
 if [ -z "${RUST_TOOLS:-}" ]; then
   RUST_TOOLS=KaSim
   [ -x "$RUSTBIN/KaStor" ] && RUST_TOOLS="KaSim KaStor"
 fi
 for t in $RUST_TOOLS; do
   rm -f "$OUTDIR/.bin-rust/$t"
-  cp "$RUSTBIN/$t" "$OUTDIR/.bin-rust/$t"
+  cp "$RUSTBIN/$t" "$OUTDIR/.bin-rust/$t" || { echo "no Rust $t in $RUSTBIN" >&2; exit 2; }
 done
 echo "rust side: $RUST_TOOLS from $RUSTBIN" >&2
 # RUST_TOOLS may list KaSa (Phase 8). The Rust KaSa refuses the analyses it

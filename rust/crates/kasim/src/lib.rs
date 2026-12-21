@@ -34,6 +34,12 @@ thread_local! {
     static ARGV0: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
+/// Set `Sys.argv.(0)` (another binary of the workspace, e.g. KaDE, that
+/// uses `kappa_files`)
+pub fn set_argv0(s: &str) {
+    ARGV0.with(|a| *a.borrow_mut() = s.to_string());
+}
+
 /// `Sys.argv.(0)`
 pub fn argv0() -> String {
     ARGV0.with(|a| a.borrow().clone())

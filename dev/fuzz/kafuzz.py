@@ -15,6 +15,10 @@ docs/rust-rewrite/FUZZ.md describes the design.  Run with `python3 -I`
                                           KaSa mode: random models x random KaSa option sets
   kafuzz.py kasa-recheck DIR              rerun the KaSa-mode divergences of DIR
   kafuzz.py kasa-minimise RUN_DIR         delta-debug one KaSa-mode divergence
+  kafuzz.py kade --out DIR [--budget S] [--jobs N] [--seed0 N] [--runs K]
+                                          KaDE mode: random models x random KaDE option sets
+  kafuzz.py kade-recheck DIR              rerun the KaDE-mode divergences of DIR
+  kafuzz.py kade-minimise RUN_DIR         delta-debug one KaDE-mode divergence
 
 Binaries: env OCAMLBIN (default _build/install/default/bin), RUSTBIN
 (default rust/target/release; must hold KaSim and trace-diff).
@@ -2303,6 +2307,288 @@ def cmd_kasa_recheck(d):
 
 
 
+# ---------------------------------------------------------------------------
+# KaDE mode (Phase 9): random models x random KaDE option sets, OCaml KaDE
+# vs Rust KaDE (exit code, stdout, stderr, every file left; masks of
+# dev/oracle/kade_compare.py). Divergences go to DIR/divergences/caseN/runK
+# and are minimised (ddmin over the model's lines) into min.ka.
+
+KADE_CHOICES = [
+    # (flag, values, weight)
+    ("--ode-backend", ["octave", "Octave", "OCTAVE", "matlab", "Matlab", "MATLAB", "mathematica", "Mathematica",
+                       "MATHEMATICA", "maple", "Maple", "MAPLE", "sbml", "Sbml", "SBML", "dotnet", "Dotnet",
+                       "DOTNET"], 12),
+    ("--rule-rate-convention", ["KaSim", "kasim", "Kasim", "KASIM", "Divide_by_nbr_of_autos_in_lhs",
+                                "divide_by_nbr_of_autos_in_lhs", "Biochemist", "BIOCHEMIST"], 4),
+    ("--reaction-rate-convention", ["KaSim", "Kasim", "Divide_by_nbr_of_autos_in_lhs", "Biochemist",
+                                    "BIOCHEMIST"], 4),
+    ("--rate-convention", ["KaSim", "Biochemist", "Divide_by_nbr_of_autos_in_lhs"], 2),
+    ("--count", ["Embeddings", "Occurrences", "embeddings", "OCCURRENCES"], 3),
+    ("--internal-meaning", ["Embeddings", "Occurrences", "EMBEDDINGS", "occurrences"], 2),
+    ("--with-symmetries", ["None", "none", "Backward", "backward", "BACKWARD", "Forward", "forward", "true",
+                           "False"], 5),
+    ("--truncate", ["1", "2", "3", "4", "5", "6", "8"], 3),
+    ("--max-size-for-species", ["2", "3", "5"], 1),
+    ("--csv-separator", [",", ";", " ", "\t", ""], 1),
+    ("-l", ["0", "1", "2.5", "10", "1e3"], 1),
+    ("-p", ["0.01", "0.1", "1", "0.25"], 1),
+    ("-initial", ["0", "1", "0.5"], 1),
+    ("--initial-step", ["1e-5", "0.001", "0.1"], 1),
+    ("--max-step", ["0.02", "1", "0.5"], 1),
+    ("--relative-tolerance", ["0.001", "1e-6"], 1),
+    ("--absolute-tolerance", ["0.001", "1e-9"], 1),
+]
+KADE_BOOLS = [
+    ("show-reactions", 2), ("smash-reactions", 3), ("compute-jacobian", 3), ("nonnegative", 2),
+    ("show-time-advance", 1), ("constant-propagation", 2), ("propagate-constants", 1), ("print-efficiency", 1),
+    ("show-symmetries", 3), ("views-domain", 1), ("double-bonds-domain", 1), ("site-across-bonds-domain", 1),
+    ("debug", 1),
+]
+KADE_STRINGS = [
+    ("-d", ["outd", "o/p", "."], 2),
+    ("--output", ["pre", "x/y"], 1),
+    ("--output-plot", ["plot.csv", "p"], 1),
+    ("--octave-output", ["oct.m", "o.txt"], 1),
+    ("--matlab-output", ["mat.m"], 1),
+    ("--mathematica-output", ["m.nb"], 1),
+    ("--maple-output", ["m.mws"], 1),
+    ("--sbml-output", ["s.xml"], 1),
+    ("--dotnet-output", ["n.net"], 1),
+]
+
+
+def kade_gen_options(r, syntax):
+    """A random KaDE command line (without the model file). Random models
+    often have infinite networks: most runs are truncated."""
+    o = []
+    n = wchoice(r, [(1, 0), (3, 1), (4, 2), (3, 3), (2, 4), (1, 6)])
+    for _ in range(n):
+        flag, vals, _w = wchoice(r, [(c[2], c) for c in KADE_CHOICES])
+        o += [flag, r.choice(vals)]
+    n = wchoice(r, [(2, 0), (4, 1), (3, 2), (1, 4)])
+    for _ in range(n):
+        b = wchoice(r, [(w, b) for b, w in KADE_BOOLS])
+        o.append(("--no-" if r.random() < 0.3 else "--") + b)
+    if r.random() < 0.2:
+        flag, vals, _w = wchoice(r, [(c[2], c) for c in KADE_STRINGS])
+        o += [flag, r.choice(vals)]
+    if r.random() < 0.02:
+        o.append("--void")
+    o += ["-syntax", r.choice({"3": ["3", "V3", "v3"], "4": ["4", "V4", "v4"]}[syntax])]
+    groups = []
+    i = 0
+    while i < len(o):
+        if i + 1 < len(o) and (not o[i + 1].startswith("-") or o[i] in ("-l", "-p", "-initial")):
+            groups.append(o[i:i + 2])
+            i += 2
+        else:
+            groups.append([o[i]])
+            i += 1
+    if r.random() < 0.5:
+        r.shuffle(groups)
+    o = [x for g in groups for x in g]
+    # bound the network unless the draw already did (last option wins)
+    if "--truncate" not in o and "--max-size-for-species" not in o and r.random() < 0.7:
+        o += ["--truncate", r.choice(["2", "3", "4", "5", "6"])]
+    return o
+
+
+class KadeEnv:
+    def __init__(self, out, timeout, recopy=False):
+        self.out = os.path.abspath(out)
+        self.timeout = timeout
+        os.makedirs(self.out, exist_ok=True)
+        ob = os.environ.get("OCAMLBIN", os.path.join(ROOT, "_build/install/default/bin"))
+        rb = os.environ.get("RUSTBIN", os.path.join(ROOT, "rust/target/release"))
+        self.bins = {}
+        for side, d, tool in (("ocaml", ob, "KaDE"), ("rust", rb, "KaDE"), ("kasa", ob, "KaSa")):
+            p = os.path.join(self.out, ".bin-kade-" + side)
+            if not os.path.exists(p) or recopy or os.environ.get("KAFUZZ_RECOPY"):
+                shutil.copy(os.path.realpath(os.path.join(d, tool)), p + ".tmp")
+                os.replace(p + ".tmp", p)
+            self.bins[side] = p
+        base = os.environ.get("KAFUZZ_WORK") or os.environ.get("TMPDIR") or self.out
+        os.makedirs(base, exist_ok=True)
+        self.work = tempfile.mkdtemp(prefix="kafuzz-kade.", dir=base)
+
+
+def _kdc():
+    sys.path.insert(0, os.path.join(ROOT, "dev", "oracle"))
+    import kade_compare  # noqa: E402
+    return kade_compare
+
+
+def kade_compare_run(env, w, opts):
+    kc = _kdc()
+    res = {"opts": opts}
+    so = kasa_run_side(env, w, "ocaml", opts)
+    if so[0] in ("timeout", "oom"):
+        res.update(verdict="skip", reason="OCaml " + so[0])
+        return res
+    sr = kasa_run_side(env, w, "rust", opts)
+    res["status"] = so[0]
+    kinds = kc.diff_kinds((os.path.join(w, "ocaml"), so[0], so[1], so[2]),
+                          (os.path.join(w, "rust"), sr[0], sr[1], sr[2]))
+    res["verdict"] = "DIFF" if kinds else "identical"
+    res["kinds"] = kinds
+    return res
+
+
+def kade_ocaml_syntax(env, w):
+    """4 when OCaml KaSa parses w/model.ka in syntax 4, else 3"""
+    d = os.path.join(w, "syn")
+    os.makedirs(d, exist_ok=True)
+    cmd = [env.bins["kasa"], "../model.ka", "--reset-all", "--compute-contact-map", "-syntax", "4"]
+    try:
+        p = subprocess.run(cmd, cwd=d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, timeout=60, start_new_session=True)
+        st = p.returncode
+    except subprocess.TimeoutExpired:
+        st = 0
+    shutil.rmtree(d, ignore_errors=True)
+    return "3" if st == 3 else "4"
+
+
+def kade_run_case(env, case, corpus, runs):
+    text, syn, origin, feat = make_case(case, corpus)
+    w0 = os.path.join(env.work, "case%d" % case)
+    shutil.rmtree(w0, ignore_errors=True)
+    os.makedirs(w0)
+    with open(os.path.join(w0, "model.ka"), "wb") as f:
+        f.write(text.encode("latin-1"))
+    if syn is None:
+        syn = kade_ocaml_syntax(env, w0)
+    syn = str(syn)
+    r = random.Random("kade-case-%d" % case)
+    c = {"case": case, "origin": origin, "syntax": syn, "features": dict(feat), "runs": []}
+    for k in range(runs):
+        opts = kade_gen_options(r, syn)
+        w = os.path.join(w0, "run%d" % k)
+        os.makedirs(w)
+        shutil.copy(os.path.join(w0, "model.ka"), os.path.join(w, "model.ka"))
+        res = kade_compare_run(env, w, opts)
+        res["run"] = k
+        if res["verdict"] == "DIFF":
+            dd = os.path.join(env.out, "divergences", "case%d" % case, "run%d" % k)
+            shutil.rmtree(dd, ignore_errors=True)
+            shutil.copytree(w, dd, symlinks=True)
+            with open(os.path.join(dd, "cmd.json"), "w") as f:
+                json.dump({"opts": opts, "kinds": res["kinds"]}, f)
+        c["runs"].append(res)
+    shutil.rmtree(w0, ignore_errors=True)
+    return c
+
+
+def kade_minimise(env, run_dir):
+    cmd = json.load(open(os.path.join(run_dir, "cmd.json")))
+    lines = open(os.path.join(run_dir, "model.ka"), "rb").read().decode("latin-1").split("\n")
+    kinds0 = set(k for k in cmd["kinds"] if not k.startswith("file "))
+
+    def test(ls):
+        w = tempfile.mkdtemp(prefix="min-", dir=env.work)
+        with open(os.path.join(w, "model.ka"), "wb") as f:
+            f.write("\n".join(ls).encode("latin-1"))
+        res = kade_compare_run(env, w, cmd["opts"])
+        shutil.rmtree(w, ignore_errors=True)
+        if res["verdict"] != "DIFF":
+            return False
+        k = set(x for x in res["kinds"] if not x.startswith("file "))
+        return bool(k & kinds0) or (not kinds0)
+    m = ddmin(lines, test)
+    with open(os.path.join(run_dir, "min.ka"), "wb") as f:
+        f.write("\n".join(m).encode("latin-1"))
+    return os.path.join(run_dir, "min.ka")
+
+
+def cmd_kade(args):
+    import argparse
+    ap = argparse.ArgumentParser(prog="kafuzz.py kade")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--budget", type=float, default=600, help="seconds")
+    ap.add_argument("--jobs", type=int, default=default_jobs())
+    ap.add_argument("--seed0", type=int, default=0)
+    ap.add_argument("--cases", type=int, default=None)
+    ap.add_argument("--runs", type=int, default=3, help="option sets per model")
+    ap.add_argument("--corpus-ratio", type=float, default=0.2)
+    ap.add_argument("--timeout", type=float, default=60)
+    ap.add_argument("--no-minimise", action="store_true")
+    a = ap.parse_args(args)
+    global CORPUS_RATIO
+    CORPUS_RATIO = a.corpus_ratio
+    env = KadeEnv(a.out, a.timeout, recopy=True)
+    corpus = corpus_files() if a.corpus_ratio > 0 else []
+    t0 = time.time()
+    resf = open(os.path.join(env.out, "results.jsonl"), "a")
+    case = a.seed0
+    last = case + a.cases if a.cases else None
+    done = 0
+    with ThreadPoolExecutor(a.jobs) as ex:
+        pending = set()
+
+        def submit():
+            nonlocal case
+            if time.time() - t0 > a.budget or (last is not None and case >= last):
+                return False
+            pending.add(ex.submit(kade_run_case, env, case, corpus, a.runs))
+            case += 1
+            return True
+        for _ in range(a.jobs * 2):
+            if not submit():
+                break
+        while pending:
+            fut = next(as_completed(pending))
+            pending.discard(fut)
+            try:
+                c = fut.result()
+            except Exception as e:  # keep fuzzing; record the driver error
+                c = {"case": -1, "origin": "driver", "features": {}, "runs": [], "skip": "driver error: %r" % e}
+            resf.write(json.dumps(c) + "\n")
+            resf.flush()
+            done += 1
+            if any(r["verdict"] == "DIFF" for r in c["runs"]):
+                print("DIVERGENCE case%d" % c["case"], flush=True)
+            if done % 200 == 0:
+                print("%d cases, %.0f s" % (done, time.time() - t0), flush=True)
+            submit()
+    resf.close()
+    with open(os.path.join(env.out, "wall.txt"), "w") as f:
+        f.write("%.0f\n" % (time.time() - t0))
+    divdir = os.path.join(env.out, "divergences")
+    if not a.no_minimise and os.path.isdir(divdir):
+        runs = [os.path.join(divdir, c, r) for c in sorted(os.listdir(divdir))
+                for r in sorted(os.listdir(os.path.join(divdir, c)))
+                if not os.path.exists(os.path.join(divdir, c, r, "min.ka"))]
+        with ThreadPoolExecutor(a.jobs) as ex:
+            for m in ex.map(lambda d: kade_minimise(env, d), runs):
+                print("minimised:", m, flush=True)
+    shutil.rmtree(env.work, ignore_errors=True)
+    txt, ndiff = kasa_summarise(env.out, time.time() - t0)
+    txt = txt.replace("kafuzz kasa summary", "kafuzz kade summary")
+    with open(os.path.join(env.out, "summary.txt"), "w") as f:
+        f.write(txt)
+    print(txt)
+    return 1 if ndiff else 0
+
+
+def cmd_kade_recheck(d):
+    d = os.path.abspath(d)
+    env = KadeEnv(os.environ.get("KAFUZZ_OUT") or d, float(os.environ.get("KAFUZZ_TIMEOUT", "60")))
+    bad = 0
+    dd = os.path.join(d, "divergences")
+    for case in sorted(os.listdir(dd)) if os.path.isdir(dd) else []:
+        for run in sorted(os.listdir(os.path.join(dd, case))):
+            rd = os.path.join(dd, case, run)
+            cmd = json.load(open(os.path.join(rd, "cmd.json")))
+            w = os.path.join(env.work, case, run)
+            os.makedirs(w)
+            shutil.copy(os.path.join(rd, "model.ka"), os.path.join(w, "model.ka"))
+            res = kade_compare_run(env, w, cmd["opts"])
+            print(case, run, res["verdict"], res.get("kinds", res.get("reason", "")), flush=True)
+            bad += res["verdict"] == "DIFF"
+    shutil.rmtree(env.work, ignore_errors=True)
+    return 1 if bad else 0
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -2320,6 +2606,14 @@ def main(argv):
         return cmd_kasa(argv[2:])
     if c == "kasa-recheck":
         return cmd_kasa_recheck(argv[2])
+    if c == "kade":
+        return cmd_kade(argv[2:])
+    if c == "kade-recheck":
+        return cmd_kade_recheck(argv[2])
+    if c == "kade-minimise":
+        out = os.environ.get("KAFUZZ_OUT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(argv[2]))))
+        print(kade_minimise(KadeEnv(out, float(os.environ.get("KAFUZZ_TIMEOUT", "60"))), os.path.abspath(argv[2])))
+        return 0
     if c == "kasa-minimise":
         out = os.environ.get("KAFUZZ_OUT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(argv[2]))))
         print(kasa_minimise(KasaEnv(out, float(os.environ.get("KAFUZZ_TIMEOUT", "120"))), os.path.abspath(argv[2])))

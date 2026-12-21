@@ -3,6 +3,17 @@
 use crate::json::Json;
 use std::rc::Rc;
 
+thread_local! {
+    /// The empty file name of the dummy positions, shared: `Loc::dummy()`
+    /// is called for every node an algebraic rewriting builds (KaDE's
+    /// derivatives), and `Rc::from("")` allocates each time.
+    static EMPTY_FILE: Rc<str> = Rc::from("");
+}
+
+fn empty_file() -> Rc<str> {
+    EMPTY_FILE.with(Rc::clone)
+}
+
 /// `Lexing.position`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pos {
@@ -15,7 +26,7 @@ pub struct Pos {
 impl Pos {
     /// `Lexing.dummy_pos`.
     pub fn dummy() -> Pos {
-        Pos { fname: Rc::from(""), lnum: 0, bol: 0, cnum: -1 }
+        Pos { fname: empty_file(), lnum: 0, bol: 0, cnum: -1 }
     }
 
     /// Position at the start of a file (`Lexing.from_channel` + `pos_fname`).
@@ -53,7 +64,7 @@ impl Loc {
     /// `Loc.dummy`.
     pub fn dummy() -> Loc {
         let p = Position { chr: -1, line: 0 };
-        Loc { file: Rc::from(""), from: p, to: p }
+        Loc { file: empty_file(), from: p, to: p }
     }
 
     pub fn is_dummy(&self) -> bool {

@@ -44,7 +44,9 @@ pub fn corpus() -> Vec<String> {
                         // the fuzzer's regression models (own test,
                         // kasim/tests/fuzz_regressions.rs): adding one must
                         // not shift the corpus-derived cases of these tests
-                        | "fuzz_regressions") {
+                        | "fuzz_regressions"
+                        // KaDE regression models (dev/oracle/kade_models)
+                        | "kade_models") {
                     walk(&p, out);
                 }
             } else if name.ends_with(".ka") {

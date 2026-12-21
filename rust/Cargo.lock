@@ -219,6 +219,44 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "kade"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-kasa",
+ "kappa-logging",
+ "kappa-odes",
+ "kappa-params",
+ "kappa-sim",
+ "kappa-sitegraph",
+ "kappa-symmetries",
+ "kappa-terms",
+ "kasa",
+ "kasim",
+ "libc",
+ "mimalloc",
+ "ocaml-compat",
+]
+
+[[package]]
+name = "kade-oracle"
+version = "0.1.0"
+dependencies = [
+ "kade",
+ "kappa-ds",
+ "kappa-logging",
+ "kappa-odes",
+ "kappa-params",
+ "kappa-sim",
+ "kappa-symmetries",
+ "kappa-terms",
+ "kasim",
+ "mimalloc",
+ "ocaml-compat",
+]
+
+[[package]]
 name = "kappa-cflow"
 version = "0.1.0"
 dependencies = [
@@ -311,6 +349,17 @@ dependencies = [
  "ocaml-compat",
  "oracle-client",
  "serde_json",
+]
+
+[[package]]
+name = "kappa-odes"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-logging",
+ "kappa-params",
+ "kappa-terms",
+ "ocaml-compat",
 ]
 
 [[package]]

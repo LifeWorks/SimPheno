@@ -291,6 +291,30 @@ impl Renaming {
         Ok(a.len().cmp(&b.len()).then_with(|| a.cmp(&b)))
     }
 
+    /// OCaml's polymorphic `compare` on the record as it is (nothing is
+    /// forced): `immediate` (length first), `delayed` (`None` first),
+    /// `is_identity`, then the tree of `dsts` (Phase 9: KaDE sorts lists of
+    /// `(cc, renaming)` with `compare`)
+    pub fn poly_compare(&self, other: &Renaming) -> Ordering {
+        if self.ptr_eq(other) {
+            return Ordering::Equal;
+        }
+        let a = self.0.borrow();
+        let b = other.0.borrow();
+        a.immediate
+            .len()
+            .cmp(&b.immediate.len())
+            .then_with(|| a.immediate.cmp(&b.immediate))
+            .then_with(|| match (&a.delayed, &b.delayed) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some((x, y)), Some((x2, y2))) => x.poly_compare(x2).then_with(|| y.poly_compare(y2)),
+            })
+            .then_with(|| a.is_identity.cmp(&b.is_identity))
+            .then_with(|| poly_compare_set(&a.dsts, &b.dsts))
+    }
+
     pub fn equal(&self, other: &Renaming) -> KResult<bool> {
         Ok(self.compare(other)? == Ordering::Equal)
     }
@@ -358,6 +382,21 @@ impl Renaming {
     }
 }
 
+/// OCaml's `compare` on a `SetMap` set: the tree (`Empty` first; nodes
+/// compare left, element, right, height, size)
+fn poly_compare_set(a: &Set<usize>, b: &Set<usize>) -> Ordering {
+    match (a.view(), b.view()) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some((l1, v1, r1)), Some((l2, v2, r2))) => poly_compare_set(l1, l2)
+            .then_with(|| v1.cmp(v2))
+            .then_with(|| poly_compare_set(r1, r2))
+            .then_with(|| a.height().cmp(&b.height()))
+            .then_with(|| a.size().cmp(&b.size())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -385,3 +424,4 @@ mod tests {
         assert_eq!(c.inverse().unwrap().to_list().unwrap(), vec![(3, 3), (4, 1)]);
     }
 }
+
