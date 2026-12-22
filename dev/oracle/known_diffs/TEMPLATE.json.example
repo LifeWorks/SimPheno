@@ -1,0 +1,15 @@
+{
+  "ub": "UB-0",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Copy to UB-<n>.json once the fix is in Rust; see docs/rust-rewrite/KNOWN_DIFFS.md",
+  "rules": [
+    {
+      "gates": ["kasa_compare"],
+      "cases": ["examples-*-dbg"],
+      "artifacts": ["stdout"],
+      "when_ocaml": [],
+      "expect": {"normalize": [{"re": "wrong text", "sub": "right text", "side": "ocaml"}]}
+    }
+  ]
+}

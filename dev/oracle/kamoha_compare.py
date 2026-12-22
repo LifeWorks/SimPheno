@@ -24,6 +24,12 @@ byte-level mutants of valid ones).
 import argparse, glob, json, os, random, resource, select, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import known_diffs  # noqa: E402
+
+KD = known_diffs.load()
+SESSION = ('answers', 'rest', 'stderr', 'exit')
+
 D = b'\x1e'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 TIMEOUT = float(os.environ.get('KAMOHA_TIMEOUT', '30'))
@@ -117,6 +123,7 @@ def compare(args, name, msgs):
     ib = run_interactive(args.rust, msgs)
     res = 'SAME'
     detail = ''
+    known = []  # (artifact, UB) of the differences explained by known_diffs
     if ia != ib:
         res = 'DIFF'
         for k, (x, y) in enumerate(zip(ia[0], ib[0])):
@@ -125,7 +132,11 @@ def compare(args, name, msgs):
                 break
         else:
             detail = 'interactive tail: O %r R %r' % ((len(ia[0]),) + ia[1:], (len(ib[0]),) + ib[1:])
-    elif args.batch:
+        if KD:
+            k, bad = KD.explain_all('kamoha_compare', name, known_diffs.seq_items(SESSION, ia, ib))
+            if not bad:
+                res, known = 'SAME', k
+    if res == 'SAME' and args.batch:
         ba = run_batch(args.ocaml, msgs)
         bb = run_batch(args.rust, msgs)
         # a segmentation fault loses the answers not yet flushed, and how
@@ -133,8 +144,15 @@ def compare(args, name, msgs):
         # while it waits for input): then one output must be a prefix of
         # the other (the interactive run compared every answer)
         crash = ba[2] == bb[2] == -11 and ba[1] == bb[1] and (ba[0].startswith(bb[0]) or bb[0].startswith(ba[0]))
-        if ba != bb and not crash:
+        kb, bad = [], [1]
+        if ba != bb and not crash and KD:
+            kb, bad = KD.explain_all('kamoha_compare', name,
+                                     known_diffs.seq_items(('stdout', 'stderr', 'exit'), ba, bb, 'batch-'))
+        if ba != bb and not crash and not bad:
+            known += kb
+        elif ba != bb and not crash:
             res = 'DIFF'
+            known = []
             detail = 'batch: O %r\n R %r' % (tuple(x[:600] if isinstance(x, bytes) else x for x in ba),
                                              tuple(x[:600] if isinstance(x, bytes) else x for x in bb))
     oom = (any(b'Out of memory' in x for x in ia[0]) or b'Out_of_memory' in ia[2]
@@ -152,6 +170,8 @@ def compare(args, name, msgs):
         open(os.path.join(d, 'detail.txt'), 'w').write(detail)
     if ia[3] == 'hang' and res == 'SAME':
         res = 'SAME(hang)'
+    if known and res.startswith('SAME'):
+        res = known_diffs.label(ub for _, ub in known)
     return name, res, detail
 
 

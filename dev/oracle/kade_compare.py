@@ -64,6 +64,10 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import known_diffs  # noqa: E402
+
+KD = known_diffs.load()
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 INTEG = os.path.join(REPO, "tests", "integration")
 
@@ -363,24 +367,31 @@ def produced(root):
     return out
 
 
-def diff_kinds(o, r):
-    """o, r: (root, status, stdout, stderr); the list of differences"""
-    kinds = []
+def diff_items(o, r):
+    """o, r: (root, status, stdout, stderr); the list of differences as
+    (label, artifact, ocaml bytes, rust bytes) (known_diffs.py)"""
+    items = []
     if r[1] in ("timeout", "oom"):
-        kinds.append("Rust " + r[1])
+        items.append(("Rust " + r[1], r[1], None, None))
     if o[1] != r[1]:
-        kinds.append("exit %s vs %s" % (o[1], r[1]))
+        items.append(("exit %s vs %s" % (o[1], r[1]), "exit", str(o[1]).encode(), str(r[1]).encode()))
     if mask(o[2]) != mask(r[2]):
-        kinds.append("stdout")
+        items.append(("stdout", "stdout", mask(o[2]), mask(r[2])))
     if mask(o[3]) != mask(r[3]):
-        kinds.append("stderr")
+        items.append(("stderr", "stderr", mask(o[3]), mask(r[3])))
     fo, fr = produced(o[0]), produced(r[0])
     for p in sorted(set(fo) | set(fr)):
         if p not in fo or p not in fr:
-            kinds.append("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"))
+            items.append(("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"), "file " + p,
+                          mask(fo[p]) if p in fo else None, mask(fr[p]) if p in fr else None))
         elif mask(fo[p]) != mask(fr[p]):
-            kinds.append("file %s" % p)
-    return kinds
+            items.append(("file %s" % p, "file " + p, mask(fo[p]), mask(fr[p])))
+    return items
+
+
+def diff_kinds(o, r):
+    """o, r: (root, status, stdout, stderr); the list of differences"""
+    return [x[0] for x in diff_items(o, r)]
 
 
 def compare_case(job):
@@ -401,8 +412,16 @@ def compare_case(job):
             shutil.rmtree(base, ignore_errors=True)
             return res
     res["status"] = sides["ocaml"][1]
-    diffs = diff_kinds(sides["ocaml"], sides["rust"])
-    if diffs:
+    items = diff_items(sides["ocaml"], sides["rust"])
+    diffs = [x[0] for x in items]
+    known, bad = KD.explain_all("kade_compare", case["id"], items, {"mask": mask, "args": case["args"]})
+    if diffs and not bad:
+        res["verdict"] = "KNOWN"
+        res["known"] = known
+        res["why"] = diffs
+    elif diffs:
+        if known:
+            res["known"] = known
         res["verdict"] = "DIFF"
         res["why"] = diffs
         dd = os.path.join(cfg["out"], "diffs", case["id"])
@@ -502,6 +521,7 @@ def main():
     shutil.rmtree(os.path.join(out, "diffs"), ignore_errors=True)
     counts = {}
     fails = []
+    per_ub = {}
     t0 = time.time()
     with open(os.path.join(out, "results.jsonl"), "w") as rf, multiprocessing.Pool(a.jobs) as pool:
         for res in pool.imap_unordered(compare_case, [(c, cfg) for c in cases], chunksize=1):
@@ -511,13 +531,18 @@ def main():
             counts[(res["src"], v)] = counts.get((res["src"], v), 0) + 1
             if v == "DIFF":
                 fails.append(res)
+            if v == "KNOWN":
+                for _, ub in res["known"]:
+                    per_ub.setdefault(ub, set()).add(res["id"])
     shutil.rmtree(work, ignore_errors=True)
     lines = ["kade_compare: %d cases, %.0f s, ocaml=%s rust=%s" % (len(cases), time.time() - t0, cfg["ocaml"],
                                                                   cfg["rust"])]
     for src in srcs:
         c = {v: n for (s, v), n in counts.items() if s == src}
         lines.append("  %-12s SAME %d  DIFF %d  SKIP %d" % (src, c.get("SAME", 0), c.get("DIFF", 0),
-                                                            c.get("SKIP", 0)))
+                                                            c.get("SKIP", 0))
+                     + ("  KNOWN %d" % c.get("KNOWN", 0) if KD else ""))
+    lines += known_diffs.summary_lines(per_ub, KD, "kade_compare")
     for f in sorted(fails, key=lambda r: r["id"])[:200]:
         lines.append("FAIL %s: %s" % (f["id"], f.get("why")))
     lines.append("RESULT: %s" % ("FAIL (%d)" % len(fails) if fails else "OK"))

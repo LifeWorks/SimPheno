@@ -43,6 +43,24 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "dev", "oracle"))
+import known_diffs  # noqa: E402
+
+# differences attributed to fixed upstream bugs (docs/rust-rewrite/KNOWN_DIFFS.md):
+# a run whose every difference is explained gets the verdict "known"
+KD = known_diffs.load()
+
+
+def explain_known(res, gate, case, items, ctx=None):
+    """items: [(kind, artifact, ocaml bytes, rust bytes)] of a DIFF run;
+    turns the verdict into "known" when every difference is explained."""
+    if not KD or res.get("verdict") != "DIFF":
+        return res
+    known, bad = KD.explain_all(gate, case, items, ctx)
+    if known and not bad:
+        res["verdict"] = "known"
+        res["known"] = known
+    return res
 
 # ---------------------------------------------------------------------------
 # Generator
@@ -1426,15 +1444,18 @@ def compare_run(env, w, opts, timeout=None):
     res["time_rust"] = round(el_r, 3)
     kinds = []
     details = []
+    items = []  # (kind, artifact, ocaml, rust) for known_diffs
     if st_o != st_r:
         kinds.append("status")
         details.append("status: ocaml=%s rust=%s" % (st_o, st_r))
+        items.append(("status", "exit", str(st_o).encode(), str(st_r).encode()))
     for s in ("stdout", "stderr"):
         a = open(os.path.join(w, "ocaml." + s), "rb").read()
         b = open(os.path.join(w, "rust." + s), "rb").read()
         if a != b and mask(a) != mask(b):
             if not (s == "stdout" and "--time-independent" not in opts and mask_kastor(a) == mask_kastor(b)):
                 kinds.append(s)
+                items.append((s, s, mask(a), mask(b)))
     fo = tree_files(os.path.join(w, "ocaml"))
     fr = tree_files(os.path.join(w, "rust"))
     # story files written by (the OCaml) KaStor: cflow_* / story_* (cflowFileName)
@@ -1451,16 +1472,21 @@ def compare_run(env, w, opts, timeout=None):
             continue
         if f not in fo or f not in fr:
             kinds.append("missing:" + f)
+            items.append((kinds[-1], "file " + f,
+                          mask(open(os.path.join(w, "ocaml", f), "rb").read()) if f in fo else None,
+                          mask(open(os.path.join(w, "rust", f), "rb").read()) if f in fr else None))
             continue
         a = open(os.path.join(w, "ocaml", f), "rb").read()
         b = open(os.path.join(w, "rust", f), "rb").read()
         if a != b and mask(a) != mask(b):
             kinds.append("file:" + f)
+            items.append((kinds[-1], "file " + f, mask(a), mask(b)))
     to, tr = os.path.join(w, "ocaml.jsonl"), os.path.join(w, "rust.jsonl")
     if os.path.exists(to) or os.path.exists(tr):
         if not (os.path.exists(to) and os.path.exists(tr)):
             kinds.append("trace")
             details.append("trace file missing on one side")
+            items.append(("trace", "trace", None, None))
         else:
             # KaStor (stories of $TRACK) inherits KAPPA_LOCKSTEP and logs its
             # command line, which holds a random temporary trace file name
@@ -1474,6 +1500,8 @@ def compare_run(env, w, opts, timeout=None):
             if p.returncode != 0:
                 kinds.append("trace")
                 details.append(txt[:3000])
+                items.append(("trace", "trace", open(to, "rb").read() if KD else None,
+                              open(tr, "rb").read() if KD else None))
     # statistics from the OCaml trace
     if os.path.exists(to):
         data = open(to, "rb").read()
@@ -1491,7 +1519,7 @@ def compare_run(env, w, opts, timeout=None):
     res["kinds"] = kinds
     res["details"] = details
     res["verdict"] = "DIFF" if kinds else "identical"
-    return res
+    return explain_known(res, "kafuzz", os.path.basename(w), items, {"opts": opts, "workdir": w, "mask": mask})
 
 
 def make_case(case, corpus):
@@ -1719,7 +1747,8 @@ def summarise(out, wall=None):
     if wall is not None:
         L.append("wall clock: %.0f s" % wall)
     L.append("models: %d (generated %d, corpus mutants %d)" % (len(res), origins["gen"], origins["mutant"]))
-    L.append("runs: %d identical, %d DIFF, %d skipped" % (nruns["identical"], nruns["DIFF"], nruns["skip"]))
+    L.append("runs: %d identical, %d DIFF, %d skipped" % (nruns["identical"], nruns["DIFF"], nruns["skip"])
+             + (", %d known (fixed UBs)" % nruns["known"] if nruns["known"] else ""))
     L.append("simulated: %d events, %d loop iterations (OCaml lockstep lines)" % (events, iterations))
     L.append("outcomes: " + ", ".join("%s %d" % kv for kv in sorted(outcomes.items())))
     L.append("exit statuses (OCaml): " + ", ".join("%s: %d" % kv for kv in sorted(statuses.items())))
@@ -2074,27 +2103,37 @@ def kasa_compare_run(env, w, opts):
     sr = kasa_run_side(env, w, "rust", opts)
     res["status"] = so[0]
     kinds = []
+    items = []  # (kind, artifact, ocaml, rust) for known_diffs
     if kc.UNPORTED in sr[2]:
         kinds.append("unported")
+        items.append(("unported", "unported", None, None))
     if sr[0] in ("timeout", "oom"):
         kinds.append("Rust " + sr[0])
+        items.append((kinds[-1], sr[0], None, None))
     if so[0] != sr[0]:
         kinds.append("exit %s vs %s" % (so[0], sr[0]))
+        items.append((kinds[-1], "exit", str(so[0]).encode(), str(sr[0]).encode()))
     if kc.mask(so[1]) != kc.mask(sr[1]):
         kinds.append("stdout")
+        items.append(("stdout", "stdout", kc.mask(so[1]), kc.mask(sr[1])))
     if kc.mask(so[2]) != kc.mask(sr[2]):
         kinds.append("stderr")
+        items.append(("stderr", "stderr", kc.mask(so[2]), kc.mask(sr[2])))
     fo, fr = kc.produced(os.path.join(w, "ocaml")), kc.produced(os.path.join(w, "rust"))
     for p in sorted(set(fo) | set(fr)):
         if p not in fo or p not in fr:
             kinds.append("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"))
+            items.append((kinds[-1], "file " + p, kc.mask(fo[p]) if p in fo else None,
+                          kc.mask(fr[p]) if p in fr else None))
         elif os.path.basename(p) == "profiling.html":
             continue
         elif kc.mask(fo[p]) != kc.mask(fr[p]):
             kinds.append("file %s" % p)
+            items.append((kinds[-1], "file " + p, kc.mask(fo[p]), kc.mask(fr[p])))
     res["verdict"] = "DIFF" if kinds else "identical"
     res["kinds"] = kinds
-    return res
+    return explain_known(res, "kafuzz-kasa", os.path.basename(w), items, {"opts": opts, "workdir": w,
+                                                                          "mask": kc.mask})
 
 
 def kasa_ocaml_syntax(env, w):
@@ -2194,7 +2233,8 @@ def kasa_summarise(out, wall=None):
     L.append("models: %d (generated %d, corpus mutants %d, driver errors %d; syntax %s)" % (
         len(res), origins["gen"], origins["mutant"], origins["driver"],
         ", ".join("%s: %d" % kv for kv in sorted((str(k), v) for k, v in syn.items()))))
-    L.append("runs: %d identical, %d DIFF, %d skipped" % (verdicts["identical"], verdicts["DIFF"], verdicts["skip"]))
+    L.append("runs: %d identical, %d DIFF, %d skipped" % (verdicts["identical"], verdicts["DIFF"], verdicts["skip"])
+             + (", %d known (fixed UBs)" % verdicts["known"] if verdicts["known"] else ""))
     L.append("skips: " + ", ".join("%s: %d" % kv for kv in sorted(skips.items())))
     L.append("exit statuses (OCaml): " + ", ".join("%s: %d" % kv for kv in sorted(statuses.items())))
     L.append("option use (runs): " + ", ".join("%s %d" % kv for kv in sorted(flags.items())))
@@ -2427,11 +2467,13 @@ def kade_compare_run(env, w, opts):
         return res
     sr = kasa_run_side(env, w, "rust", opts)
     res["status"] = so[0]
-    kinds = kc.diff_kinds((os.path.join(w, "ocaml"), so[0], so[1], so[2]),
+    items = kc.diff_items((os.path.join(w, "ocaml"), so[0], so[1], so[2]),
                           (os.path.join(w, "rust"), sr[0], sr[1], sr[2]))
+    kinds = [x[0] for x in items]
     res["verdict"] = "DIFF" if kinds else "identical"
     res["kinds"] = kinds
-    return res
+    return explain_known(res, "kafuzz-kade", os.path.basename(w), items, {"opts": opts, "workdir": w,
+                                                                          "mask": kc.mask})
 
 
 def kade_ocaml_syntax(env, w):

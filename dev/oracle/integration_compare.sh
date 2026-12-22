@@ -23,6 +23,10 @@
 #     reported as RAWDIFF;
 # and, for every *.ref, if the OCaml output matches it as `make` checks it,
 # the Rust one must match too (REFFAIL otherwise).
+# A STATUS/MISSING/DIFF/RAWDIFF that dev/oracle/known_diffs.py attributes to
+# a fixed upstream bug is reported as "KNOWN(UB-n) ..." instead (and its
+# REFFAIL check is skipped); a test whose only differences are known is
+# "KNOWN" (docs/rust-rewrite/KNOWN_DIFFS.md; env KNOWN_DIFFS=0: strict).
 # Summary in OUTDIR/summary.txt; exit status 0 iff no DIFF/RAWDIFF/REFFAIL.
 set -u
 [ $# -ge 3 ] || { echo "usage: $0 OCAMLBIN RUSTBIN OUTDIR [KIND|KIND/TEST ...]" >&2; exit 2; }
@@ -36,6 +40,9 @@ JOBS=${JOBS:-8}
 TIMEOUT=${TIMEOUT:-1800}
 [ $# -gt 0 ] || set -- simulation compiler boolean_parameters
 export OUTDIR ROOT TIMEOUT
+KD="$ROOT/dev/oracle/known_diffs.py"
+KD_ACTIVE=; python3 -I "$KD" active && KD_ACTIVE=1
+export KD KD_ACTIVE
 
 # Binary directories. The Rust KaSim is *copied* next to symlinks to the
 # OCaml tools: KaSim starts KaStor from the directory of its own executable.
@@ -110,10 +117,20 @@ compare_one() {
   kt=$1
   filt() { sed '/uuid/d;/generation time/d;/Kappa Static Analyzer/d;/Analysis launched at/d' "$1"; }
   uuid_mask() { sed -e 's/\(uuid[^0-9-]*\)-\{0,1\}[0-9][0-9]*/\1UUID/g' -e 's/Analysis launched at .*/Analysis launched at DATE/' -e 's/Kappa Static Analyzer ([^)]*)/Kappa Static Analyzer (VERSION)/g' -e 's/generation time: *[0-9.e+-]*/generation time: T/' "$1"; }
+  # known ARTIFACT OCAMLFILE RUSTFILE: prints UB-n iff known_diffs.py
+  # explains the difference (never with an empty registry)
+  known() { [ -n "$KD_ACTIVE" ] && python3 -I "$KD" check integration_compare "$kt" "$@"; }
+  kfiles=" "
   res="$OUTDIR/results/$(echo "$kt" | tr / _)"
   : > "$res"
   st_o=$(cat "$OUTDIR/ocaml/$kt.status"); st_r=$(cat "$OUTDIR/rust/$kt.status")
-  [ "$st_o" = "$st_r" ] || echo "STATUS $kt ocaml=$st_o rust=$st_r" >> "$res"
+  if [ "$st_o" != "$st_r" ]; then
+    if ub=$(known exit <(printf %s "$st_o") <(printf %s "$st_r")); then
+      echo "KNOWN($ub) STATUS $kt ocaml=$st_o rust=$st_r" >> "$res"
+    else
+      echo "STATUS $kt ocaml=$st_o rust=$st_r" >> "$res"
+    fi
+  fi
   [ "$st_o" = 124 ] && echo "TIMEOUT $kt (ocaml)" >> "$res"
   files=$( (cd "$OUTDIR/ocaml/$kt/output" && find . -type f -not -name '*.ref';
             cd "$OUTDIR/rust/$kt/output" && find . -type f -not -name '*.ref') | sort -u)
@@ -122,7 +139,12 @@ compare_one() {
     case $(basename "$f") in profiling.txt|profiling.html|compression_status.txt) continue ;; esac
     o="$OUTDIR/ocaml/$kt/output/$f"; r="$OUTDIR/rust/$kt/output/$f"
     if [ ! -f "$o" ] || [ ! -f "$r" ]; then
-      echo "MISSING $kt/output/$f ocaml=$([ -f "$o" ] && echo y || echo n) rust=$([ -f "$r" ] && echo y || echo n)" >> "$res"
+      if ub=$(known "output/${f#./}" "$([ -f "$o" ] && echo "$o" || echo @missing)" "$([ -f "$r" ] && echo "$r" || echo @missing)"); then
+        echo "KNOWN($ub) MISSING $kt/output/$f ocaml=$([ -f "$o" ] && echo y || echo n) rust=$([ -f "$r" ] && echo y || echo n)" >> "$res"
+        kfiles="$kfiles${f#./} "
+      else
+        echo "MISSING $kt/output/$f ocaml=$([ -f "$o" ] && echo y || echo n) rust=$([ -f "$r" ] && echo y || echo n)" >> "$res"
+      fi
       continue
     fi
     if ! cmp -s "$o" "$r"; then
@@ -130,7 +152,15 @@ compare_one() {
       filt "$o" > "$a"; filt "$r" > "$b"
       if cmp -s "$a" "$b"; then
         uuid_mask "$o" > "$a"; uuid_mask "$r" > "$b"
-        cmp -s "$a" "$b" || echo "RAWDIFF $kt/output/$f" >> "$res"
+        if ! cmp -s "$a" "$b"; then
+          if ub=$(known "output/${f#./}" "$a" "$b"); then
+            echo "KNOWN($ub) RAWDIFF $kt/output/$f" >> "$res"; kfiles="$kfiles${f#./} "
+          else
+            echo "RAWDIFF $kt/output/$f" >> "$res"
+          fi
+        fi
+      elif ub=$(known "output/${f#./}" "$a" "$b"); then
+        echo "KNOWN($ub) DIFF $kt/output/$f" >> "$res"; kfiles="$kfiles${f#./} "
       else
         echo "DIFF $kt/output/$f" >> "$res"
       fi
@@ -142,13 +172,16 @@ compare_one() {
     refp="$ROOT/tests/integration/$kt/output/$ref"
     ok() { [ -f "$1" ] && filt "$1" | cmp -s "$refp" - || { [ ! -f "$1" ] && [ ! -s "$refp" ]; }; }
     if ok "$OUTDIR/ocaml/$kt/output/$base"; then
+      case $kfiles in *" $base "*) continue ;; esac  # a known difference
       ok "$OUTDIR/rust/$kt/output/$base" || echo "REFFAIL $kt/output/$base" >> "$res"
     else
       echo "REF-OCAML-FAILS $kt/output/$base" >> "$res"
     fi
   done
-  if grep -q -v '^REF-OCAML-FAILS\|^TIMEOUT' "$res"; then
+  if grep -q -v '^REF-OCAML-FAILS\|^TIMEOUT\|^KNOWN(' "$res"; then
     echo "FAIL     $kt"
+  elif grep -q '^KNOWN(' "$res"; then
+    echo "KNOWN    $kt"
   else
     echo "OK       $kt"
   fi
@@ -178,5 +211,6 @@ echo $tests | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c 'compare_one {}' | sor
 cat "$OUTDIR"/results/* >> "$OUTDIR/summary.txt" 2>/dev/null
 cat "$OUTDIR/summary.txt"
 n=$(grep -c '^OK' "$OUTDIR/summary.txt"); f=$(grep -c '^FAIL' "$OUTDIR/summary.txt")
-echo "tests OK: $n, FAIL: $f"
+k=$(grep -c '^KNOWN ' "$OUTDIR/summary.txt")
+if [ "$k" = 0 ]; then echo "tests OK: $n, FAIL: $f"; else echo "tests OK: $n, FAIL: $f, KNOWN: $k"; fi
 [ "$f" = 0 ]

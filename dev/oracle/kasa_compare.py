@@ -66,6 +66,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import known_diffs  # noqa: E402
+
+KD = known_diffs.load()
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 INTEG = os.path.join(REPO, "tests", "integration")
 NOFLAGS = ["--no-compute-reachability-analysis"]
@@ -294,24 +298,38 @@ def compare_case(job):
         shutil.rmtree(base, ignore_errors=True)
         return res
     diffs = []
+    items = []  # (label, artifact, ocaml, rust) for known_diffs
     o, r = sides["ocaml"], sides["rust"]
     if rto:
         diffs.append("Rust timeout")
+        items.append((diffs[-1], "timeout", None, None))
     if o[2] != r[2]:
         diffs.append("exit %s vs %s" % (o[2], r[2]))
+        items.append((diffs[-1], "exit", str(o[2]).encode(), str(r[2]).encode()))
     if mask(o[3]) != mask(r[3]):
         diffs.append("stdout")
+        items.append((diffs[-1], "stdout", mask(o[3]), mask(r[3])))
     if mask(o[4]) != mask(r[4]):
         diffs.append("stderr")
+        items.append((diffs[-1], "stderr", mask(o[4]), mask(r[4])))
     fo, fr = produced(o[0]), produced(r[0])
     for p in sorted(set(fo) | set(fr)):
         if p not in fo or p not in fr:
             diffs.append("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"))
+            items.append((diffs[-1], "file " + p, mask(fo[p]) if p in fo else None, mask(fr[p]) if p in fr else None))
         elif os.path.basename(p) == "profiling.html":
             continue
         elif mask(fo[p]) != mask(fr[p]):
             diffs.append("file %s" % p)
-    if diffs:
+            items.append((diffs[-1], "file " + p, mask(fo[p]), mask(fr[p])))
+    known, bad = KD.explain_all("kasa_compare", case["id"], items, {"mask": mask, "args": case["args"]})
+    if diffs and not bad:
+        res["verdict"] = "KNOWN"
+        res["known"] = known
+        res["why"] = diffs
+    elif diffs:
+        if known:
+            res["known"] = known
         res["verdict"] = "DIFF"
         res["why"] = diffs
         dd = os.path.join(cfg["out"], "diffs", case["id"])
@@ -397,6 +415,7 @@ def main():
     shutil.rmtree(os.path.join(out, "diffs"), ignore_errors=True)
     counts = {}
     fails = []
+    per_ub = {}
     with open(os.path.join(out, "results.jsonl"), "w") as rf, multiprocessing.Pool(a.jobs) as pool:
         for res in pool.imap_unordered(compare_case, [(c, cfg) for c in cases], chunksize=1):
             rf.write(json.dumps(res) + "\n")
@@ -405,12 +424,17 @@ def main():
             counts[(res["src"], v)] = counts.get((res["src"], v), 0) + 1
             if v == "DIFF" or (v == "UNPORTED" and (a.strict_unported or res["src"] != "integration")):
                 fails.append(res)
+            if v == "KNOWN":
+                for _, ub in res["known"]:
+                    per_ub.setdefault(ub, set()).add(res["id"])
     shutil.rmtree(work, ignore_errors=True)
     lines = ["kasa_compare: %d cases, ocaml=%s rust=%s extra=%r" % (len(cases), cfg["ocaml"], cfg["rust"], extra)]
     for src in srcs:
         c = {v: n for (s, v), n in counts.items() if s == src}
         lines.append("  %-12s SAME %d  DIFF %d  UNPORTED %d  SKIP %d" % (
-            src, c.get("SAME", 0), c.get("DIFF", 0), c.get("UNPORTED", 0), c.get("SKIP", 0)))
+            src, c.get("SAME", 0), c.get("DIFF", 0), c.get("UNPORTED", 0), c.get("SKIP", 0))
+            + ("  KNOWN %d" % c.get("KNOWN", 0) if KD else ""))
+    lines += known_diffs.summary_lines(per_ub, KD, "kasa_compare")
     unp = sorted(set(json.loads(l)["why"] for l in open(os.path.join(out, "results.jsonl"))
                      if json.loads(l)["verdict"] == "UNPORTED"))
     if unp:

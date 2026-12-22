@@ -10,6 +10,11 @@ agents, and with odd delimiters.
 """
 import os, re, shutil, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import known_diffs  # noqa: E402
+
+KD = known_diffs.load()
+
 D = b'\x1e'
 O, R, OUT = sys.argv[1:4]
 os.makedirs(OUT, exist_ok=True)
@@ -49,7 +54,7 @@ def run(exe, args, inp, argv0=None, timeout=60):
         return (e.stdout or b''), b'<timeout>', 'hang'
 
 
-n = ok = 0
+n = ok = kn = 0
 cases = []
 for a in ARGS:
     cases.append(('KaMoHa', a, INPUT, None))
@@ -94,10 +99,22 @@ for name, args, inp, agents in cases:
     # the first request then kills it with SIGPIPE, one of OCaml's own
     # outcomes (job 316213), which a loaded node may not show in 60 runs
     dv5 = agents is not None and b == (b'', b'', -13)
+    known = None
+    if KD and not (b in seen or dv5):
+        # case id for the registry: the binary (or dir:AGENTS) and its arguments
+        cid = ' '.join([name] + args)
+        for a in seen:
+            k, bad = KD.explain_all('agents_cli_compare', cid, known_diffs.seq_items(('stdout', 'stderr', 'exit'), a, b))
+            if not bad:
+                known = k
+                break
     if b in seen or dv5:
         ok += 1
         print('OK', name, args, '(OCaml outcomes: %d)' % len(seen) if len(seen) > 1 else '')
+    elif known:
+        kn += 1
+        print(known_diffs.label(ub for _, ub in known), name, args)
     else:
         print('DIFF', name, args, ''.join('\n O %r' % (a,) for a in seen), '\n R', b)
-print('agents cli: %d/%d identical' % (ok, n))
-sys.exit(0 if ok == n else 1)
+print('agents cli: %d/%d identical' % (ok, n) + (', %d known diffs' % kn if kn else ''))
+sys.exit(0 if ok + kn == n else 1)

@@ -29,6 +29,12 @@ mutants of valid requests).
 import argparse, base64, glob, json, os, random, resource, select, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import known_diffs  # noqa: E402
+
+# --left is the OCaml (oracle) side, --right the Rust side
+KD = known_diffs.load()
+
 D = b'\x1e'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 TIMEOUT = float(os.environ.get('SWITCHMAN_TIMEOUT', '60'))
@@ -174,7 +180,13 @@ def compare(args, name, reqs):
     b = masked(reqs, run(args.right_exe, reqs))
     res = 'SAME' if a == b else 'DIFF'
     detail = ''
-    if res == 'DIFF':
+    known = []  # (artifact, UB) of the differences explained by known_diffs
+    if res == 'DIFF' and KD:
+        k, bad = KD.explain_all('switchman_compare', name,
+                                known_diffs.seq_items(('answers', 'rest', 'stderr', 'exit'), a, b))
+        if not bad:
+            known = k
+    if res == 'DIFF' and not known:
         for k, (x, y) in enumerate(zip(a[0], b[0])):
             if x != y:
                 detail = 'answer %d to %r:\n L %r\n R %r' % (k, reqs[k][:200], x[:800], y[:800])
@@ -191,6 +203,8 @@ def compare(args, name, reqs):
                                                        + b'\n--rc-- ' + str(b[3]).encode())
     elif a[0] and a[0][-1] == b'<timeout>':
         res = 'SAME(timeout)'
+    if known:
+        res = known_diffs.label(ub for _, ub in known)
     if args.keep and res != 'DIFF':
         d = os.path.join(args.out, 'kept', name)
         os.makedirs(d, exist_ok=True)
