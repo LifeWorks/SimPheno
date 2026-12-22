@@ -1,5 +1,7 @@
 //! Byte comparison of the Rust `KaStor` with the OCaml one
-//! (`_build/install/default/bin/KaStor`): stdout, stderr, exit code and
+//! (`_build/install/default/bin/KaStor`, or `$KNOWN_DIFFS_PATCHED_BIN/KaStor`
+//! when it exists: the patched oracle of the fixed story-table bugs UB-61
+//! and UB-62, docs/rust-rewrite/KNOWN_DIFFS.md): stdout, stderr, exit code and
 //! every file written (in the output directory and the working
 //! directory). Only the timings OCaml itself varies are masked: the
 //! `Dot generation time` value of the dot files and the duration column
@@ -38,8 +40,14 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
 }
 
+/// The OCaml `KaStor`: the patched one of `$KNOWN_DIFFS_PATCHED_BIN`
+/// (dev/oracle/known_diffs/build_patched.sh) when there is one (the story
+/// table has UB-61 and UB-62 fixed), else the repository's.
 fn ocaml() -> Option<PathBuf> {
-    let p = repo().join("_build/install/default/bin/KaStor");
+    let patched = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
+        .map(|p| PathBuf::from(p).join("KaStor"))
+        .filter(|p| p.exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"));
+    let p = patched.unwrap_or_else(|| repo().join("_build/install/default/bin/KaStor"));
     if p.exists() {
         Some(p)
     } else if std::env::var("KAPPA_SKIP_ORACLE").is_ok() {

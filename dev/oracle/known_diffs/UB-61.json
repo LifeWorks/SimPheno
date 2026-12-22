@@ -1,0 +1,13 @@
+{
+  "ub": "UB-61",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Dag.BucketTable.add_story (aux_outer, empty prehash suffix on an Outer_leave) recorded the new story as an occurrence of the leaf's story without comparing them, so a story with fewer events, or with the same events in a different causal order, was merged into another one and never printed. Fixed together with UB-62 (To_inner dropped its outer map), in one patch (UB-61.patch): the leaf case goes through aux_outer2 (canonical forms compared), the To_inner map is kept and searched. Changes the stories found by KaStor (and KaSim's story output): story files, *_Summary.dat lines and occurrence counts, numbering. No per-artifact rules: KaStor is compared strictly against the patched OCaml oracle $KNOWN_DIFFS_PATCHED_BIN (dev/oracle/known_diffs/build_patched.sh), which also holds the patched Layer-2 oracle oracle_causal used by kappa-cflow/tests/oracle_causal.rs (stories_match).",
+  "oracle_patch": "UB-61.patch",
+  "patched_oracle": {
+    "tools": ["KaStor", "KaSim", "KaSimAgent"],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

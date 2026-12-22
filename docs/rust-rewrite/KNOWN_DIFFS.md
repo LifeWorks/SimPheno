@@ -7,7 +7,10 @@ UB-148 (KaDE DOTNET groups, same patched-oracle hook; fixed in Rust,
 "Patched KaDE oracle (several fixed UBs)" below. UB-18 with UB-8
 (6becdf708) and UB-1 with UB-9 (fixed in Rust 2026-12-22;
 ValMap) are trajectory-changing: strict comparison against the patched
-OCaml KaSim ("Patched KaSim oracle" below).
+OCaml KaSim ("Patched KaSim oracle" below). UB-61 with UB-62 (Dag story
+table; fixed in Rust 2026-12-22) change the stories KaStor finds: strict
+comparison against the patched OCaml KaStor ("Patched KaStor oracle"
+below).
 
 ## Problem
 
@@ -189,19 +192,23 @@ Build (in a copy of the sources; the working tree is never patched):
 `dev/oracle/known_diffs/build_patched.sh OUT [UB-n ...]` (default: every
 fixed entry with an `oracle_patch`; formerly `build_patched_kade.sh`) writes
 all eight OCaml tools (`OUT/bin/{KaSim,KaStor,KaDE,KaSa,KaSimAgent,KaSaAgent,KaMoHa,KappaSwitchman}`,
-combined patches), the patched Layer-2 oracle `OUT/bin/kappa_oracle`
+combined patches), the patched Layer-2 oracles `OUT/bin/kappa_oracle`
 (dev/oracle/kappa_oracle.ml; used by `kappa-ds/tests/oracle_collections.rs`
-for `ValMap`, UB-1/UB-9), `OUT/bin/PATCHES`, and `OUT/bin/only/UB-n/KaDE` for the
+for `ValMap`, UB-1/UB-9) and `OUT/bin/oracle_causal`
+(dev/oracle/oracle_causal.ml; used by `kappa-cflow/tests/oracle_causal.rs`
+for the story table, UB-61/UB-62), `OUT/bin/PATCHES`, and `OUT/bin/only/UB-n/KaDE` for the
 UBs with a kade_compare hook, from the copy `OUT/src` (dune builds there
 incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
-UB-18 + UB-1 (with UB-9), 2026-12-22): `/data/fengs/kappa-hpc/runs/11/patched1/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched1/bin`
-(older builds: `runs/11/patched18/bin` has UB-142 + UB-148 + UB-18, without
-UB-1/UB-9, and `runs/11/patched/bin` has KaDE only; with them the UB-1 (and
-UB-18) cases are DIFF). An entry whose OCaml change is part of another
-entry's patch (UB-9, in UB-1.patch) has `"oracle_patch": ""`, so that the
-patch is applied once.
+UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62), 2026-12-22):
+`/data/fengs/kappa-hpc/runs/11/patched61/bin`; gates export
+`KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched61/bin`
+(older builds: `runs/11/patched1/bin` has everything but UB-61/UB-62 and no
+`oracle_causal`, `runs/11/patched18/bin` has UB-142 + UB-148 + UB-18, and
+`runs/11/patched/bin` has KaDE only; with them the cases of the later fixes
+are DIFF). An entry whose OCaml change is part of another entry's patch
+(UB-9 in UB-1.patch, UB-62 in UB-61.patch) has `"oracle_patch": ""`, so
+that the patch is applied once.
 Rebuild it whenever an entry with an `oracle_patch` is added or the oracle
 sources change. The default directory of the KaDE hooks (no env) is
 `_build-ub/install/default/bin` under the repository root.
@@ -260,6 +267,37 @@ every model with a unary-rate rule the same way (`UB-1.json`, `UB-9.json`:
   their inputs do not reach UB-18 or UB-1.
 - Strict mode (`KNOWN_DIFFS=0`) compares with the unpatched OCaml KaSim:
   that is how the reach of the bug is measured (unpatched vs patched OCaml).
+
+### Patched KaStor oracle (UB-61/UB-62)
+
+UB-61 with UB-62 (`Dag.BucketTable.add_story`: a story merged into a leaf
+without comparison; a `To_inner` node dropping its outer map) change which
+stories KaStor finds and prints (story files, `*_Summary.dat` lines and
+occurrence counts, numbering) and add canonical-form events to
+`profiling.html`. As for UB-18 and UB-1 there is no per-artifact rule
+(`UB-61.json`: `"oracle_patch": "UB-61.patch"`, `"rules": []`; `UB-62.json`:
+`"oracle_patch": ""`, part of UB-61.patch): KaStor is compared **strictly
+against the patched OCaml KaStor** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-61 in
+its `PATCHES`).
+
+- Already wired through `patched_bin.sh` (KaStor is one of its
+  `PATCHED_SIM_TOOLS`): `integration_compare.sh` (cflows, trace_analysis),
+  `examples_compare.sh`, `agent_compare.sh`, `kafuzz.py` (KaSim mode copies
+  the patched KaStor), `fuzz_regressions.rs`.
+- Cargo test `kastor/tests/compare_ocaml.rs` takes the OCaml KaStor from
+  `$KNOWN_DIFFS_PATCHED_BIN/KaStor` when it exists (else
+  `_build/install/default/bin/KaStor`); its default traces reach the bug
+  (with the unpatched KaStor `traces_match` fails 8 of 36 runs on the
+  `create` trace: extra canonical-form rows in `profiling.html`).
+- Cargo test `kappa-cflow/tests/oracle_causal.rs` uses the patched Layer-2
+  oracle `$KNOWN_DIFFS_PATCHED_BIN/oracle_causal` (built by
+  `build_patched.sh`) when it exists: `stories_match` compares the bucket
+  table (`count_stories`, `hash_list`, `fold_table`, printed stories).
+- The gate's test part must therefore export `KNOWN_DIFFS_PATCHED_BIN`
+  (it already does since UB-18). Not wired: `dev/oracle/interactive_compare.sh`
+  (reads `_build/install/default/bin/KaStor` directly).
+- KaSim's lockstep traces do not depend on the story table: the lockstep
+  reference stays /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
 
 ## Workflow for one fix
 

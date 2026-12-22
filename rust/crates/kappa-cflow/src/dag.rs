@@ -1116,12 +1116,10 @@ pub mod bucket_table {
                             self.aux_inner2(log_info, error, &cannonic_form, &cannonic_form2, *id2, assoc, table)?;
                         Ok((error, log_info, table, Rc::new(OuterTree::ToInner(map.clone(), inner))))
                     }
-                    OuterTree::Leave(_q, id2) => {
-                        // upstream: merged whatever the rest `_q` of the
-                        // other prehash
-                        let (error, table) = self.add_story_info(error, *id2, table)?;
-                        Ok((error, log_info, table, outer_tree.clone()))
-                    }
+                    // UB-61: the stored story is compared (canonical forms
+                    // when the rest is empty, a new story otherwise) instead
+                    // of being merged unconditionally
+                    OuterTree::Leave(l2, id2) => self.aux_outer2(log_info, error, &[], l2, *id2, table),
                     OuterTree::ToInner(map, inner) => {
                         let (error, log_info, suffix2) =
                             canonicalize(self.parameter, self.handler, log_info, error, &assoc.graph);
@@ -1161,14 +1159,25 @@ pub mod bucket_table {
                         Ok((error, log_info, table, Rc::new(OuterTree::Node(m, None))))
                     }
                     OuterTree::Leave(l2, id2) => self.aux_outer2(log_info, error, suffix, l2, *id2, table),
-                    OuterTree::ToInner(_map, inner) => {
-                        // upstream: the outer map is dropped
-                        let (error, log_info, id, table) = self.add_story(error, log_info, assoc.clone(), table)?;
-                        let m = Map::empty()
-                            .add(t.clone(), Rc::new(OuterTree::Leave(q.to_vec(), id)))
-                            .add(t.clone(), Rc::new(OuterTree::Leave(q.to_vec(), id)));
-                        Ok((error, log_info, table, Rc::new(OuterTree::ToInner(m, inner.clone()))))
-                    }
+                    // UB-62: the outer map is kept and searched, like the
+                    // map of an `Outer_node`
+                    OuterTree::ToInner(map, inner) => match map.find_option(t) {
+                        None => {
+                            let (error, log_info, id, table) = self.add_story(error, log_info, assoc.clone(), table)?;
+                            let m = map.add(t.clone(), Rc::new(OuterTree::Leave(q.to_vec(), id)));
+                            Ok((error, log_info, table, Rc::new(OuterTree::ToInner(m, inner.clone()))))
+                        }
+                        Some(outer_tree2) => {
+                            let (error, log_info, table2, outer_tree3) =
+                                self.aux_outer(log_info, error, assoc, q, outer_tree2, table)?;
+                            if Rc::ptr_eq(&outer_tree3, outer_tree2) {
+                                Ok((error, log_info, table2, outer_tree.clone()))
+                            } else {
+                                let m = map.add(t.clone(), outer_tree3);
+                                Ok((error, log_info, table2, Rc::new(OuterTree::ToInner(m, inner.clone()))))
+                            }
+                        }
+                    },
                 },
             }
         }
@@ -1188,6 +1197,23 @@ pub mod bucket_table {
         table: Table,
     ) -> Result<(Errors, LogInfo, Table), Exn> {
         let (error, log_info, graph) = graph_of_grid(parameter, handler, log_info, error, &grid)?;
+        add_story_graph(parameter, handler, log_info, error, grid, graph, pretrace, story_info, table)
+    }
+
+    /// The part of `add_story` after `graph_of_grid`: adds a story given its
+    /// graph (the story-table regression tests build graphs directly)
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_story_graph(
+        parameter: &Parameter,
+        handler: &Handler,
+        log_info: LogInfo,
+        error: Errors,
+        grid: Rc<Grid>,
+        graph: Graph,
+        pretrace: Rc<Vec<Step>>,
+        story_info: StoryInfo,
+        table: Table,
+    ) -> Result<(Errors, LogInfo, Table), Exn> {
         let (error, prehash) = prehash(parameter, handler, error, &graph);
         let graph = Rc::new(graph);
         let story_info = Rc::new(story_info);

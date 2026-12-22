@@ -1,5 +1,7 @@
 //! Differential tests of `graph_closure`, `causal` (part 2) and `dag`
-//! against OCaml (`oracle_causal`, see dev/oracle/oracle_causal.ml).
+//! against OCaml (`oracle_causal`, see dev/oracle/oracle_causal.ml; the
+//! patched one of `$KNOWN_DIFFS_PATCHED_BIN` when it exists, since the
+//! story table has UB-61 and UB-62 fixed).
 //!
 //! * `closure_match`: every closure algorithm and configuration, the top
 //!   down closure with delta 1 and 2, the transitive reduction and the
@@ -53,8 +55,22 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
 }
 
+/// The patched `oracle_causal` of `$KNOWN_DIFFS_PATCHED_BIN`
+/// (dev/oracle/known_diffs/build_patched.sh), when there is one: the story
+/// table has UB-61 and UB-62 fixed, so the bucket table is compared with
+/// the patched OCaml `Dag`.
+fn patched_oracle() -> Option<PathBuf> {
+    std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
+        .map(|p| PathBuf::from(p).join("oracle_causal"))
+        .filter(|p| p.exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"))
+}
+
 fn spawn() -> Option<Oracle> {
-    match Oracle::spawn_named("oracle_causal") {
+    let o = match patched_oracle() {
+        Some(p) => Oracle::spawn_path(p),
+        None => Oracle::spawn_named("oracle_causal"),
+    };
+    match o {
         Ok(o) => Some(o),
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");

@@ -10,6 +10,9 @@
 #                             (dev/oracle/kappa_oracle.ml) on the patched
 #                             sources, for the differential tests of fixed
 #                             data structures (e.g. ValMap, UB-1/UB-9)
+#   OUT/bin/oracle_causal     the Layer-2 causal/Dag oracle on the patched
+#                             sources (kappa-cflow/tests/oracle_causal.rs;
+#                             story table, UB-61/UB-62)
 #   OUT/bin/only/UB-n/KaDE    sources + UB-n.patch alone, for the KaDE hooks'
 #                             attribution (patched_kade.py), when more than
 #                             one UB is given and UB-n has a KaDE hook
@@ -46,6 +49,9 @@ if [ -z "${PATCHED_VERSION:-}" ]; then
 fi
 echo "== version string: ${PATCHED_VERSION:-unkown}"
 TOOLS="KaSim KaStor KaDE KaSa KaSimAgent KaSaAgent KaMoHa KappaSwitchman"
+# Layer-2 oracles of fixed code (kappa_oracle: ValMap UB-1/UB-9;
+# oracle_causal: Dag story table UB-61/UB-62)
+ORACLES="kappa_oracle oracle_causal"
 target() {
   case $1 in
     KaSim) echo core/main/KaSim.exe ;;
@@ -65,10 +71,16 @@ reset_src() {
   cmp -s "$W/dev/get-git-version.ml.new" "$W/dev/get-git-version.ml" 2>/dev/null \
     && rm "$W/dev/get-git-version.ml.new" || mv "$W/dev/get-git-version.ml.new" "$W/dev/get-git-version.ml"
   rsync -a --delete "$R/gui/js_lib" "$W/gui/"
-  # the Layer-2 oracle alone (dev/oracle/dune holds many executables)
+  # the Layer-2 oracles of $ORACLES alone (dev/oracle/dune holds many
+  # executables): their sources and dune stanzas
   mkdir -p "$W/dev/oracle"
-  cp "$R/dev/oracle/kappa_oracle.ml" "$R/dev/oracle/kappa_oracle.mli" "$W/dev/oracle/"
-  awk '/^\(executable/{n++} n==1' "$R/dev/oracle/dune" > "$W/dev/oracle/dune.new"
+  for o in $ORACLES; do
+    cp "$R/dev/oracle/$o.ml" "$W/dev/oracle/"
+    [ ! -f "$R/dev/oracle/$o.mli" ] || cp "$R/dev/oracle/$o.mli" "$W/dev/oracle/"
+  done
+  awk -v want=" $ORACLES " '/^\(executable/{keep=0; s=1; buf=$0; next}
+    s==1 && /^ \(name /{n=$2; sub(/\)$/,"",n); keep=index(want," " n " ")>0; s=0; if(keep) print buf}
+    keep{print}' "$R/dev/oracle/dune" > "$W/dev/oracle/dune.new"
   cmp -s "$W/dev/oracle/dune.new" "$W/dev/oracle/dune" 2>/dev/null \
     && rm "$W/dev/oracle/dune.new" || mv "$W/dev/oracle/dune.new" "$W/dev/oracle/dune"
 }
@@ -102,8 +114,10 @@ if [ $# -gt 1 ]; then
   done
 fi
 build "$BIN" "$TOOLS" "$@"
-(cd "$W" && dune build dev/oracle/kappa_oracle.exe 2>&1 | tail -30)
-cp -f "$W/_build/default/dev/oracle/kappa_oracle.exe" "$BIN/kappa_oracle"
+for o in $ORACLES; do
+  (cd "$W" && dune build dev/oracle/$o.exe 2>&1 | tail -30)
+  cp -f "$W/_build/default/dev/oracle/$o.exe" "$BIN/$o"
+done
 printf '%s\n' "$@" > "$BIN/PATCHES"
 reset_src  # leave the copy unpatched
 ls -la "$BIN"; cat "$BIN/PATCHES"

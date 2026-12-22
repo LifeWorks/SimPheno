@@ -1,0 +1,14 @@
+{
+  "ub": "UB-62",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Dag.BucketTable.add_story (aux_outer, non-empty prehash suffix on a To_inner node) replaced the node's outer map by a single binding (added twice), so the stories under the dropped map were no longer found and a later isomorphic story was stored again (duplicate story files, split occurrence counts). Fixed with UB-61 (same function): the map is kept and searched like an Outer_node map. Its OCaml change is part of UB-61.patch (no patch of its own, so that build_patched.sh applies it once); comparison as for UB-61: strict against the patched oracle $KNOWN_DIFFS_PATCHED_BIN.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": ["KaStor", "KaSim", "KaSimAgent"],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-61"
+  },
+  "rules": []
+}

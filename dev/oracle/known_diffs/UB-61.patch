@@ -1,0 +1,49 @@
+--- a/core/cflow/dag.ml
++++ b/core/cflow/dag.ml
+@@ -973,9 +973,7 @@
+               table
+           in
+           error, log_info, table, To_inner (map, inner)
+-        | Outer_leave (_q, id') ->
+-          let error, table = add_story_info error story_info id' table in
+-          error, log_info, table, outer_tree
++        | Outer_leave (l', id') -> aux_outer2 log_info error [] l' id' table
+         | To_inner (map, inner) ->
+           let error, log_info, suffix =
+             canonicalize parameter handler log_info error graph
+@@ -1020,16 +1018,25 @@
+                   (PreHashMap.add t' (Outer_leave (q', id')) PreHashMap.empty),
+                 None ) )
+         | Outer_leave (l', id') -> aux_outer2 log_info error suffix l' id' table
+-        | To_inner (_map, inner) ->
+-          let error, log_info, id, table = add_story error assoc table in
+-          ( error,
+-            log_info,
+-            table,
+-            To_inner
+-              ( PreHashMap.add t
+-                  (Outer_leave (q, id))
+-                  (PreHashMap.add t (Outer_leave (q, id)) PreHashMap.empty),
+-                inner ) ))
++        | To_inner (map, inner) ->
++          (match PreHashMap.find_option t map with
++          | None ->
++            let error, log_info, id, table = add_story error assoc table in
++            ( error,
++              log_info,
++              table,
++              To_inner (PreHashMap.add t (Outer_leave (q, id)) map, inner) )
++          | Some outer_tree' ->
++            let error, log_info, table', outer_tree'' =
++              aux_outer log_info error assoc story_info q outer_tree' table
++            in
++            if outer_tree'' == outer_tree' then
++              error, log_info, table', outer_tree
++            else
++              ( error,
++                log_info,
++                table',
++                To_inner (PreHashMap.add t outer_tree'' map, inner) )))
+     in
+     let error, log_info, table, tree =
+       aux_outer log_info error
