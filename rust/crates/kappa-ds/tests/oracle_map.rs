@@ -1,7 +1,9 @@
 //! Layer 2: `kappa_ds::map::Map<i64, i64>` vs OCaml `Mods.IntMap`, comparing
 //! the tree shape (pre-order key/height) after every operation, so that
-//! shape-dependent results (`filter_one`, `root`, OCaml's `union` quirk) are
-//! covered too.
+//! shape-dependent results (`filter_one`, `root`) are covered too. `union`
+//! is compared only where it never takes the branch fixed for UB-8 (first map
+//! lower than the second, at any level); elsewhere the fixed semantics are
+//! checked without the oracle.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -24,6 +26,22 @@ impl SplitMix {
 }
 
 type M = Map<i64, i64>;
+
+/// OCaml `union m1 m2` (recursively) reaches the branch where `m1` is lower
+/// than `m2`, where OCaml uses the wrong key (UB-8, fixed in Rust).
+fn reaches_ub8_branch(m1: &M, m2: &M) -> bool {
+    match (m1.view(), m2.view()) {
+        (None, _) | (_, None) => false,
+        (Some((l1, k1, _, r1)), Some(_)) => {
+            if m1.height() >= m2.height() {
+                let (l2, _, r2) = m2.split(k1);
+                reaches_ub8_branch(l1, &l2) || reaches_ub8_branch(r1, &r2)
+            } else {
+                true
+            }
+        }
+    }
+}
 
 fn shape(m: &M) -> Value {
     json!(m.shape().into_iter().map(|(k, h)| json!([k, h])).collect::<Vec<_>>())
@@ -79,7 +97,7 @@ fn intmap_matches_ocaml() {
         let range = [8u64, 32, 200, 5000][(case % 4) as usize];
         // Generation consults a shadow copy of the Rust state only to respect
         // OCaml preconditions (merge needs ordered disjoint maps; union is
-        // only correct when the first map is at least as tall); results are
+        // only compared with OCaml where it never takes UB-8's branch); results are
         // still compared op by op below.
         let mut shadow: [M; 4] = Default::default();
         let mut ops: Vec<Value> = Vec::new();
@@ -105,7 +123,7 @@ fn intmap_matches_ocaml() {
                 19 => json!(["update", sl, a, b]),
                 20 => json!(["map2", sl, a, b]),
                 21 => json!(["diff", sl, a, b]),
-                22 if shadow[a].height() >= shadow[b].height() => json!(["union", sl, a, b]),
+                22 if !reaches_ub8_branch(&shadow[a], &shadow[b]) => json!(["union", sl, a, b]),
                 23 if match (shadow[a].max_key(), shadow[b].min_elt()) {
                     (Some(x), Some((y, _))) => x < y,
                     _ => true,
@@ -134,23 +152,42 @@ fn intmap_matches_ocaml() {
     }
 }
 
-/// OCaml `union` when the first map is the shorter one re-inserts the wrong
-/// key; check the port reproduces exactly that on small inputs.
+/// UB-8 fixed: `union` when the first map is the shorter one. OCaml
+/// re-inserts the wrong key there; Rust must give a search tree with the
+/// bindings of both maps, the second map winning on shared keys (checked
+/// without the oracle), and match OCaml exactly when the fixed branch is not
+/// reached (the first map at least as tall at every level).
 #[test]
-fn union_quirk_matches_ocaml() {
+fn union_fixed_ub8() {
     if skip_requested() {
         return;
     }
     let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
     let mut g = SplitMix(0x0B0E);
-    for case in 0..300 {
+    let (mut fixed, mut compared) = (0, 0);
+    for case in 0..600 {
         let mut ops = Vec::new();
-        for _ in 0..g.below(4) {
+        let (n0, n1) = if case % 2 == 0 { (g.below(4), 4 + g.below(30)) } else { (4 + g.below(30), g.below(4)) };
+        for _ in 0..n0 {
             ops.push(json!(["add", 0, g.below(40), g.below(3)]));
         }
-        for _ in 0..(4 + g.below(30)) {
+        for _ in 0..n1 {
             ops.push(json!(["add", 1, g.below(40), g.below(3)]));
         }
+        let mut m: [M; 4] = Default::default();
+        for op in &ops {
+            apply(&mut m, op.as_array().unwrap());
+        }
+        let u = m[0].union(&m[1]);
+        u.check_invariants(false).unwrap_or_else(|e| panic!("case {case}: {e}"));
+        let mut exp: std::collections::BTreeMap<i64, i64> = m[0].bindings().into_iter().collect();
+        exp.extend(m[1].bindings());
+        assert_eq!(u.bindings(), exp.into_iter().collect::<Vec<_>>(), "case {case}");
+        if reaches_ub8_branch(&m[0], &m[1]) {
+            fixed += 1;
+            continue;
+        }
+        compared += 1;
         ops.push(json!(["union", 2, 0, 1]));
         ops.push(json!(["shape", 2]));
         ops.push(json!(["bindings", 2]));
@@ -160,4 +197,5 @@ fn union_quirk_matches_ocaml() {
             assert_eq!(apply(&mut m, op.as_array().unwrap()), exp["results"][n], "case {case} op {op}");
         }
     }
+    assert!(fixed > 0 && compared > 0, "fixed {fixed} compared {compared}");
 }

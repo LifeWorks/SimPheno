@@ -9,7 +9,13 @@
 //! masked).
 //!
 //! Needs the OCaml build (`_build/install/default/bin`); skipped with a
-//! message otherwise, or when `KAPPA_SKIP_ORACLE` is set.
+//! message otherwise, or when `KAPPA_SKIP_ORACLE` is set. With
+//! `KNOWN_DIFFS_PATCHED_BIN` holding a patched OCaml KaSim
+//! (dev/oracle/known_diffs/build_patched.sh; not with `KNOWN_DIFFS=0`), the
+//! OCaml KaSim and KaStor come from there (docs/rust-rewrite/KNOWN_DIFFS.md,
+//! "Patched KaSim oracle"). A case whose `cmd.json` has
+//! `"patched_oracle": "UB-n"` needs that patched oracle (its expected
+//! behaviour is the one of a fixed upstream bug) and is skipped without it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
@@ -142,6 +148,28 @@ fn fuzz_regressions_identical() {
     }
     let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fuzz_regressions");
     let _ = std::fs::remove_dir_all(&work);
+    // patched oracle: the OCaml tools with KaSim and KaStor from there
+    let patched = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
+        .map(PathBuf::from)
+        .filter(|p| p.join("KaSim").exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"));
+    let patches = patched
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p.join("PATCHES")).ok())
+        .unwrap_or_default();
+    let ocaml_bin = match &patched {
+        None => ocaml_bin,
+        Some(p) => {
+            let d = work.join("ocaml-bin");
+            std::fs::create_dir_all(&d).unwrap();
+            for e in std::fs::read_dir(&ocaml_bin).unwrap().flatten() {
+                let t = e.file_name();
+                let src = if (t == "KaSim" || t == "KaStor") && p.join(&t).exists() { p.join(&t) } else { e.path() };
+                std::os::unix::fs::symlink(src, d.join(&t)).unwrap();
+            }
+            eprintln!("patched OCaml KaSim/KaStor from {} (PATCHES: {})", p.display(), patches.split_whitespace().collect::<Vec<_>>().join(" "));
+            d
+        }
+    };
     // the OCaml tools (KaStor, ...), with our KaSim
     let mixed = work.join("rust-bin");
     std::fs::create_dir_all(&mixed).unwrap();
@@ -163,6 +191,12 @@ fn fuzz_regressions_identical() {
             serde_json::from_str(&std::fs::read_to_string(case.join("cmd.json")).unwrap()).unwrap();
         let args: Vec<String> =
             cmd["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect();
+        if let Some(ub) = cmd["patched_oracle"].as_str() {
+            if !patches.split_whitespace().any(|u| u == ub) {
+                eprintln!("{name}: skipped (needs the patched OCaml oracle with {ub}: KNOWN_DIFFS_PATCHED_BIN)");
+                continue;
+            }
+        }
         let w = work.join(&name);
         std::fs::create_dir_all(&w).unwrap();
         std::fs::copy(case.join("model.ka"), w.join("model.ka")).unwrap();

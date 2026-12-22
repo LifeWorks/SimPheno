@@ -343,6 +343,19 @@ pub mod set {
 
     type AddGen<T> = fn(&Parameters, Errors, T, &Set<T>) -> (Errors, Set<T>);
 
+    /// UB-18 fix (KaSa logged variant): an element found by the `split` at
+    /// the other set's root is in both sets; report it as `add_gen` does for
+    /// a shared element in the singleton cases (`disjoint_union` logs
+    /// "an already elt has been added", `union` logs nothing). OCaml ignored
+    /// the flag (patched oracle: dev/oracle/known_diffs/UB-18.patch).
+    fn shared_root<T: Ord + Clone>(add_gen: AddGen<T>, parameters: &Parameters, error: Errors, mem: bool, v: &T) -> Errors {
+        if mem {
+            add_gen(parameters, error, v.clone(), &Set::singleton(v.clone())).0
+        } else {
+            error
+        }
+    }
+
     fn union_gen<T: Ord + Clone>(
         add_gen: AddGen<T>,
         parameters: &Parameters,
@@ -360,7 +373,8 @@ pub mod set {
                     if h2 == 1 {
                         add_gen(parameters, error, v2.clone(), s1)
                     } else {
-                        let (error, (l2, _, r2)) = split_with_logs(parameters, error, v1, s2);
+                        let (error, (l2, mem, r2)) = split_with_logs(parameters, error, v1, s2);
+                        let error = shared_root(add_gen, parameters, error, mem, v1);
                         let (error, left) = union_gen(add_gen, parameters, error, l1, &l2);
                         let (error, right) = union_gen(add_gen, parameters, error, r1, &r2);
                         join_with_logs(parameters, error, &left, v1.clone(), &right)
@@ -368,7 +382,8 @@ pub mod set {
                 } else if h1 == 1 {
                     add_gen(parameters, error, v1.clone(), s2)
                 } else {
-                    let (error, (l1, _, r1)) = split_with_logs(parameters, error, v2, s1);
+                    let (error, (l1, mem, r1)) = split_with_logs(parameters, error, v2, s1);
+                    let error = shared_root(add_gen, parameters, error, mem, v2);
                     let (error, left) = union_gen(add_gen, parameters, error, &l1, l2);
                     let (error, right) = union_gen(add_gen, parameters, error, &r1, r2);
                     join_with_logs(parameters, error, &left, v2.clone(), &right)

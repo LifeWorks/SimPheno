@@ -1,0 +1,13 @@
+{
+  "ub": "UB-18",
+  "status": "fixed",
+  "commit": "",
+  "summary": "SetMap.Set.disjoint_union ignored the membership flag of split, so two CCs of a rule picked on overlapping roots could be accepted as one (non-injective) matching and the clash was applied as a real event instead of a null event (also all_injections / unary instances / $TRACK tests). Fixed (with the latent UB-8, Map.union's wrong key, same file): None iff the sets intersect. Trajectory-changing, so there are no per-artifact rules: KaSim (and every tool that simulates: KaSimAgent, KaMoHa, KappaSwitchman) is compared strictly against the patched OCaml oracle, i.e. the binaries of $KNOWN_DIFFS_PATCHED_BIN (dev/oracle/known_diffs/build_patched.sh: OCaml sources + UB-18.patch + every other oracle_patch). The KaSim gates take KaSim/KaSimAgent from that directory when it holds them (docs/rust-rewrite/KNOWN_DIFFS.md, 'Patched KaSim oracle'); lockstep references must be produced with it.",
+  "oracle_patch": "UB-18.patch",
+  "patched_oracle": {
+    "tools": ["KaSim", "KaSimAgent", "KaMoHa", "KappaSwitchman"],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

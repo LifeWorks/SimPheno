@@ -30,6 +30,10 @@ O=$(cd "$1" && pwd); R=$(cd "$2" && pwd); OUT=$3; NFUZZ=${4:-300}
 PY=${PYTHON:-python3}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); A=$ROOT/dev/oracle/agent
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+# patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim): the OCaml
+# KaSimAgent, KappaSwitchman, KaMoHa and KaStor come from there
+# (docs/rust-rewrite/KNOWN_DIFFS.md)
+O=$("$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$O" "$OUT/.bin-ocaml-patched") || exit 2
 OEXE=$(readlink -f "$O/KaSimAgent")
 # bin dirs: KappaSwitchman finds its agents next to its own executable
 mk_bin() { # dir agent [rust]

@@ -1149,8 +1149,19 @@ class Env:
         self.ocamlbin = os.path.join(self.out, ".bin-ocaml")
         self.rustbin = os.path.join(self.out, ".bin-rust")
         os.makedirs(self.out, exist_ok=True)
+        # patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim; not in
+        # strict mode KNOWN_DIFFS=0): the OCaml KaSim and KaStor come from
+        # there (docs/rust-rewrite/KNOWN_DIFFS.md, "Patched KaSim oracle")
+        pb = os.environ.get("KNOWN_DIFFS_PATCHED_BIN") or ""
+        if os.environ.get("KNOWN_DIFFS") == "0" or not os.access(os.path.join(pb, "KaSim"), os.X_OK):
+            pb = ""
+        patched = {t: os.path.join(pb, t) for t in ("KaSim", "KaStor") if pb and os.path.isfile(os.path.join(pb, t))}
+        marker = os.path.join(self.ocamlbin, ".patched")
+        stale = os.path.isdir(self.ocamlbin) and (open(marker).read() if os.path.isfile(marker) else "") != os.path.abspath(pb) * bool(pb)
+        if pb:
+            sys.stderr.write("kafuzz: OCaml %s from %s\n" % (" ".join(sorted(patched)), pb))
         # private copies: other builds may replace the binaries during a run
-        if not os.path.isdir(self.ocamlbin) or os.environ.get("KAFUZZ_RECOPY"):
+        if not os.path.isdir(self.ocamlbin) or stale or os.environ.get("KAFUZZ_RECOPY"):
             shutil.rmtree(self.ocamlbin, ignore_errors=True)
             shutil.rmtree(self.rustbin, ignore_errors=True)
             os.makedirs(self.ocamlbin)
@@ -1158,8 +1169,10 @@ class Env:
             for f in sorted(os.listdir(ob)):
                 p = os.path.join(ob, f)
                 if os.path.isfile(p):
-                    shutil.copy(os.path.realpath(p), os.path.join(self.ocamlbin, f))
+                    shutil.copy(os.path.realpath(patched.get(f, p)), os.path.join(self.ocamlbin, f))
                     os.symlink(os.path.join(self.ocamlbin, f), os.path.join(self.rustbin, f))
+            with open(marker, "w") as fh:
+                fh.write(os.path.abspath(pb) if pb else "")
             os.unlink(os.path.join(self.rustbin, "KaSim"))
             shutil.copy(os.path.join(rb, "KaSim"), os.path.join(self.rustbin, "KaSim"))
             # Phase 7: the Rust KaStor too, when there is one (KAFUZZ_OCAML_KASTOR=1: keep OCaml's)

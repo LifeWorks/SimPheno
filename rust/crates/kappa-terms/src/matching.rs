@@ -5,9 +5,10 @@
 //!
 //! Exact-port notes:
 //! * The codomain set of a matching is a `SetMap` set merged with
-//!   `disjoint_union`, whose overlap detection is shape-dependent (UB-18):
-//!   [`Set::disjoint_union`] reproduces it, so a matching can be accepted
-//!   although two of its CCs share an agent.
+//!   `disjoint_union`. OCaml's overlap detection there is shape-dependent
+//!   (UB-18: a matching could be accepted although two of its CCs share an
+//!   agent); [`Set::disjoint_union`] has the fix (`None` iff the CCs
+//!   overlap), as the patched OCaml oracle (UB-18.patch).
 //! * `observables_from_*` return the found `(cc, (root, type))` pairs as
 //!   an OCaml list built by prepending: [`ObsAcc::obs`] stores them in
 //!   *push* order, the OCaml list order is the reverse

@@ -1,0 +1,97 @@
+#!/bin/bash
+# Build the patched OCaml oracle binaries of the fixed upstream bugs whose
+# registry entry has an "oracle_patch" (docs/rust-rewrite/KNOWN_DIFFS.md,
+# "Patched oracle"):
+#   OUT/bin/{KaSim,KaStor,KaDE,KaSa,KaSimAgent,KaSaAgent,KaMoHa,KappaSwitchman}
+#                             oracle sources + the patch of every UB given
+#                             (combined; a complete OCAMLBIN-like directory)
+#   OUT/bin/PATCHES           those UB ids, one per line
+#   OUT/bin/only/UB-n/KaDE    sources + UB-n.patch alone, for the KaDE hooks'
+#                             attribution (patched_kade.py), when more than
+#                             one UB is given and UB-n has a KaDE hook
+# in a copy of the oracle sources (OUT/src; the repository's own sources
+# are never modified). The copy prints the version string of the
+# repository's OCaml KaSim (PATCHED_VERSION overrides it), so that the
+# outputs that quote it stay byte-identical.
+# Gates: export KNOWN_DIFFS_PATCHED_BIN=OUT/bin.
+# Usage: build_patched.sh OUT [UB-n ...]
+#   default UBs: every fixed registry entry with an "oracle_patch"
+set -eu
+R=$(cd "$(dirname "$0")/../../.." && pwd)
+KD=$R/dev/oracle/known_diffs
+OUT=${1:?usage: build_patched.sh OUT [UB-n ...]}; shift
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+if [ $# -eq 0 ]; then
+  set -- $(python3 -I - "$KD" <<'PY'
+import json, os, re, sys
+d = sys.argv[1]
+fs = sorted((f for f in os.listdir(d) if re.match(r"^UB-\d+\.json$", f)), key=lambda f: int(f[3:-5]))
+for f in fs:
+    e = json.load(open(os.path.join(d, f)))
+    if e.get("status", "fixed") == "fixed" and e.get("oracle_patch"):
+        print(e["ub"])
+PY
+)
+fi
+[ $# -gt 0 ] || { echo "no UB with an oracle_patch" >&2; exit 1; }
+W=$OUT/src; BIN=$OUT/bin
+mkdir -p "$W" "$BIN"
+if [ -z "${PATCHED_VERSION:-}" ]; then
+  v=$("$R/_build/install/default/bin/KaSim" --version 2>/dev/null || true)
+  PATCHED_VERSION=${v#Kappa Simulator: }
+fi
+echo "== version string: ${PATCHED_VERSION:-unkown}"
+TOOLS="KaSim KaStor KaDE KaSa KaSimAgent KaSaAgent KaMoHa KappaSwitchman"
+target() {
+  case $1 in
+    KaSim) echo core/main/KaSim.exe ;;
+    KaDE) echo core/odes/KaDE.exe ;;
+    KaSa) echo core/KaSa_rep/main/KaSa.exe ;;
+    *) echo core/agents/$1.exe ;;
+  esac
+}
+
+reset_src() {
+  rsync -a --delete "$R/core" "$R/dune-project" "$R"/*.opam "$R"/*.template "$W/"
+  mkdir -p "$W/dev" "$W/gui"
+  cp "$R/dev/load_files_into_ocaml_string_vars.sh" "$W/dev/"
+  # fixed version string (the copy is not a git checkout); rewritten only
+  # when it changes, so that dune keeps its incremental build
+  printf 'let () = print_string "let t = \\"%s\\"\\n"\n' "${PATCHED_VERSION:-unkown}" > "$W/dev/get-git-version.ml.new"
+  cmp -s "$W/dev/get-git-version.ml.new" "$W/dev/get-git-version.ml" 2>/dev/null \
+    && rm "$W/dev/get-git-version.ml.new" || mv "$W/dev/get-git-version.ml.new" "$W/dev/get-git-version.ml"
+  rsync -a --delete "$R/gui/js_lib" "$W/gui/"
+}
+
+build() { # build() DEST "TOOLS" UB...
+  local dest=$1 tools=$2; shift 2
+  reset_src
+  for ub in "$@"; do
+    echo "== apply $ub.patch"
+    (cd "$W" && patch -p1 --forward --no-backup-if-mismatch < "$KD/$ub.patch")
+  done
+  local ts= t
+  for t in $tools; do ts="$ts $(target "$t")"; done
+  (cd "$W" && dune build $ts 2>&1 | tail -30)
+  mkdir -p "$dest"
+  for t in $tools; do cp -f "$W/_build/default/$(target "$t")" "$dest/$t"; done
+  echo "== built $tools in $dest ($*)"
+}
+
+has_kade_hook() {
+  python3 -I - "$KD/$1.json" <<'PY'
+import json, sys
+e = json.load(open(sys.argv[1]))
+sys.exit(0 if any("kade_compare" in r.get("gates", []) and "hook" in r.get("expect", {}) for r in e.get("rules", [])) else 1)
+PY
+}
+
+if [ $# -gt 1 ]; then
+  for ub in "$@"; do
+    has_kade_hook "$ub" && build "$BIN/only/$ub" KaDE "$ub"
+  done
+fi
+build "$BIN" "$TOOLS" "$@"
+printf '%s\n' "$@" > "$BIN/PATCHES"
+reset_src  # leave the copy unpatched
+ls -la "$BIN"; cat "$BIN/PATCHES"

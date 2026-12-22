@@ -5,7 +5,10 @@
 #
 #   dev/oracle/integration_compare.sh OCAMLBIN RUSTBIN OUTDIR [KIND|KIND/TEST ...]
 #
-# OCAMLBIN: directory of the OCaml binaries (_build/install/default/bin).
+# OCAMLBIN: directory of the OCaml binaries (_build/install/default/bin);
+#           with KNOWN_DIFFS_PATCHED_BIN set to a patched oracle holding a
+#           KaSim, the OCaml KaSim, KaStor and agents come from there
+#           (dev/oracle/known_diffs/patched_bin.sh), on both sides.
 # RUSTBIN:  directory containing the Rust KaSim (rust/target/release).
 # KINDS default to the Tier-A ones: simulation compiler boolean_parameters.
 # Env: JOBS (parallel tests, default 8), TIMEOUT (seconds per README run,
@@ -36,6 +39,9 @@ mkdir -p "$3"
 OUTDIR=$(cd "$3" && pwd)
 shift 3
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim): the OCaml
+# simulation tools come from there (docs/rust-rewrite/KNOWN_DIFFS.md)
+OCAMLBIN=$("$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
 JOBS=${JOBS:-8}
 TIMEOUT=${TIMEOUT:-1800}
 [ $# -gt 0 ] || set -- simulation compiler boolean_parameters

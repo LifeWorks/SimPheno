@@ -5,7 +5,7 @@ written by an OCaml KaDE with the same fix (UB-148.patch: each coefficient
 divided with Nbr.of_bin_alg_op DIV, integer when exact, float otherwise).
 
 The patched oracle is the combined one of every fixed KaDE UB (UB-142.patch,
-UB-148.patch, ...), built by dev/oracle/known_diffs/build_patched_kade.sh into
+UB-148.patch, ...), built by dev/oracle/known_diffs/build_patched.sh into
 KNOWN_DIFFS_PATCHED_BIN; the rule (expected = combined oracle, attributed to
 UB-148 iff UB-148.patch alone changes the artifact) is in patched_kade.py.
 Without it, or in a gate that passes no ctx["rerun"], the hook explains

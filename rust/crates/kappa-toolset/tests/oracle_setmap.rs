@@ -3,6 +3,10 @@
 //! random op sequences on registers of int sets and int->int maps, with
 //! callbacks that log warnings, shape witnesses (pre-order traversals),
 //! error paths (double adds, missing keys, remove raising, bad JSON).
+//! The ops that reach the code fixed for UB-18 (`sdunion` on intersecting
+//! sets: the logged `disjoint_union` now logs the shared root elements too)
+//! and UB-8 (`munion` taking the branch where the first map is lower) are
+//! dropped from the sequence before it is sent to the unpatched oracle.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -175,14 +179,37 @@ fn gen_ops(g: &mut SplitMix, n: usize) -> Vec<Value> {
     ops
 }
 
-fn run(ops: &[Value]) -> (Vec<Value>, Value) {
+/// `union m1 m2` (recursively) takes UB-8's branch (first map lower).
+fn reaches_ub8_branch(m1: &M, m2: &M) -> bool {
+    match (m1.view(), m2.view()) {
+        (None, _) | (_, None) => false,
+        (Some((l1, k1, _, r1)), Some(_)) => {
+            if m1.height() >= m2.height() {
+                let (l2, _, r2) = m2.split(k1);
+                reaches_ub8_branch(l1, &l2) || reaches_ub8_branch(r1, &r2)
+            } else {
+                true
+            }
+        }
+    }
+}
+
+/// Run the ops; the third result lists the ops whose result the UB-18 /
+/// UB-8 fixes may change (not comparable with the unpatched oracle).
+fn run(ops: &[Value]) -> (Vec<Value>, Value, Vec<usize>) {
     let mut s = Session::new();
     let p = s.p.clone();
     let mut sets: Vec<S> = vec![Set::empty(); 6];
     let mut maps: Vec<M> = vec![Map::empty(); 6];
     let mut results = Vec::new();
-    for op in ops {
+    let mut fixed = Vec::new();
+    for (n_op, op) in ops.iter().enumerate() {
         let a = op.as_array().unwrap();
+        match a[0].as_str().unwrap() {
+            "sdunion" if sets[a[2].as_u64().unwrap() as usize].elements().iter().any(|x| sets[a[3].as_u64().unwrap() as usize].mem(x)) => fixed.push(n_op),
+            "munion" if reaches_ub8_branch(&maps[a[2].as_u64().unwrap() as usize], &maps[a[3].as_u64().unwrap() as usize]) => fixed.push(n_op),
+            _ => (),
+        }
         let i = |k: usize| a[k].as_i64().unwrap();
         let u = |k: usize| a[k].as_i64().unwrap() as usize;
         let e = s.error.clone();
@@ -680,7 +707,7 @@ fn run(ops: &[Value]) -> (Vec<Value>, Value) {
         s.error = e;
         results.push(json!([r, s.error_count()]));
     }
-    (results, s.finish())
+    (results, s.finish(), fixed)
 }
 
 #[test]
@@ -691,11 +718,19 @@ fn map_wrapper_int_setmap() {
     let mut o = Oracle::spawn_named("oracle_toolset").unwrap_or_else(|e| panic!("{e}"));
     let mut g = SplitMix(0x5E7_3A9);
     for case in 0..cases(20) {
-        let ops = gen_ops(&mut g, 1000);
+        let mut ops = gen_ops(&mut g, 1000);
+        // drop the ops reaching the fixed code (UB-18, UB-8) until none is left
+        loop {
+            let fixed = run(&ops).2;
+            if fixed.is_empty() {
+                break;
+            }
+            ops = ops.into_iter().enumerate().filter(|(i, _)| !fixed.contains(i)).map(|(_, o)| o).collect();
+        }
         let exp = o
             .call(&json!({"cmd":"setmap","ops":ops}))
             .unwrap_or_else(|e| panic!("{e}"));
-        let (results, rest) = run(&ops);
+        let (results, rest, _) = run(&ops);
         compare(&format!("setmap case {case}"), &ops, &exp, &results, &rest);
     }
 }

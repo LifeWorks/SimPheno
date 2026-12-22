@@ -343,12 +343,16 @@ impl<T: Ord + Clone> Set<T> {
         }
     }
 
-    /// OCaml `disjoint_union`: `None` when an overlap is detected.
+    /// OCaml `disjoint_union`: `None` iff the sets intersect, else
+    /// `Some (union s1 s2)`.
     ///
-    /// **Upstream bug (UB-18), reproduced:** the `split` at the root of the
-    /// other set ignores its `bool`, so an element shared at a split point
-    /// is merged silently and the result is `Some` although the sets
-    /// intersect (shape-dependent).
+    /// **Upstream bug UB-18, fixed here:** OCaml ignores the `bool` of the
+    /// `split` at the root of the other set, so an element shared at a split
+    /// point was merged silently and the result was `Some` although the sets
+    /// intersect (shape-dependent; KaSim then applied a clashing instance as
+    /// a real event). The fix tests that flag (the patched OCaml oracle,
+    /// dev/oracle/known_diffs/UB-18.patch, does the same); the tree shapes
+    /// of the `Some` results are unchanged.
     pub fn disjoint_union(s1: &Set<T>, s2: &Set<T>) -> Option<Set<T>> {
         match (&s1.0, &s2.0) {
             (None, _) => Some(s2.clone()),
@@ -363,7 +367,10 @@ impl<T: Ord + Clone> Set<T> {
                             Some(out)
                         }
                     } else {
-                        let (l2, _, r2) = s2.split(&n1.value);
+                        let (l2, mem, r2) = s2.split(&n1.value);
+                        if mem {
+                            return None;
+                        }
                         match (Self::disjoint_union(&n1.left, &l2), Self::disjoint_union(&n1.right, &r2)) {
                             (Some(l), Some(r)) => Some(Self::join(&l, n1.value.clone(), &r)),
                             _ => None,
@@ -377,7 +384,10 @@ impl<T: Ord + Clone> Set<T> {
                         Some(out)
                     }
                 } else {
-                    let (l1, _, r1) = s1.split(&n2.value);
+                    let (l1, mem, r1) = s1.split(&n2.value);
+                    if mem {
+                        return None;
+                    }
                     match (Self::disjoint_union(&l1, &n2.left), Self::disjoint_union(&r1, &n2.right)) {
                         (Some(l), Some(r)) => Some(Self::join(&l, n2.value.clone(), &r)),
                         _ => None,

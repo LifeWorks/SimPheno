@@ -2,7 +2,7 @@
 
 The expected Rust artifact of a case is the one written by the *combined*
 patched OCaml KaDE: the oracle sources with the patch of every fixed KaDE UB
-applied (dev/oracle/known_diffs/build_patched_kade.sh). Layout of the
+applied (dev/oracle/known_diffs/build_patched.sh). Layout of the
 directory KNOWN_DIFFS_PATCHED_BIN (default: _build-ub/install/default/bin
 under the repository root):
 

@@ -1,7 +1,10 @@
 //! Phase 4a gate: `Counter` op sequences vs the oracle's `counter` command,
 //! and the new `SetMap.Set` operations (union, disjoint_union, partition,
-//! filter, split, random + tree shape) vs `intset2` — including UB-18
-//! (`disjoint_union` ignores the split bool).
+//! filter, split, random + tree shape) vs `intset2`. UB-18 (OCaml's
+//! `disjoint_union` ignores the split bool) is fixed in Rust: on
+//! intersecting sets the result must be `None` (checked here, not sent to the
+//! unpatched oracle, which may answer `Some`); on disjoint sets the fix
+//! changes nothing and the result and shape are compared with OCaml.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
@@ -88,7 +91,7 @@ fn intset_ops_match_ocaml() {
     }
     let mut o = Oracle::spawn().unwrap();
     let mut g = SplitMix(0x4d);
-    let (n, mut nops, mut ub18) = (3000, 0, 0);
+    let (n, mut nops, mut inter_calls) = (3000, 0, 0);
     for k in 0..n {
         let mut rs = State::make(&[k as i64]);
         let mut m: Vec<Set<i64>> = vec![Set::empty(); 4];
@@ -115,17 +118,20 @@ fn intset_ops_match_ocaml() {
                 }
                 7 => {
                     let inter = m[a].elements().iter().any(|y| m[b].mem(y));
-                    let v = match Set::disjoint_union(&m[a], &m[b]) {
-                        None => json!(false),
-                        Some(x) => {
-                            if inter {
-                                ub18 += 1;
-                            }
-                            m[d] = x;
-                            json!(true)
+                    match Set::disjoint_union(&m[a], &m[b]) {
+                        None => {
+                            assert!(inter, "intset2 seq {k}: disjoint_union None on disjoint sets");
+                            // UB-18 fixed: not comparable with the unpatched oracle
+                            inter_calls += 1;
+                            continue;
                         }
-                    };
-                    (json!(["disjoint_union", d, a, b]), v)
+                        Some(x) => {
+                            assert!(!inter, "intset2 seq {k}: disjoint_union Some on intersecting sets (UB-18)");
+                            assert_eq!(x.elements(), Set::union(&m[a], &m[b]).elements());
+                            m[d] = x;
+                            (json!(["disjoint_union", d, a, b]), json!(true))
+                        }
+                    }
                 }
                 8 => {
                     let (p, q) = m[s].partition(&mut |y| y.rem_euclid(md) == r);
@@ -163,6 +169,6 @@ fn intset_ops_match_ocaml() {
         assert_eq!(json!(rng_fingerprint(&rs)), ans["rng"], "intset2 seq {k} rng");
         nops += ops.len();
     }
-    eprintln!("intset2: {n} sequences, {nops} ops, {ub18} disjoint_union calls hit UB-18 (Some on intersecting sets)");
-    assert!(ub18 > 0, "UB-18 never exercised");
+    eprintln!("intset2: {n} sequences, {nops} ops, {inter_calls} disjoint_union calls on intersecting sets (None, UB-18 fixed)");
+    assert!(inter_calls > 0, "disjoint_union never called on intersecting sets");
 }

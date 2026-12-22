@@ -30,6 +30,9 @@ JOBS=${6:-$(nproc 2>/dev/null || echo 4)}
 EVERY=${EVERY:-100}
 TIMEOUT=${TIMEOUT:-900}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim): OCaml KaSim/KaStor
+# from there (docs/rust-rewrite/KNOWN_DIFFS.md)
+OCAMLBIN=$("$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
 TRACE_DIFF=${TRACE_DIFF:-"$ROOT/rust/target/release/trace-diff"}
 [ -x "$TRACE_DIFF" ] || { echo "build trace-diff first (cargo build --release -p trace-diff)" >&2; exit 2; }
 mkdir -p "$OUTDIR/ocaml" "$OUTDIR/rust" "$OUTDIR/diffs" "$OUTDIR/results"

@@ -38,6 +38,9 @@ SEEDS=${5:-"1 2 3"}
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 TIMEOUT=${TIMEOUT:-600}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim): OCaml KaSim/KaStor
+# from there (docs/rust-rewrite/KNOWN_DIFFS.md)
+OCAMLBIN=$("$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
 rm -rf "$OUTDIR/.bin-rust" "$OUTDIR/results" "$OUTDIR/runs"
 mkdir -p "$OUTDIR/.bin-rust" "$OUTDIR/results" "$OUTDIR/runs"
 for f in "$OCAMLBIN"/*; do ln -s "$f" "$OUTDIR/.bin-rust/"; done

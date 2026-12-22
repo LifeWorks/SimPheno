@@ -8,7 +8,7 @@ the patched OCaml KaDE (ctx["rerun"], kade_compare.py) and the Rust
 artifact must equal its artifact byte for byte (after the gate's mask).
 
 The patched oracle is the combined one of every fixed KaDE UB (UB-142.patch,
-UB-148.patch, ...), built by dev/oracle/known_diffs/build_patched_kade.sh into
+UB-148.patch, ...), built by dev/oracle/known_diffs/build_patched.sh into
 KNOWN_DIFFS_PATCHED_BIN; the rule (expected = combined oracle, attributed to
 UB-142 iff UB-142.patch alone changes the artifact) is in patched_kade.py.
 Without it, or in a gate that passes no ctx["rerun"], the hook explains

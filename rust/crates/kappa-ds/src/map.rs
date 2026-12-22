@@ -343,12 +343,17 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
         self.diff_pred(other, &|a, b| a == b)
     }
 
-    /// OCaml `union`, **including its bug**: when `map1` is lower than
-    /// `map2`, the OCaml code re-inserts `map1`'s root key (`value1`) where
-    /// `map2`'s root key belongs. The result can then be a non-search tree
-    /// with a missing key. `union` is unused in Tier A (KaSim); it is ported
-    /// as-is so that any future caller reproduces OCaml behaviour, and
-    /// `tests/oracle_map.rs` checks the port against OCaml in both cases.
+    /// OCaml `union`: the bindings of both maps, `other`'s data winning on a
+    /// shared key.
+    ///
+    /// **Upstream bug UB-8, fixed here:** when `map1` is lower than `map2`,
+    /// OCaml re-inserts `map1`'s root key (`value1`) where `map2`'s root key
+    /// belongs (the result can be a non-search tree with a missing key), and
+    /// on a shared key `map1` wins in that branch. The fix uses `map2`'s root
+    /// key and data there (map2 wins in both branches; the branch where
+    /// `map1` is at least as tall is unchanged). `union` has no caller in the
+    /// tools (latent); `tests/oracle_map.rs` compares with OCaml where the
+    /// fixed branch is not reached and checks the fixed semantics elsewhere.
     pub fn union(&self, other: &Self) -> Self {
         match (&self.0, &other.0) {
             (None, _) => other.clone(),
@@ -363,13 +368,8 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
                         n1.right.union(&r2),
                     )
                 } else {
-                    let (l1, od1, r1) = self.split(&n2.key);
-                    Self::join(
-                        l1.union(&n2.left),
-                        n1.key.clone(), // sic: OCaml uses value1 here
-                        od1.unwrap_or_else(|| n2.data.clone()),
-                        r1.union(&n2.right),
-                    )
+                    let (l1, _, r1) = self.split(&n2.key);
+                    Self::join(l1.union(&n2.left), n2.key.clone(), n2.data.clone(), r1.union(&n2.right))
                 }
             }
         }
