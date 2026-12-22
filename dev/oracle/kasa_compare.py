@@ -284,7 +284,8 @@ def compare_case(job):
     for side in ("ocaml", "rust"):
         root = os.path.join(base, side)
         cwd = setup_cwd(root, case)
-        code, out, err, to = run_one(cfg[side], cwd, case["args"], cfg["timeout"])
+        args = known_diffs.ocaml_argv(case["args"]) if side == "ocaml" else case["args"]
+        code, out, err, to = run_one(cfg[side], cwd, args, cfg["timeout"])
         sides[side] = (root, cwd, code, out, err, to)
         if side == "ocaml" and to:
             res["verdict"] = "SKIP"
@@ -300,6 +301,11 @@ def compare_case(job):
     diffs = []
     items = []  # (label, artifact, ocaml, rust) for known_diffs
     o, r = sides["ocaml"], sides["rust"]
+    # option alias substitution (known_diffs.ocaml_argv, e.g. UB-141): the
+    # tools echo their command line, so map the substituted argv back
+    _undo = known_diffs.ocaml_undo(case["args"])
+    undo = lambda b: known_diffs.undo_bytes(_undo, b)  # noqa: E731
+    o = (o[0], o[1], o[2], undo(o[3]), undo(o[4]), o[5])
     if rto:
         diffs.append("Rust timeout")
         items.append((diffs[-1], "timeout", None, None))
@@ -313,6 +319,7 @@ def compare_case(job):
         diffs.append("stderr")
         items.append((diffs[-1], "stderr", mask(o[4]), mask(r[4])))
     fo, fr = produced(o[0]), produced(r[0])
+    fo = {k: undo(v) for k, v in fo.items()}
     for p in sorted(set(fo) | set(fr)):
         if p not in fo or p not in fr:
             diffs.append("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"))

@@ -260,6 +260,60 @@ def load(directory=None, strict=False):
     return Registry(rules, directory, errors)
 
 
+def ocaml_argv(args, directory=None):
+    """The OCaml-side argv for a gate whose OCaml binary is unpatched: each
+    fixed registry entry may give "ocaml_argv_subst": [[FLAG, FROM, TO], ...],
+    meaning "the fixed behaviour of FLAG FROM is exactly the unpatched
+    behaviour of FLAG TO" (e.g. UB-141: --counters-accuracy octagons -> octo).
+    Disabled with KNOWN_DIFFS=0 (strict)."""
+    if os.environ.get("KNOWN_DIFFS", "1") == "0":
+        return list(args)
+    directory = directory or os.environ.get("KNOWN_DIFFS_DIR") or DEFAULT_DIR
+    subst = []
+    if os.path.isdir(directory):
+        for f in sorted(os.listdir(directory)):
+            if not UB_FILE.match(f):
+                continue
+            try:
+                with open(os.path.join(directory, f)) as fh:
+                    d = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if d.get("status", "fixed") == "fixed":
+                subst += [tuple(t) for t in d.get("ocaml_argv_subst", [])]
+    if not subst:
+        return list(args)
+    out = list(args)
+    for i in range(1, len(out)):
+        for flag, frm, to in subst:
+            if out[i - 1] == flag and out[i] == frm:
+                out[i] = to
+    return out
+
+
+def ocaml_undo(args):
+    """The byte replacements that map the OCaml outputs of a run with
+    ocaml_argv(args) back to what they would show for args: the echoed
+    command line, and the option summary's "(default: VALUE)" of each
+    substituted value. Empty when nothing was substituted."""
+    oargs = ocaml_argv(args)
+    if oargs == list(args):
+        return []
+    pairs = [(" ".join(oargs).encode(), " ".join(args).encode())]
+    for a, b in zip(oargs, args):
+        if a != b:
+            pairs.append((("(default: %s)" % a).encode(), ("(default: %s)" % b).encode()))
+    return pairs
+
+
+def undo_bytes(pairs, b):
+    if b is None:
+        return b
+    for x, y in pairs:
+        b = b.replace(x, y)
+    return b
+
+
 def _ubkey(x):
     return int(x.split("-")[1])
 

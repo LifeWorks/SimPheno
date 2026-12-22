@@ -2073,6 +2073,8 @@ def kasa_run_side(env, w, side, opts):
     shutil.rmtree(cwd, ignore_errors=True)
     os.makedirs(cwd)
     hard = "%d" % (int(env.timeout) + 15)
+    if side == "ocaml" and os.path.basename(env.bins[side]).startswith(".bin-kasa-"):
+        opts = known_diffs.ocaml_argv(opts)  # e.g. UB-141 (KNOWN_DIFFS.md, option alias substitution)
     cmd = ["prlimit", "--as=%d" % MEM_CAP, "timeout", "-s", "KILL", hard, env.bins[side], "../model.ka"] + opts
     so_p, se_p = os.path.join(w, side + ".stdout"), os.path.join(w, side + ".stderr")
     with open(so_p, "wb") as so, open(se_p, "wb") as se:
@@ -2114,6 +2116,11 @@ def kasa_compare_run(env, w, opts):
         res.update(verdict="skip", reason="OCaml " + so[0])
         return res
     sr = kasa_run_side(env, w, "rust", opts)
+    # option alias substitution (known_diffs.ocaml_argv, e.g. UB-141): KaSa
+    # echoes its command line, so map the substituted argv back
+    _undo = known_diffs.ocaml_undo(opts) if os.path.basename(env.bins["ocaml"]).startswith(".bin-kasa-") else []
+    undo = lambda b: known_diffs.undo_bytes(_undo, b)  # noqa: E731
+    so = (so[0], undo(so[1]), undo(so[2]))
     res["status"] = so[0]
     kinds = []
     items = []  # (kind, artifact, ocaml, rust) for known_diffs
@@ -2133,6 +2140,7 @@ def kasa_compare_run(env, w, opts):
         kinds.append("stderr")
         items.append(("stderr", "stderr", kc.mask(so[2]), kc.mask(sr[2])))
     fo, fr = kc.produced(os.path.join(w, "ocaml")), kc.produced(os.path.join(w, "rust"))
+    fo = {k: undo(v) for k, v in fo.items()}
     for p in sorted(set(fo) | set(fr)):
         if p not in fo or p not in fr:
             kinds.append("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"))

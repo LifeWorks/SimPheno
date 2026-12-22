@@ -172,7 +172,7 @@ Counts: High 4, Medium 20, Low 102, Cosmetic 6, None 1. Columns: severity; tools
 | UB-138 | Low (latent) | none (latent; KaSa JSON state) | `kappa-kasa/remanent_state_json.rs to_json/of_json` | M | UB-127; scc-json(127/138) |
 | UB-139 | Low | KaSa sanity test only | `kappa-kasa/counting_enumerating_species/int_inf.rs bi_n_n_plus_1_divided_by_2` | S |  |
 | UB-140 | Medium | KaSa --compute-symmetries; KaDE | `kappa-terms/instantiation.rs with_smart_map_depth_limit (DV-4; kasa/export_sym.rs, kade/odes.rs)` | M | DV-4 |
-| UB-141 | Medium | KaSa reachability (counters) | `kappa-params/remanent_parameters.rs counter_domain match` | S |  |
+| UB-141 | Medium | KaSa reachability (counters) | `kappa-params/remanent_parameters.rs counter_domain match` | S | fixed in Rust (uncommitted, not gated) |
 | UB-142 | High | KaDE ODE files (all backends) | `kappa-odes/alg_expr_extra.rs simplify_div/simplify_gen` | S | fixed in Rust (7c8b2aa5a) |
 | UB-143 | Medium | KaDE (crash) | `kade/odes.rs add_reaction (poison)` | S |  |
 | UB-144 | Medium | KaMoHa, KappaSwitchman | `kamoha/kfiles.rs DynArr::slot, Catalog::put/file_move` | S | UB-145; kfiles(144/145); DV-5 |
@@ -1620,6 +1620,7 @@ known diff).
 
 ## UB-141: `--counters-accuracy octagons` silently selects the Mi domain (Medium)
 
+- **Status:** **Fixed in Rust (2026-12-22, UNCOMMITTED and NOT YET GATED: written before the Kodiak maintenance; run the split gate before committing)**; OCaml unchanged. `octagons` added to the Octagons case (`kappa-params/remanent_parameters.rs`, test `ub141_counters_accuracy_keys`; OCaml `UB-141.patch`, line-neutral). The fallback `_ -> Mi` is kept. Gates keep the unpatched OCaml KaSa and rewrite `--counters-accuracy octagons|Octagons` to `octo` on the OCaml argv (`ocaml_argv_subst` in UB-141.json, `known_diffs.ocaml_argv`, used by kasa_compare.py and kafuzz's KaSa mode).
 - **Severity:** Medium — the documented spelling silently runs a different abstract domain: different (less precise) counter bounds, no warning.
 - **Affects:** KaSa reachability analysis with counters (`--counters-accuracy octagons` or `Octagons`): the counter properties in the reachability output (and everything that depends on them).
 - **OCaml:** `core/parameters/get_option.ml` lines 163-197 (the `--counters-accuracy` Superarg `Choice`: keys `non-relational`, `octagons`, `mi`, plus aliases `oct`, `octo`, `octagon`, `MI`, `Mi`, `Oct`, `Octo`, `Octagon`, `Octagons` and the non-relational spellings); `core/parameters/remanent_parameters.ml` lines 298-305 (string to `counter_domain`); used by `core/KaSa_rep/reachability_analysis/domain_selection.ml` (~line 77).

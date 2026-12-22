@@ -359,6 +359,19 @@ the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-7 in its `PATCHES`).
   `oracle_printers` have no UB-7 skip: they need the patched oracle with
   UB-7 if their fuzz inputs reach this error.
 
+## Option alias substitution (UB-141)
+
+Some fixes make an option behave exactly like another option does in the
+unpatched OCaml tool. Then the gate needs no patched oracle: a registry entry
+lists `"ocaml_argv_subst": [[FLAG, FROM, TO], ...]`, and
+`known_diffs.ocaml_argv(args)` rewrites `FLAG FROM` to `FLAG TO` on the OCaml
+side's argv only (kasa_compare.py, kafuzz KaSa mode); since the tools echo
+their command line into their outputs, the compare then maps the exact
+substituted argv string, and the option summary's `(default: VALUE)`, back to
+the original in the OCaml outputs (`known_diffs.ocaml_undo`). UB-141: the fixed
+`--counters-accuracy octagons`/`Octagons` is the unpatched `octo`.
+`KNOWN_DIFFS=0` disables the rewrite (strict).
+
 ## Workflow for one fix
 
 1. Fix the bug in Rust (UPSTREAM_BUGS.md "How to fix"); update the pinning

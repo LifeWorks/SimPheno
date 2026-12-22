@@ -276,7 +276,9 @@ fn get_reachability_parameters(c: &Config) -> ReachabilityParameters {
         counters: c.with_counters_analysis,
         dynamic_contact_map: !matches!(c.with_dynamic_contact_map.to_ascii_lowercase().as_str(), "static"),
         counter_domain: match c.counter_analysis_domain.to_ascii_lowercase().as_str() {
-            "octagon" | "oct" | "octo" => CountersDomain::Octagons,
+            // UB-141 fixed: `octagons` (the documented key of --counters-accuracy) selects the octagons
+            // domain; OCaml maps it to the `_ -> Mi` fallback.
+            "octagon" | "octagons" | "oct" | "octo" => CountersDomain::Octagons,
             "abstract-multiset" | "am" | "abstract_multiset" => CountersDomain::AbstractMultiset,
             "non-relational" | "nr" | "non-rel" | "non_rel" | "non_relational" => CountersDomain::NonRelational,
             _ => CountersDomain::Mi,
@@ -999,4 +1001,27 @@ pub fn get_rate_convention(p: &Parameters) -> crate::remanent_parameters_sig::Ra
 /// decide which domains are selected before the parameters are built)
 pub fn reachability_parameters_of_config(c: &Config) -> ReachabilityParameters {
     get_reachability_parameters(c)
+}
+
+#[cfg(test)]
+mod ub141_tests {
+    use super::*;
+
+    fn domain(key: &str) -> CountersDomain {
+        let c = Config { counter_analysis_domain: key.to_string(), ..Config::default() };
+        get_reachability_parameters(&c).counter_domain
+    }
+
+    #[test]
+    fn ub141_counters_accuracy_keys() {
+        for k in ["octagons", "Octagons", "octagon", "Octagon", "oct", "Oct", "octo", "Octo"] {
+            assert_eq!(domain(k), CountersDomain::Octagons, "{k}");
+        }
+        for k in ["mi", "MI", "Mi"] {
+            assert_eq!(domain(k), CountersDomain::Mi, "{k}");
+        }
+        for k in ["non-relational", "Non-relational", "nr", "Nr", "non-rel", "non_rel", "non_relational"] {
+            assert_eq!(domain(k), CountersDomain::NonRelational, "{k}");
+        }
+    }
 }
