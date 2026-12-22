@@ -3,9 +3,13 @@
 //! small `Alg_expr` helpers it needs (`is_constant`, the dummy-annotated
 //! constructors).
 //!
-//! Upstream bugs reproduced in `simplify` (see UPSTREAM_BUGS.md, UB-142):
-//! `(a*b)/c` with `c | a` becomes `(c/a)*b`, `a/(b/c)` becomes `a/(b*c)`,
-//! `x mod 1` becomes `x`, `sin 1` and `tan 1` become `0`.
+//! Upstream bug fixed in `simplify` (UPSTREAM_BUGS.md, UB-142; a known
+//! difference with the OCaml oracle, dev/oracle/known_diffs/UB-142.json):
+//! OCaml rewrites `(a*b)/c` with `c | a` to `(c/a)*b` (and raises
+//! `Division_by_zero` for `c = 0`), `a/(b/c)` to `a/(b*c)`, `x mod 1` to `x`,
+//! and `sin 1`, `tan 1` to `0`. Here: `(a/c)*b` (only for `c <> 0`),
+//! `(a*c)/b` (only for `c <> 0`), no rewrite of `mod`, and `sin 0`, `tan 0`
+//! to `0`.
 
 use kappa_ds::error::{KResult, KappaError};
 use kappa_ds::loc::{Annoted, Loc};
@@ -168,13 +172,9 @@ fn simplify_gen<M: Clone, I: Clone>(root_only: bool, expr: E<M, I>) -> KResult<E
                     }
                     Ok((AlgExpr::BinAlgOp(op, a, b), loc))
                 }
-                BinAlgOp::Modulo => {
-                    if cb.is_some_and(|y| y.is_equal(Nbr::I(1))) {
-                        return Ok(*a);
-                    }
-                    Ok((AlgExpr::BinAlgOp(op, a, b), loc))
-                }
-                BinAlgOp::Min | BinAlgOp::Max => Ok((AlgExpr::BinAlgOp(op, a, b), loc)),
+                // UB-142: OCaml rewrites `x mod 1` to `x` (wrong: 0 on
+                // integers, the fractional part on floats); no rewrite
+                BinAlgOp::Modulo | BinAlgOp::Min | BinAlgOp::Max => Ok((AlgExpr::BinAlgOp(op, a, b), loc)),
             }
         }
         AlgExpr::UnAlgOp(op, mut a) => {
@@ -217,8 +217,9 @@ fn unary_root<M: Clone, I: Clone>(op: UnAlgOp, a: Box<E<M, I>>, loc: Loc) -> KRe
             Some(x) if x.is_zero() => Ok((AlgExpr::Const(Nbr::I(1)), loc)),
             _ => Ok((AlgExpr::UnAlgOp(op, a), loc)),
         },
+        // UB-142: `sin 0 = tan 0 = 0` (OCaml tests `= 1`)
         UnAlgOp::Sinus | UnAlgOp::Tan => match ca {
-            Some(x) if x.is_equal(Nbr::I(1)) => Ok((AlgExpr::Const(Nbr::I(0)), loc)),
+            Some(x) if x.is_zero() => Ok((AlgExpr::Const(Nbr::I(0)), loc)),
             _ => Ok((AlgExpr::UnAlgOp(op, a), loc)),
         },
         UnAlgOp::Sqrt | UnAlgOp::Log | UnAlgOp::Int => Ok((AlgExpr::UnAlgOp(op, a), loc)),
@@ -350,30 +351,36 @@ fn simplify_div<M: Clone, I: Clone>(root_only: bool, loc: Loc, a: Box<E<M, I>>, 
     }
     if let (AlgExpr::BinAlgOp(BinAlgOp::Mult, l, r), Some(c)) = (&a.0, cb) {
         let loc_bin = a.1.clone();
-        // (a*b)/c & c|a -> (c/a)*b (sic)
+        // UB-142: OCaml rewrites to (c/a)*b, and evaluates `a rem c` for
+        // c = 0 (Division_by_zero)
+        // (a*b)/c & c<>0 & c|a -> (a/c)*b
         if let Some(x) = cst(l) {
-            if ne(x.rem(c))?.is_zero() {
+            if !c.is_zero() && ne(x.rem(c))?.is_zero() {
                 return simplify_gen(
                     root_only,
-                    (AlgExpr::BinAlgOp(BinAlgOp::Mult, bx((AlgExpr::Const(ne(c.internal_div(x))?), loc_bin)), r.clone()), loc),
+                    (AlgExpr::BinAlgOp(BinAlgOp::Mult, bx((AlgExpr::Const(ne(x.internal_div(c))?), loc_bin)), r.clone()), loc),
                 );
             }
         }
-        // (b*a)/c & c|a -> (c/a)*b (sic)
+        // (b*a)/c & c<>0 & c|a -> (a/c)*b
         if let Some(x) = cst(r) {
-            if ne(x.rem(c))?.is_zero() {
+            if !c.is_zero() && ne(x.rem(c))?.is_zero() {
                 return simplify_gen(
                     root_only,
-                    (AlgExpr::BinAlgOp(BinAlgOp::Mult, bx((AlgExpr::Const(ne(c.internal_div(x))?), loc_bin)), l.clone()), loc),
+                    (AlgExpr::BinAlgOp(BinAlgOp::Mult, bx((AlgExpr::Const(ne(x.internal_div(c))?), loc_bin)), l.clone()), loc),
                 );
             }
         }
     }
-    // a/(b/c) -> a/(b*c) (sic)
+    // a/(b/c) & c<>0 -> (a*c)/b, the product simplified at its root
+    // (UB-142: OCaml rewrites to a/(b*c))
     if let AlgExpr::BinAlgOp(BinAlgOp::Div, l, r) = &b.0 {
         if let (Some(y), Some(z)) = (cst(l), cst(r)) {
-            let locdiv = b.1.clone();
-            return simplify_gen(root_only, (AlgExpr::BinAlgOp(BinAlgOp::Div, a, bx((AlgExpr::Const(ne(y.mult(z))?), locdiv))), loc));
+            if !z.is_zero() {
+                let locdiv = b.1.clone();
+                let num = simplify_gen(true, (AlgExpr::BinAlgOp(BinAlgOp::Mult, a, bx((AlgExpr::Const(z), r.1.clone()))), locdiv))?;
+                return simplify_gen(root_only, (AlgExpr::BinAlgOp(BinAlgOp::Div, bx(num), bx((AlgExpr::Const(y), l.1.clone()))), loc));
+            }
         }
     }
     Ok((AlgExpr::BinAlgOp(BinAlgOp::Div, a, b), loc))

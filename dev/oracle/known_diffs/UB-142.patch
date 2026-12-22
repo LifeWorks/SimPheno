@@ -1,0 +1,76 @@
+--- a/core/term/alg_expr_extra.ml
++++ b/core/term/alg_expr_extra.ml
+@@ -127,34 +127,41 @@
+       | ( ( Alg_expr.BIN_ALG_OP (Operator.MULT, (Alg_expr.CONST a, _), b),
+             loc_bin ),
+           (Alg_expr.CONST c, _) )
+-        when Nbr.is_zero (Nbr.rem a c) ->
+-        (* (a*b/c) & c|a -> ((c/a)*b)*)
++        when (not (Nbr.is_zero c)) && Nbr.is_zero (Nbr.rem a c) ->
++        (* (a*b/c) & c<>0 & c|a -> ((a/c)*b) (UB-142) *)
+         simplify ~root_only
+           ( Alg_expr.BIN_ALG_OP
+               ( Operator.MULT,
+-                (Alg_expr.CONST (Nbr.internal_div c a), loc_bin),
++                (Alg_expr.CONST (Nbr.internal_div a c), loc_bin),
+                 b ),
+             loc )
+       | ( ( Alg_expr.BIN_ALG_OP (Operator.MULT, b, (Alg_expr.CONST a, _)),
+             loc_bin ),
+           (Alg_expr.CONST c, _) )
+-        when Nbr.is_zero (Nbr.rem a c) ->
+-        (* (b*a/c) & c|a -> ((c/a)*b)*)
++        when (not (Nbr.is_zero c)) && Nbr.is_zero (Nbr.rem a c) ->
++        (* (b*a/c) & c<>0 & c|a -> ((a/c)*b) (UB-142) *)
+         simplify ~root_only
+           ( Alg_expr.BIN_ALG_OP
+               ( Operator.MULT,
+-                (Alg_expr.CONST (Nbr.internal_div c a), loc_bin),
++                (Alg_expr.CONST (Nbr.internal_div a c), loc_bin),
+                 b ),
+             loc )
+       | ( a,
+           ( Alg_expr.BIN_ALG_OP
+-              (Operator.DIV, (Alg_expr.CONST b, _), (Alg_expr.CONST c, _)),
+-            locdiv ) ) ->
+-        (* (a/b/c) -> a/(b*c) *)
++              ( Operator.DIV,
++                (Alg_expr.CONST b, locb),
++                (Alg_expr.CONST c, locc) ),
++            locdiv ) )
++        when not (Nbr.is_zero c) ->
++        (* (a/(b/c)) & c<>0 -> (a*c)/b, the product simplified at its root
++           (UB-142) *)
++        let num =
++          simplify ~root_only:true
++            ( Alg_expr.BIN_ALG_OP (Operator.MULT, a, (Alg_expr.CONST c, locc)),
++              locdiv )
++        in
+         simplify ~root_only
+-          ( Alg_expr.BIN_ALG_OP
+-              (Operator.DIV, a, Alg_expr.(CONST (Nbr.mult b c), locdiv)),
+-            loc )
++          (Alg_expr.BIN_ALG_OP (Operator.DIV, num, (Alg_expr.CONST b, locb)), loc)
+       | ( ( ( Alg_expr.CONST _ | Alg_expr.ALG_VAR _
+             | Alg_expr.BIN_ALG_OP
+                 ( ( Operator.DIV | Operator.MULT | Operator.SUM | Operator.MINUS
+@@ -192,8 +199,8 @@
+             _ ) ) ->
+         Alg_expr.BIN_ALG_OP (op, a, b), loc)
+     | Operator.MODULO ->
++      (* no rewrite of [x mod 1] (UB-142) *)
+       (match a, b with
+-      | _, (Alg_expr.CONST b, _) when Nbr.is_equal b Nbr.one -> a
+       | ( ( ( Alg_expr.CONST _ | Alg_expr.ALG_VAR _ | Alg_expr.BIN_ALG_OP _
+             | Alg_expr.UN_ALG_OP _ | Alg_expr.STATE_ALG_OP _
+             | Alg_expr.KAPPA_INSTANCE _ | Alg_expr.TOKEN_ID _ | Alg_expr.IF _
+@@ -229,7 +236,8 @@
+         Alg_expr.UN_ALG_OP (op, a), loc)
+     | Operator.SINUS | Operator.TAN ->
+       (match a with
+-      | Alg_expr.CONST a, _ when Nbr.is_equal a Nbr.one ->
++      | Alg_expr.CONST a, _ when Nbr.is_zero a ->
++        (* sin 0 = tan 0 = 0 (UB-142) *)
+         Alg_expr.CONST Nbr.zero, loc
+       | ( ( Alg_expr.CONST _ | Alg_expr.ALG_VAR _ | Alg_expr.BIN_ALG_OP _
+           | Alg_expr.UN_ALG_OP _ | Alg_expr.STATE_ALG_OP _

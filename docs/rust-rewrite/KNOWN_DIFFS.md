@@ -1,6 +1,7 @@
 # Known differences: accepting the effect of fixed upstream bugs in the oracle gates
 
-Status: mechanism implemented (`dev/oracle/known_diffs.py`), registry empty.
+Status: mechanism implemented (`dev/oracle/known_diffs.py`); registry:
+UB-142 (KaDE, hook on a patched OCaml KaDE; fixed in Rust, uncommitted).
 
 ## Problem
 
@@ -69,7 +70,10 @@ hooks) live next to the entry, in `known_diffs/UB-<n>/` or as
     (`"@missing"`: the Rust side must not have the artifact; `None`: the
     hook cannot tell, not explained). `ctx` has `gate`, `case`,
     `artifact`, and what the gate passes (`mask`, `args`/`opts`,
-    `workdir` for kafuzz). For content-dependent fixes that must also work
+    `workdir` for kafuzz; kade_compare also passes `rerun(binary)`, which
+    runs another KaDE on the case in the same setup and returns its masked
+    artifacts by name, so that a hook can take the expected output from an
+    OCaml oracle patched with the same fix, as UB-142.py does). For content-dependent fixes that must also work
     on random inputs (kafuzz), e.g. UB-142 recomputing the simplified
     expressions.
   - `accept`: a reason string; explains the difference without looking at
@@ -97,7 +101,7 @@ masked bytes.
 | gate | wired | known verdict / report |
 |---|---|---|
 | `kasa_compare.py` | yes | verdict `KNOWN` (results.jsonl: `known` = [[artifact, UB]]); per-source line gets `KNOWN n`; `known diff UB-n: k case(s): ...` lines |
-| `kade_compare.py` | yes | same as kasa_compare (`diff_items` added; `diff_kinds` unchanged for kafuzz) |
+| `kade_compare.py` | yes | same as kasa_compare (`diff_items` added; `diff_kinds` unchanged for kafuzz); hooks get `rerun(binary)` (patched-oracle hooks such as UB-142) |
 | `kamoha_compare.py` | yes | session result `KNOWN(UB-n,...)` (interactive and batch both checked) |
 | `switchman_compare.py` | yes | session result `KNOWN(UB-n,...)` (`--left` is the OCaml side) |
 | `agents_cli_compare.py` | yes | line `KNOWN(UB-n) BINARY ARGS`; final line `, k known diffs` |

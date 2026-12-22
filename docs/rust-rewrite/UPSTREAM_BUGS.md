@@ -43,7 +43,7 @@ behaviour decision.
 
 ## Triage table
 
-Counts: High 4, Medium 19, Low 102, Cosmetic 6, None 1. Columns: severity; tools and outputs affected; Rust location (crate/file and function; details and pinning test in the entry); fix size; related entries (fix together or in order).
+Counts: High 4, Medium 20, Low 102, Cosmetic 6, None 1. Columns: severity; tools and outputs affected; Rust location (crate/file and function; details and pinning test in the entry); fix size; related entries (fix together or in order).
 
 | ID | Severity | Affects | Rust location | Size | Depends on / group |
 |---|---|---|---|---|---|
@@ -173,12 +173,13 @@ Counts: High 4, Medium 19, Low 102, Cosmetic 6, None 1. Columns: severity; tools
 | UB-139 | Low | KaSa sanity test only | `kappa-kasa/counting_enumerating_species/int_inf.rs bi_n_n_plus_1_divided_by_2` | S |  |
 | UB-140 | Medium | KaSa --compute-symmetries; KaDE | `kappa-terms/instantiation.rs with_smart_map_depth_limit (DV-4; kasa/export_sym.rs, kade/odes.rs)` | M | DV-4 |
 | UB-141 | Medium | KaSa reachability (counters) | `kappa-params/remanent_parameters.rs counter_domain match` | S |  |
-| UB-142 | High | KaDE ODE files (all backends) | `kappa-odes/alg_expr_extra.rs simplify_div/simplify_gen` | S |  |
+| UB-142 | High | KaDE ODE files (all backends) | `kappa-odes/alg_expr_extra.rs simplify_div/simplify_gen` | S | fixed in Rust (uncommitted) |
 | UB-143 | Medium | KaDE (crash) | `kade/odes.rs add_reaction (poison)` | S |  |
 | UB-144 | Medium | KaMoHa, KappaSwitchman | `kamoha/kfiles.rs DynArr::slot, Catalog::put/file_move` | S | UB-145; kfiles(144/145); DV-5 |
 | UB-145 | Low | KaMoHa, KappaSwitchman | `kamoha/kfiles.rs Catalog::put/file_move` | S | UB-144; kfiles(144/145) |
 | UB-146 | Low | KaMoHa, KappaSwitchman | `kamoha/mpi.rs Agent::on_message; switchman/lib.rs Switchman::on_message` | S | agents-mpi |
 | UB-147 | Low | KappaSwitchman | `kappa-kasa/public_data_json.rs local_influence_map_of_json (switchman/lib.rs directive)` | S |  |
+| UB-148 | Medium | KaDE DOTNET observable groups | `kappa-odes/lin_comb.rs of_expr (Div arm)` | S | UB-142; KaDE expressions |
 
 ## Proposed fix order
 
@@ -195,8 +196,9 @@ per-artifact rules.
 1. UB-142 (KaDE `Alg_expr_extra.simplify`): output-only, S; a known-diff
    hook recomputes the corrected expressions. Good first use of the
    mechanism.
-2. UB-18, with UB-8 (`SetMap`): first confirm with a debug assertion in
-   `Matching.reconstruct` and the repro model of the entry; then fix
+2. UB-18, with UB-8 (`SetMap`): reproduced with the model of the entry
+   (2026-12-22); to measure its reach, count with a debug assertion in
+   `Matching.reconstruct` how many integration/fuzz events hit it; then fix
    (trajectory-changing: patched oracle).
 3. UB-1 with UB-9 (`ValMap`): one commit, trajectory-changing (patched
    oracle); measure the bias on the integration models.
@@ -438,7 +440,7 @@ known diff).
   - `pick_a_rule_instance` (lines 248–269, `from_patterns`): for each event of a rule with n CCs, `Instances.fold_picked_instance` (`core/simulation/instances.ml` lines 72–91) picks one root per CC *independently* and `Matching.reconstruct` (line 256) adds the CCs one by one; `None` = clash = null event. There is no other overlap check before the event is applied (`apply_given_rule`, line 1147).
   - `pick_a_unary_rule_instance` (lines 330–364, reconstruct at 356/363) and `adjust_unary_rule_instances` (lines 368 on, reconstruct at 377/384) for unary-rate rules.
   - `all_injections`/`instance_to_matching` (lines 207–243): exact matchings for `force_rule` (`$ADD/$DEL/$APPLY`, line 1175), `adjust_rule_instances` (line 274, blocked events), and tracked-observable tests (line 700).
-- **Why ordinary models hit it:** `Renaming.image` is built by `IntSet.add` in navigation order, the CC root first (`core/siteGraphs/navigation.ml` line 377, `Renaming.imperative_add`), so the image of a 2-agent CC is a height-2 set whose root is the agent matched by the CC root; `reconstruct` on the first CC returns that image as the codomain (`_, Empty -> Some set1`). For the second CC both sets have height 2, so the `else` branch splits the new image at the codomain's root. If the two CCs were picked on the same root agent (roots of the same agent type, the type with the smallest id in both CCs) and their other agents differ, the shared agent is exactly the split point, the flag is dropped, the two remaining singletons are disjoint, and the result is `Some`. Concrete model (derived from the code, not run):
+- **Why ordinary models hit it:** `Renaming.image` is built by `IntSet.add` in navigation order, the CC root first (`core/siteGraphs/navigation.ml` line 377, `Renaming.imperative_add`), so the image of a 2-agent CC is a height-2 set whose root is the agent matched by the CC root; `reconstruct` on the first CC returns that image as the codomain (`_, Empty -> Some set1`). For the second CC both sets have height 2, so the `else` branch splits the new image at the codomain's root. If the two CCs were picked on the same root agent (roots of the same agent type, the type with the smallest id in both CCs) and their other agents differ, the shared agent is exactly the split point, the flag is dropped, the two remaining singletons are disjoint, and the result is `Some`. Concrete model (derived from the code; reproduced since, see **Reproduced** below):
   ```
   %agent: K(a, b)
   %agent: S(k)
@@ -446,7 +448,19 @@ known diff).
   %init: 100 K(a[1], b[2]), S(k[1]), T(k[2])
   'r' K(a[1]), S(k[1]), K(b[2]), T(k[2]) -> K(a[.]), S(k[.]), K(b[2]), T(k[2]) @ 1
   ```
-  Both CCs are rooted at `K`. Whenever the two independent picks choose the same `K` (probability 1/#instances per event, the ordinary clash rate), OCaml applies the rule with both `K`s mapped to one agent instead of discarding the event, so the rule fires too often (and with both CCs writing the same agent, it can produce states no injective event could). Single-agent CCs are never affected (the singleton branches detect the overlap), and full overlaps are caught at a leaf; that is why the usual binding rules (`A(x[.]), B(y[.])`) and the integration corpus have not shown it. With CCs of ≥3 agents more shapes miss the overlap: 331 of the random intersecting-set calls of the `intset2` oracle test returned `Some` (OCaml and Rust agree). Since Rust reproduces it bit for bit, no lockstep/oracle gate can see it; recommended confirmation: count, on the integration and fuzz models, the events where `inter (Renaming.image rename) (snd inj)` is non-empty but `disjoint_union` returned `Some` (debug assertion in `reconstruct`), and run the model above.
+  Both CCs are rooted at `K`. Whenever the two independent picks choose the same `K` (probability 1/#instances per event, the ordinary clash rate), OCaml applies the rule with both `K`s mapped to one agent instead of discarding the event, so the rule fires too often (and with both CCs writing the same agent, it can produce states no injective event could). Single-agent CCs are never affected (the singleton branches detect the overlap), and full overlaps are caught at a leaf; that is why the usual binding rules (`A(x[.]), B(y[.])`) and the integration corpus have not shown it. With CCs of ≥3 agents more shapes miss the overlap: 331 of the random intersecting-set calls of the `intset2` oracle test returned `Some` (OCaml and Rust agree). Since Rust reproduces it bit for bit, no lockstep/oracle gate can see it; recommended measurement of its reach: count, on the integration and fuzz models, the events where `inter (Renaming.image rename) (snd inj)` is non-empty but `disjoint_union` returned `Some` (debug assertion in `reconstruct`), and run the model above.
+- **Reproduced (2026-12-22, PBS 318831/318835/318837; OCaml and Rust KaSim give identical outputs, uuid aside):** the model above with a single complex, so the *only* way to match the two CCs is with both `K`s on the same agent (every pick is a clash; a correct KaSim makes only null events and the state never changes):
+  ```
+  %agent: K(a, b)
+  %agent: S(k)
+  %agent: T(k)
+  %obs: 'Sfree' |S(k[.])|
+  %obs: 'Kfree' |K(a[.], b[.])|
+  %init: 1 K(a[1], b[2]), S(k[1]), T(k[2])
+  'r' K(a[1]), S(k[1]), K(b[2]), T(k[2]) -> K(a[.]), S(k[.]), K(b[2]), T(k[2]) @ 1
+  %mod: [E] > 0 do $SNAPSHOT "after_first_event.ka";
+  ```
+  `KaSim -i u1s.ka -l 5 -p 0.5 -seed 1` (seeds 1-3 alike): the rule is *applied* (`deadlock was reached after 1 events and 1.932288E+00s (Activity = 0.00000)`), and the snapshot `after_first_event.ka` is `K(a[.] b[1]), T(k[1])` + `S(k[.])`: a productive event on a non-injective matching. Variants: RHS `K(a[.]), S(k[.]), K(b[.]), T(k[.])` gives `K(a[.] b[.])`, `S(k[.])`, `T(k[.])` (both CCs wrote the same agent); RHS `., S(k[.]), K(b[2]), T(k[2])` deletes the `K` that the second CC keeps bound to `T`, leaving `S(k[.])`, `T(k[.])`. Controls: with `%init: 2` the first event (an injective match exists) frees one `S` as it should; a rule with single-agent CCs on one agent (`%init: 1 K()`, `'r' K(a[.]), K(b[.]) -> K(a[1]), K(b[1]) @ 1`) never fires and ends with `Null event cause: Clashing instance: 100.00%`, i.e. the singleton branch of `disjoint_union` detects the overlap and the clash is a null event. Models and outputs: /data/fengs/kappa-hpc/runs/11/ub-investigate/m18/ (`u1s`, `u2s`, `u3s`, controls `c2s`, `c1s`; `run.sh`).
 - **Rust:** `rust/crates/kappa-ds/src/set.rs` (`Set::disjoint_union` ~line 352, `disjoint_union_is_some` ~line 393); used by `rust/crates/kappa-terms/src/matching.rs` (`add_cc` ~line 147, `reconstruct` ~line 187/197) and `rust/crates/kappa-sim/src/rule_interpreter.rs` (~lines 367, 432, 436). Pinned by `rust/crates/kappa-sim/tests/oracle_counter_sets.rs` (`intset_ops_match_ocaml`, line 85; asserts the case occurs, counts `ub18`).
 - **Fix:** OCaml: in both recursive branches `let left2, mem, right2 = split value1 set2 in if mem then None else (match ... )` (resp. `split value2 set1`); same in `union_gen` when used as `disjoint_union_with_logs` (return/log a failure when the `split_with_logs` flag is true). Add a property test `disjoint_union a b = None` iff `inter a b <> empty`, else `Some (union a b)`. Rust: same in `Set::disjoint_union` and `disjoint_union_is_some` (and the KaSa logged variant in `kappa-toolset/src/map_wrapper.rs` if it mirrors `union_gen`). Gate impact: `oracle_counter_sets.rs` intersecting cases become known diffs (invert the "case occurs" assertion); lockstep/integration runs of models with overlapping multi-agent CCs change (clashes become null events) — measure how many integration/fuzz models move, then regenerate those goldens.
 - **Fix size:** S (code) / M with the golden regeneration. **Depends on / group:** UB-8 (same file; `split` result handling).
@@ -1597,12 +1611,13 @@ known diff).
 
 ## UB-142: `Alg_expr_extra.simplify` rewrites four expression shapes wrongly (High, silently wrong ODEs)
 
+- **Status:** **Fixed in Rust (uncommitted, 2026-12-22)**; OCaml unchanged. Rust `simplify` now rewrites `(a*b)/c` and `(b*a)/c` (`c <> 0`, `c | a`) to `(a/c)*b`, `a/(b/c)` (`c <> 0`) to `(a*c)/b` with the product simplified at its root, leaves `x mod y` alone, and rewrites `sin 0`/`tan 0` (not `1`) to `0`. Known diff: `dev/oracle/known_diffs/UB-142.json` (hook `UB-142.py`: the expected artifact is the one of an OCaml KaDE built with the same fix, `UB-142.patch`, rerun on the case through kade_compare.py's new `ctx["rerun"]`; the buggy rewrites lose the original expression, so no rule can derive it from the OCaml bytes). Verified (PBS 318569, 318573, 318780): release build, clippy 0 warnings, kappa-odes + kade tests 9/9 (new `ub142_simplify_fixed`, `ub142_simplify_keeps_values` = random trees evaluated before/after `simplify`, `octave_associate` flipped to `var(3)=var(1)*3`, `var(2)=2*var(1)`); kade_compare with the registry: probe models (`ub1.ka` = the repro, `ub3.ka` = `(2*'k')/0`, full backend x option matrix) SAME 230 KNOWN(UB-142) 256 DIFF 0, `ub2.ka` (every shape in variables, rates and unary rates; full matrix) SAME 34 KNOWN(UB-142) 128 DIFF 0, integration SAME 67, cli SAME 112, fuzz 9810000:300 SAME 2440 KNOWN(UB-142) 47 SKIP 213 DIFF 0; with `KNOWN_DIFFS=0` the same 256 + 128 + 47 cases are DIFF (fuzz: `sin(0)`/`tan(0)` now printed `0`, and an observable sum where OCaml dropped three species terms, coefficient `c/a = 0`: `case9810293 -syntax 3 --max-size-for-species 6`); with the unpatched OCaml given as the patched oracle the hook explains nothing (256 DIFF). Still needed: the full gate (runs/11/s3/gates.sh, with `KNOWN_DIFFS_PATCHED_BIN` set) before the commit; kafuzz KaDE mode and integration_compare.sh do not pass `rerun`, so there UB-142 differences stay DIFF (none in the integration tests). Probe models and scripts: /data/fengs/kappa-hpc/runs/11/ub142/ (models/, build_oracle.sh, compare.sh; patched OCaml KaDE in bin/).
 - **Severity:** High — KaDE writes wrong variable values, rates, initial values and Jacobians without any warning; plus a `Division_by_zero` crash for `(a*x)/0`.
 - **Affects:** KaDE, every backend (Octave/Matlab/Maple/Mathematica/SBML/DOTNET): ODE files (and the Jacobian). Only KaDE calls `simplify` (`core/odes/ode_loggers.ml` lines 1085, 1406; `core/odes/odes.ml` lines 1623-1674; `core/odes/lin_comb.ml` line 148); KaSim is not affected.
 - **OCaml:** `core/term/alg_expr_extra.ml`, `simplify` (lines 20-277): `DIV` case from line 121 (the `(a*b)/c` cases at lines 127-148, the `a/(b/c)` case at 149-156), `MODULO` at lines 194-196, `SINUS | TAN` at lines 230-232.
 - **Symptom:** with `%var: 'k' 2`, OCaml KaDE (Octave) prints `'a' 6*'k'/3` as `var(2)=0` (should be 4), `'b' 'k'/(1/3)` as `var(3)=var(1)/3` (should be `3*var(1)` = 6), `'c' 'k' [mod] 1` as `var(4)=var(1)` (should be 0), `'d' [sin] 1` and `'e' [tan] 1` as `0` (should be 0.841… and 1.557…). Same in every backend. A rate `(2*'k')/0` makes KaDE raise `Division_by_zero` (the guard computes `Nbr.rem 2 0` on integers).
 - **Cause:** (1) `(a*b)/c` and `(b*a)/c` with `c | a` are rewritten to `(c/a)*b` (comment says so; correct is `(a/c)*b`); with integers `c/a` is 0 whenever `a > c`. The guards do not check `c <> 0`. (2) `a/(b/c)` (b, c constants) is rewritten to `a/(b*c)` (comment says `a/b/c`, but the pattern matches `a/(b/c)` = `a*c/b`). (3) `x mod 1` is rewritten to `x` (it is 0 on integers; copied from `POW`). (4) `sin 1`/`tan 1` are rewritten to 0 (the test should be `is_zero`, as for `cos`/`exp`).
-- **Rust:** `rust/crates/kappa-odes/src/alg_expr_extra.rs` (`simplify_div`, ~line 340; the `BinAlgOp::Modulo` arm ~line 171 and the `UnAlgOp::Sinus | UnAlgOp::Tan` arm ~line 220 of `simplify_gen`). Pinned by `rust/crates/kappa-odes/tests/loggers.rs` (`ub142_simplify_bugs` ~line 39, `octave_associate` ~line 67). Repro model: `/data/fengs/kappa-hpc/runs/9/L/ub1/m.ka` (job 315756).
+- **Rust:** `rust/crates/kappa-odes/src/alg_expr_extra.rs` (`simplify_div`, ~line 340; the `BinAlgOp::Modulo` arm ~line 171 and the `UnAlgOp::Sinus | UnAlgOp::Tan` arm ~line 220 of `simplify_gen`). Pinned (before the fix) by `rust/crates/kappa-odes/tests/loggers.rs` `ub142_simplify_bugs` and `octave_associate`; after the fix `ub142_simplify_fixed`, `ub142_simplify_keeps_values`, `octave_associate`. Repro model: `/data/fengs/kappa-hpc/runs/9/L/ub1/m.ka` (job 315756).
 - **Fix:** (1) use `Nbr.internal_div a c` and guard `not (Nbr.is_zero c) && Nbr.is_zero (Nbr.rem a c)` in both `MULT` shapes; (2) rewrite `a/(b/c)` to `(a*c)/b`, i.e. `BIN_ALG_OP (DIV, (BIN_ALG_OP (MULT, a, CONST c), loc), CONST b)`, or drop the case; (3) drop the `MODULO` simplification (for float `x`, `x mod 1` is the fractional part, so returning `CONST 0` is only right for integer constants); (4) test `Nbr.is_zero a` for `SINUS`/`TAN`. Rust: same four places in `simplify_div` / `simplify_gen`. Add unit tests of `simplify` per shape comparing values before/after on random constant valuations, and an ODE regression test. Gate impact: `ub142_simplify_bugs` (and `octave_associate` if it exercises these shapes) flip to the correct results; KaDE differential runs (Phase 9 KaDE oracle, kafuzz KaDE mode) show known diffs on every model whose expressions hit these shapes.
 - **Fix size:** S (one function, both sides; tests to flip). **Depends on / group:** none.
 
@@ -1660,6 +1675,31 @@ known diff).
 - **Rust:** `rust/crates/kappa-kasa/src/public_data_json.rs` (`local_influence_map_to_json` ~line 770, `local_influence_map_of_json` ~line 793, returning the OCaml order); the only Rust caller of `of_json` is the `LOCAL_INFLUENCE_MAP` arm of `Switchman::directive` in `rust/crates/switchman/src/lib.rs` (~lines 995-997, comment UB-147), which passes the tuple positionally. Covered by the corpus sessions of `dev/oracle/switchman_compare.py` (queries at ~lines 261-263, 423: fwd 1/bwd 2, fwd None/bwd 1). Issue draft: /data/fengs/kappa-hpc/runs/10/issues/UB-147.md.
 - **Fix:** make `local_influence_map_of_json` return `(accuracy, total, bwd, fwd, origin, influence_map)` (the `to_json` and `Export_to_json` order; no other consumer reads the two fields), or better replace the tuple by a record with named `fwd`/`bwd`; add a round-trip test `to_json (of_json j) = j` with `fwd <> bwd`. Rust: return the same order from `public_data_json::local_influence_map_of_json` (switchman arm unchanged). Gate impact: `switchman_compare.py` sessions with `fwd <> bwd` (the `1, 2` and `None, 1` queries) become known diffs vs the unfixed OCaml oracle.
 - **Fix size:** S. **Depends on / group:** none.
+
+## UB-148: KaDE drops observables divided by an integer constant from the DOTNET groups (Medium)
+
+- **Severity:** Medium — KaDE's DOTNET (BNGL `.net`) output silently writes a wrong observable: `|A()| / 2` becomes an empty group (value 0) instead of `0.5*A`; no warning. Only the `begin groups` section of the DOTNET backend is affected (reactions, rates and initial values are right, and the other backends print the observables from the expression, not through `Lin_comb`), so it is wrong numbers in one output, not wrong dynamics.
+- **Affects:** KaDE `--ode-backend dotnet`, observables (`%obs`, also through `%var` references) whose (simplified) expression divides a linear combination by an integer constant `c` with `|c| >= 2`: the group is empty (coefficient 0); for `c = -1` the result is right (`1/-1 = -1`). Float divisors (`/ 2.0`) are right. Not KaSim.
+- **OCaml:** `core/odes/lin_comb.ml` `of_expr`, `Operator.DIV` case lines 125-129: `scale (Nbr.internal_div Nbr.one b) (of_expr env a)`. `Nbr.internal_div` (`core/dataStructures/nbr.ml` line 83) is the raw integer division on two `I`s, so `1/2 = I 0`, and `scale` (line 72) with a zero factor returns `Map.empty`. Caller: `core/odes/ode_loggers.ml` `doit_obs` (lines 1404-1437, DOTNET `Obs` variables), which prints the empty map as an empty group.
+- **Symptom:** model (job 318830, /data/fengs/kappa-hpc/runs/11/ub-investigate/m148/div.ka):
+  ```
+  %agent: A(x)
+  %agent: B(x)
+  %init: 10 A()
+  %init: 6 B()
+  'bind' A(x[.]), B(x[.]) -> A(x[1]), B(x[1]) @ 1
+  %obs: 'half_A' |A()| / 2
+  %obs: 'half_A_float' |A()| / 2.0
+  %obs: 'A_times3_over2' (3 * |A()|) / 2
+  %obs: 'AB_over4' (|A()| + |B()|) / 4
+  %obs: 'A_over1' |A()| / 1
+  %obs: 'A' |A()|
+  ```
+  `KaDE m.ka --ode-backend dotnet` (OCaml and Rust, byte-identical) writes `1 half_A ` (empty; should be `0.5*2,0.5*3`), `3 A_times3_over2 ` (should be `1.5*2,1.5*3`), `4 AB_over4 ` (should be 0.25 on species 1 and 2 and 0.5 on species 3), while `2 half_A_float 0.5*2,0.5*3` and `5 A_over1 2,3` are right. The Octave and SBML outputs of the same model are right (`var(1)=(y(2)+y(3))/2`).
+- **Cause:** the reciprocal of the divisor is computed with integer division; `Nbr.of_bin_alg_op Operator.DIV` (nbr.ml line 201: integer result only when exact, else float) is the operation meant.
+- **Rust:** `rust/crates/kappa-odes/src/lin_comb.rs` `of_expr`, `BinAlgOp::Div` arm (~line 102: `scale1(ne(Nbr::I(1).internal_div(*y))?, r)`); caller `rust/crates/kappa-odes/src/ode_loggers.rs` (~line 1063, DOTNET observables). No pinning test yet; reproduced by the KaDE differential runs (OCaml and Rust agree).
+- **Fix:** OCaml: divide each coefficient instead of multiplying by an integer reciprocal: `| Alg_expr.CONST b, _ -> lift1 (Map.map (fun x -> Nbr.of_bin_alg_op Operator.DIV x b)) (of_expr env a)` (keeps integer coefficients when the division is exact, e.g. `(4*|A()|)/2` gives `2*A`, float otherwise; the `is_zero b` guard stays). Rust: same in the `Div` arm of `lin_comb::of_expr` (per-coefficient `Nbr` division with the exact-else-float rule). Add a unit test of `of_expr` on `x/2`, `(3*x)/2`, `(x+y)/4`, `x/-1`, `x/2.0` and a DOTNET regression test with the model above. Gate impact: KaDE DOTNET outputs of models with such observables become known diffs (the group lines only); none in the integration corpus is known.
+- **Fix size:** S. **Depends on / group:** UB-142 (KaDE expression handling; fix after it so the known-diff hook of UB-142 does not have to model this one too).
 
 ## Not bugs (recorded so they are not "fixed" by mistake)
 

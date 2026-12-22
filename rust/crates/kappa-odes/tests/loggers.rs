@@ -34,35 +34,147 @@ fn text(t: &sig::T, fmt: &Fmt) -> String {
     String::from_utf8_lossy(&fmt.contents()).into_owned()
 }
 
-/// UB-142: `Alg_expr_extra.simplify` rewrites wrongly
+/// UB-142 (fixed in Rust; OCaml rewrites `(6*k)/3` to `(3/6)*k = 0`,
+/// `k/(1/3)` to `k/3`, `k mod 1` to `k`, `sin 1` and `tan 1` to `0`, and
+/// raises `Division_by_zero` on `(2*k)/0`)
 #[test]
-fn ub142_simplify_bugs() -> kappa_ds::error::KResult<()> {
-    // (6*k)/3 -> (3/6)*k -> 0*k -> 0
-    let e = ae::div(ae::mult(int(6), var(1)), int(3));
-    assert!(matches!(ae::simplify(e)?.0, AlgExpr::Const(Nbr::I(0))));
-    // k/(1/3) -> k/(1*3)
-    let e: Expr = ae::div(var(1), ae::div(int(1), int(3)));
-    match ae::simplify(e)?.0 {
-        AlgExpr::BinAlgOp(BinAlgOp::Div, a, b) => {
+fn ub142_simplify_fixed() -> kappa_ds::error::KResult<()> {
+    let is_mult = |e: &Expr, c: i64, v: i64| match &e.0 {
+        AlgExpr::BinAlgOp(BinAlgOp::Mult, a, b) => {
+            matches!(a.0, AlgExpr::Const(Nbr::I(x)) if x == c)
+                && matches!(b.0, AlgExpr::AlgVar(i) if i == v)
+        }
+        _ => false,
+    };
+    // (6*k)/3 -> 2*k ; (k*6)/3 -> 2*k
+    let e = ae::simplify(ae::div(ae::mult(int(6), var(1)), int(3)))?;
+    assert!(is_mult(&e, 2, 1), "{e:?}");
+    let e = ae::simplify(ae::div(ae::mult(var(1), int(6)), int(3)))?;
+    assert!(is_mult(&e, 2, 1), "{e:?}");
+    // (2*k)/0 is left alone (no Division_by_zero)
+    let e = ae::simplify(ae::div(ae::mult(int(2), var(1)), int(0)))?;
+    assert!(matches!(&e.0, AlgExpr::BinAlgOp(BinAlgOp::Div, _, b) if matches!(b.0, AlgExpr::Const(Nbr::I(0)))), "{e:?}");
+    // k/(1/3) -> (k*3)/1 -> k*3 ; (2*k)/(1/3) -> 6*k ; k/(1/0) unchanged
+    let e: Expr = ae::simplify(ae::div(var(1), ae::div(int(1), int(3))))?;
+    match &e.0 {
+        AlgExpr::BinAlgOp(BinAlgOp::Mult, a, b) => {
             assert!(matches!(a.0, AlgExpr::AlgVar(1)));
             assert!(matches!(b.0, AlgExpr::Const(Nbr::I(3))));
         }
-        _ => panic!("not a division"),
+        _ => panic!("not a product: {e:?}"),
     }
-    // k mod 1 -> k ; sin 1 -> 0 ; tan 1 -> 0
+    let e = ae::simplify(ae::div(ae::mult(int(2), var(1)), ae::div(int(1), int(3))))?;
+    assert!(is_mult(&e, 6, 1), "{e:?}");
+    let e = ae::simplify(ae::div(var(1), ae::div(int(1), int(0))))?;
+    assert!(matches!(&e.0, AlgExpr::BinAlgOp(BinAlgOp::Div, a, b)
+        if matches!(a.0, AlgExpr::AlgVar(1)) && matches!(b.0, AlgExpr::BinAlgOp(BinAlgOp::Div, _, _))), "{e:?}");
+    // k mod 1 is not rewritten
     let e: Expr = (AlgExpr::BinAlgOp(BinAlgOp::Modulo, Box::new(var(1)), Box::new(int(1))), Loc::dummy());
-    assert!(matches!(ae::simplify(e)?.0, AlgExpr::AlgVar(1)));
-    let e: Expr = (AlgExpr::UnAlgOp(UnAlgOp::Sinus, Box::new(int(1))), Loc::dummy());
-    assert!(matches!(ae::simplify(e)?.0, AlgExpr::Const(Nbr::I(0))));
-    let e: Expr = (AlgExpr::UnAlgOp(UnAlgOp::Tan, Box::new(int(1))), Loc::dummy());
-    assert!(matches!(ae::simplify(e)?.0, AlgExpr::Const(Nbr::I(0))));
-    // (2*k)/0: OCaml raises Division_by_zero (Nbr.rem 2 0)
-    let e = ae::div(ae::mult(int(2), var(1)), int(0));
-    assert!(ae::simplify(e).is_err());
+    assert!(matches!(ae::simplify(e)?.0, AlgExpr::BinAlgOp(BinAlgOp::Modulo, _, _)));
+    // sin 1, tan 1 kept; sin 0 = tan 0 = 0
+    for op in [UnAlgOp::Sinus, UnAlgOp::Tan] {
+        let e: Expr = (AlgExpr::UnAlgOp(op, Box::new(int(1))), Loc::dummy());
+        assert!(matches!(ae::simplify(e)?.0, AlgExpr::UnAlgOp(_, _)));
+        let e: Expr = (AlgExpr::UnAlgOp(op, Box::new(int(0))), Loc::dummy());
+        assert!(matches!(ae::simplify(e)?.0, AlgExpr::Const(Nbr::I(0))));
+    }
     Ok(())
 }
 
-/// Octave printing of the probe model (runs/9/L/ub1, OCaml KaDE 2026-12-19)
+/// UB-142: `simplify` keeps the value of the expression. Random trees over
+/// variables, the constants 0, 1, 2, 3, 4, 6, 0.5 and the arithmetic
+/// operators are evaluated in real arithmetic (as the ODE backends do)
+/// before and after `simplify` on random valuations of the variables.
+/// The unfixed (OCaml) `simplify` fails this test.
+#[test]
+fn ub142_simplify_keeps_values() {
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+    const BINS: [BinAlgOp; 8] =
+        [BinAlgOp::Mult, BinAlgOp::Sum, BinAlgOp::Div, BinAlgOp::Minus, BinAlgOp::Pow, BinAlgOp::Modulo, BinAlgOp::Min, BinAlgOp::Max];
+    const UNS: [UnAlgOp; 7] =
+        [UnAlgOp::Log, UnAlgOp::Sqrt, UnAlgOp::Exp, UnAlgOp::Sinus, UnAlgOp::Cosinus, UnAlgOp::Tan, UnAlgOp::UMinus];
+    fn gen(r: &mut Rng, depth: u32) -> Expr {
+        let k = if depth == 0 { r.next(2) } else { r.next(6) };
+        let e = match k {
+            0 => AlgExpr::Const(match r.next(7) {
+                6 => Nbr::F(0.5),
+                i => Nbr::I([0, 1, 2, 3, 4, 6][i as usize]),
+            }),
+            1 => AlgExpr::AlgVar(r.next(3) as i64),
+            2..=4 => {
+                let op = BINS[r.next(8) as usize];
+                AlgExpr::BinAlgOp(op, Box::new(gen(r, depth - 1)), Box::new(gen(r, depth - 1)))
+            }
+            _ => AlgExpr::UnAlgOp(UNS[r.next(7) as usize], Box::new(gen(r, depth - 1))),
+        };
+        (e, Loc::dummy())
+    }
+    // `big`: the largest magnitude of a subterm (rounding after a
+    // reassociation is only small relative to it)
+    fn eval(e: &Expr, v: &[f64; 3], big: &mut f64) -> f64 {
+        let x = match &e.0 {
+            AlgExpr::Const(Nbr::F(x)) => *x,
+            AlgExpr::Const(n) => n.to_int() as f64,
+            AlgExpr::AlgVar(i) => v[*i as usize],
+            AlgExpr::BinAlgOp(op, a, b) => {
+                let (x, y) = (eval(a, v, big), eval(b, v, big));
+                match op {
+                    BinAlgOp::Mult => x * y,
+                    BinAlgOp::Sum => x + y,
+                    BinAlgOp::Div => x / y,
+                    BinAlgOp::Minus => x - y,
+                    BinAlgOp::Pow => x.powf(y),
+                    BinAlgOp::Modulo => x - (x / y).floor() * y,
+                    _ if x.is_nan() || y.is_nan() => f64::NAN,
+                    BinAlgOp::Min => x.min(y),
+                    BinAlgOp::Max => x.max(y),
+                }
+            }
+            AlgExpr::UnAlgOp(op, a) => {
+                let x = eval(a, v, big);
+                match op {
+                    UnAlgOp::Log => x.ln(),
+                    UnAlgOp::Sqrt => x.sqrt(),
+                    UnAlgOp::Exp => x.exp(),
+                    UnAlgOp::Sinus => x.sin(),
+                    UnAlgOp::Cosinus => x.cos(),
+                    UnAlgOp::Tan => x.tan(),
+                    UnAlgOp::UMinus => -x,
+                    UnAlgOp::Int => x.trunc(),
+                }
+            }
+            _ => panic!("unexpected node {e:?}"),
+        };
+        *big = if x.is_nan() { f64::INFINITY } else { big.max(x.abs()) };
+        x
+    }
+    let mut r = Rng(142);
+    let mut checked = 0;
+    for i in 0..100_000 {
+        let e = gen(&mut r, 1 + (i % 4) as u32);
+        let Ok(s) = ae::simplify(e.clone()) else { continue };
+        for _ in 0..3 {
+            let v = [0.25 + r.next(1000) as f64 / 100.0, 0.25 + r.next(1000) as f64 / 100.0, 0.25 + r.next(1000) as f64 / 100.0];
+            let mut big = 0.0;
+            let (x, y) = (eval(&e, &v, &mut big), eval(&s, &v, &mut big));
+            if !big.is_finite() || big > 1e6 {
+                continue;
+            }
+            checked += 1;
+            assert!((x - y).abs() <= 1e-9 * big.max(1.0), "case {i}: {x} vs {y}\n{e:?}\n{s:?}");
+        }
+    }
+    assert!(checked > 50_000, "{checked}");
+}
+
+/// Octave printing of the probe model (runs/9/L/ub1; UB-142 fixed: OCaml
+/// KaDE prints `var(3)=var(1)/3` and `var(2)=0`)
 #[test]
 fn octave_associate() -> kappa_ds::error::KResult<()> {
     let (t, fmt) = logger(Encoding::Octave);
@@ -71,7 +183,7 @@ fn octave_associate() -> kappa_ds::error::KResult<()> {
     let sov = |i: i64| format!("var({i})");
     ol::associate(false, None, Some("b"), &sov, &t, &t, &err, V::Expr(3), &ae::div(var(1), ae::div(int(1), int(3))), &h)?;
     ol::associate(false, None, Some("a"), &sov, &t, &t, &err, V::Expr(2), &ae::div(ae::mult(int(6), var(1)), int(3)), &h)?;
-    assert_eq!(text(&t, &fmt), "var(3)=var(1)/3; % b\nvar(2)=0; % a\n");
+    assert_eq!(text(&t, &fmt), "var(3)=var(1)*3; % b\nvar(2)=2*var(1); % a\n");
     Ok(())
 }
 

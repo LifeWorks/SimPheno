@@ -414,7 +414,25 @@ def compare_case(job):
     res["status"] = sides["ocaml"][1]
     items = diff_items(sides["ocaml"], sides["rust"])
     diffs = [x[0] for x in items]
-    known, bad = KD.explain_all("kade_compare", case["id"], items, {"mask": mask, "args": case["args"]})
+    reruns = {}
+
+    def rerun(binary):
+        """the masked artifacts of a run of another KaDE (a patched OCaml
+        oracle, for known_diffs hooks) on this case, in the same setup:
+        {"exit": .., "stdout": .., "stderr": .., "file P": ..}"""
+        if binary not in reruns:
+            root = os.path.join(base, "rerun%d" % len(reruns))
+            cwd = setup_cwd(root, case)
+            st, out, err, _ = run_one(binary, cwd, case["args"], cfg["timeout"], case.get("stdin", b""),
+                                      cfg["mem_gb"])
+            arts = {"exit": str(st).encode(), "stdout": mask(out), "stderr": mask(err)}
+            for p, b in produced(root).items():
+                arts["file " + p] = mask(b)
+            reruns[binary] = arts
+        return reruns[binary]
+
+    known, bad = KD.explain_all("kade_compare", case["id"], items,
+                                {"mask": mask, "args": case["args"], "rerun": rerun})
     if diffs and not bad:
         res["verdict"] = "KNOWN"
         res["known"] = known
