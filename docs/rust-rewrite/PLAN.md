@@ -1,6 +1,36 @@
 # KappaTools → Rust: Rewrite Plan
 
-Status: draft v1 (2026-12-08) · Baseline: OCaml commit `7f8fd869c` (KappaTools 4.1.3)
+Status: plan v1 (2026-12-08); current status below (2026-12-22) · Baseline: OCaml commit `7f8fd869c` (KappaTools 4.1.3)
+
+## Current status (2026-12-22)
+
+| Item | State |
+|---|---|
+| Phases 0–10 | **Done.** These phases cover the oracle, KaSim (Tier A), KaStor, KaSa, KaDE, and the agents `KaSimAgent`, `KaSaAgent`, `KaMoHa` and `KappaSwitchman`. Every tool is byte-identical to OCaml, except for the deviations DV-1 to DV-5 ([DEVIATIONS.md](DEVIATIONS.md)) and the upstream bugs fixed on purpose (below). kappy runs on an all-Rust stack. The per-phase gates and results are in §11. The JS/GUI front end was out of scope and is unchanged. |
+| Memory redesign | **S1–S3 done:** S1 `f390e36c0`, S2 `6f93cb5e4`, S3 slice 1 `c10451f8c`, S3 slice 2 `a65845e35`. Peak RSS, Rust against OCaml: KaSa `n_phos_sites_10` (no reachability) 52 MB vs 65 MB; KaSa `big_1` 378 MB vs 420 MB; KaDE `n_phos_sites_10` 108 MB vs 308 MB; KaMoHa `n_phos_sites_10` 115 MB vs 280 MB. **S4 is pending:** a final measurement of every tool on an idle node. S5 (an intermediate representation for KaSa) is not needed: the targets are met. |
+| Upstream bug fixes | **In progress.** The triage pass and the known-diff mechanism for the gates are done (`1d91c7d2a`; [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), [KNOWN_DIFFS.md](KNOWN_DIFFS.md)). Fixed in Rust so far: UB-142 (`7c8b2aa5a`), UB-148 (`60794f253`), UB-18 with UB-8 (`6becdf708`), UB-1 with UB-9 (`493c52bbc`), and UB-61 with UB-62 (`d025d4778`). These include all four High bugs (UB-1, UB-18, UB-61, UB-142), and their GitHub issues are closed. The gates compare the Rust tools strictly with a combined patched OCaml oracle ([TESTING.md](TESTING.md)). Next are the Medium groups, then Low and Cosmetic, in the fix order of UPSTREAM_BUGS.md. The lexer group (UB-3 to UB-6) was being worked on at the time of writing. |
+| Documentation | User guide: [rust/README.md](../../rust/README.md). Gates and the upstream-fix workflow: [TESTING.md](TESTING.md). |
+
+Remaining wrap-up items:
+
+- **S4:** a clean memory and time measurement of all tools against OCaml,
+  on an idle node. Record the final numbers here and in the README.
+- **Upstream fixes:** the Medium, Low and Cosmetic bugs. When UB-116,
+  UB-140 and UB-144 are fixed, remove or reword DV-3, DV-4 and DV-5.
+- **Harness gaps** (TESTING.md, "Harness gaps"):
+  - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
+    `integration_compare.sh`;
+  - make `interactive_compare.sh` use the patched KaStor;
+  - cross-check the UB-61 fix against `ListTable`;
+  - make `fuzz_regressions` case 08 independent of node load.
+- **Upstream `.ref` files:** three integration tests no longer match their
+  `.ref` files after UB-1 (`simulation/{distance_unary_a_bn_c,
+  mixture_and_intervention,overlapping_unaries}`). They are deliberately
+  not regenerated; decide what to do with them when the golden files are
+  frozen.
+- **Tests:** the Latin-1 test-encoding item from the coordinator's wrap-up list (`runs/11/COORD_NOTES.md`; not specified further there).
+- **Docs:** review the README and TESTING.md drafts.
+- **Merge:** ask the user before merging `rust-rewrite` into `main`.
 
 ## 0. Guiding principle
 
@@ -1742,3 +1772,35 @@ identical + 16 timeouts on both sides, Rust switchman with OCaml
 agents 554 identical + 6 timeouts on both sides, `agent_compare.sh` on
 the all-Rust stack 453/453, switchman 39/39, `tests/kappy` OK,
 malformed 540/540, AST 2000/2000 × 2; no stray files.
+
+### After Phase 10: memory redesign and upstream fixes (2026-12-21 to 2026-12-22)
+- **Memory redesign S1–S3** (parser and AST; KaSa, KaDE and KaMoHa had
+  used more memory than OCaml on large models). The commit messages have
+  the measurements and gates.
+  - S1 `f390e36c0`: no whole-model deep copies (signature inference and
+    counter splitting take the AST by value; compiled rules shared through
+    `Rc<[..]>`); mimalloc for KaMoHa and KappaSwitchman.
+  - S2 `6f93cb5e4`: streaming AST JSON writer; `Loc::is_dummy` without
+    allocation.
+  - S3 slice 1 `c10451f8c`: compact `Port` and `Site`; boxed parser
+    instructions.
+  - S3 slice 2 `a65845e35`: `Loc` in 20 bytes (interned file ids, `i32`
+    positions); boxed link-type names and unary rates.
+
+  Peak RSS, Rust against OCaml: KaSa `n_phos_sites_10` with
+  `--no-compute-reachability-analysis` 52 MB vs 65 MB; KaSa `big_1`
+  378 MB vs 420 MB; KaDE `n_phos_sites_10` 108 MB vs 308 MB; KaMoHa
+  `n_phos_sites_10` 115 MB vs 280 MB. Every gate was green on each
+  commit. S4, the clean measurement on an idle node, is pending.
+- **Upstream bugs:** triage and the known-diff mechanism in `1d91c7d2a`.
+  Then these fixes, one commit each:
+  - UB-142 `7c8b2aa5a`
+  - UB-148 `60794f253`
+  - UB-18 with UB-8 `6becdf708`
+  - UB-1 with UB-9 `493c52bbc`
+  - UB-61 with UB-62 `d025d4778`
+
+  The gates now run against a combined patched OCaml oracle, and their
+  jobs are split into parts of under an hour (TESTING.md). The last green
+  gate, on the UB-61 tree, was jobs 319326 (build), 319327 (tests: 89
+  binaries, 205 passed) and 319328 (comparisons).

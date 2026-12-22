@@ -1,0 +1,298 @@
+# KappaTools in Rust
+
+This directory is a Rust port of the KappaTools command-line tools. The
+OCaml sources it was ported from are in `core/`, at KappaTools 4.1.3,
+commit `7f8fd869c`. The port has two goals:
+
+- **Same output as OCaml.** For the same model, options and `-seed`, every
+  Rust tool writes the same bytes as the OCaml tool: plots, snapshots,
+  stories, KaSa and KaDE outputs, messages and exit codes. This holds down
+  to the random draws of a simulation. The only exceptions are the
+  documented deviations and the upstream bugs fixed on purpose (see
+  "Differences from the OCaml tools" below).
+- **Faster and smaller.** On most benchmark models the Rust tools are
+  faster than OCaml and use less memory; parsing very large models in KaSa
+  is still slightly slower (see "Performance and memory").
+
+The plan, the test strategy and the full progress log are in
+[`docs/rust-rewrite/PLAN.md`](../docs/rust-rewrite/PLAN.md).
+
+## Building from source
+
+Requirements:
+
+- **Rust:** a stable Rust toolchain with `cargo`. The workspace uses
+  edition 2021. The repository has no `rust-toolchain` file and declares
+  no minimum Rust version. It is built and tested with stable
+  `rustc 1.100.0`.
+- **C compiler:** the `mimalloc` crate compiles C code.
+- **Network:** `cargo` fetches the crates.io dependencies (`libc`,
+  `mimalloc`, `serde_json`, and `proptest` for the tests) on the first
+  build. `Cargo.lock` is committed.
+- **Linux:** only Linux x86_64 has been tested. The agents use `fork`,
+  `execvp`, `poll` and `/proc/self/exe`.
+
+Build from the `rust/` directory:
+
+```sh
+cd rust
+cargo build --release
+```
+
+From the repository root, use
+`cargo build --release --manifest-path rust/Cargo.toml` instead. The
+binaries are written to `rust/target/release/`. Use the release build:
+the debug build is much slower.
+
+The release profile (`rust/Cargo.toml`) uses `lto = "fat"` and
+`codegen-units = 1`, which make simulations 9–21% faster. It also keeps
+`debug = 1`, so that profiles and backtraces have line numbers. A full
+release build takes a few minutes.
+
+`--version` prints a version string computed at build time with
+`git describe --always --dirty`, as dune does for OCaml. To set it
+yourself, set `KAPPA_VERSION` when you build (see DV-2 below):
+
+```sh
+KAPPA_VERSION=v4.1.3 cargo build --release
+```
+
+## The binaries
+
+Every tool has the same name, command line and output as its OCaml
+original:
+
+| Binary | Crate | OCaml original | What it does |
+|---|---|---|---|
+| `KaSim` | `kasim` | `core/main/KaSim.ml` | The stochastic simulator: batch, interactive (`-mode interactive`) and the default mode with Ctrl-C pause. Writes plots, snapshots, flux maps, `$PRINT` files and traces. Starts `KaStor` for `$TRACK` stories. |
+| `KaStor` | `kastor` | `core/agents/KaStor.ml` | Computes causal stories from a KaSim trace, with weak, strong and no compression. |
+| `KaSa` | `kasa` | `core/KaSa_rep/main/KaSa.ml` | The static analyser: contact map, influence map, reachability analysis, flow of information, symmetries, and dead rules and agents. |
+| `KaDE` | `kade` | `core/odes/KaDE.ml` | Generates ODEs, with the Octave, Matlab, Mathematica, Maple, SBML and DOTNET backends, symmetry reduction and truncation. |
+| `KaSimAgent` | `kasim` | `core/agents/KaSimAgent.ml` | The simulation agent of `KappaSwitchman`: JSON messages on stdin and stdout. |
+| `KaSaAgent` | `kasa` | `core/agents/KaSaAgent.ml` | The static-analysis agent of `KappaSwitchman`. |
+| `KaMoHa` | `kamoha` | `core/agents/KaMoHa.ml` | The model-handler agent: file catalog, parsing, AST output. |
+| `KappaSwitchman` | `switchman` | `core/agents/KappaSwitchman.ml` | The front agent of kappy. Starts the other agents and routes requests to them. |
+
+The build also writes some binaries that only the tests use:
+
+| Binary | Use |
+|---|---|
+| `trace-diff` | `trace-diff LEFT.jsonl RIGHT.jsonl`: finds and explains the first divergence between two lockstep traces ([LOCKSTEP.md](../docs/rust-rewrite/LOCKSTEP.md)). |
+| `kasa-reachability-oracle`, `kasa-json-oracle` | Rust counterparts of the OCaml stage oracles `oracle_kasa_reachability.exe` and `oracle_kasa_json.exe`. |
+| `kade-network-oracle`, `kade-loggers-oracle` | Rust counterparts of `dev/oracle/kade/oracle_kade_{network,loggers}.ml`. |
+| `kasa-sanity-test` | The KaSa sanity test (`core/KaSa_rep/sanity_test`). |
+
+The other crates are libraries. Each one ports one OCaml directory, and
+its `Cargo.toml` names that directory in its `description`. For example,
+`kappa-ds` ports `core/dataStructures`, `kappa-cflow` ports `core/cflow`,
+`kappa-kasa` ports `core/KaSa_rep`, and `ocaml-compat` ports the OCaml
+4.14 `Random`, `printf` and hashing behaviour.
+
+A tool that starts another tool looks for it in the directory of its own
+executable, as OCaml does. `KaSim` looks for `KaStor`, and
+`KappaSwitchman` looks for `KaMoHa`, `KaSimAgent` and `KaSaAgent`. Keep
+the binaries together, as `rust/target/release/` does.
+
+Not ported: the JavaScript web app and Electron GUI (`gui/`), the
+js_of_ocaml builds, and the Tk argument GUI (`superargTk`).
+
+## Differences from the OCaml tools
+
+Any difference that is not listed here is a bug.
+
+### Documented deviations
+
+The deviations are listed in
+[`docs/rust-rewrite/DEVIATIONS.md`](../docs/rust-rewrite/DEVIATIONS.md).
+The ones a user may notice:
+
+- **DV-2, version string.** `--version`, KaSim's usage header and the
+  `Kappa Static Analyzer (V)` header lines of KaSa print the version of the
+  Rust build, computed when cargo builds it (see "Building from source").
+  It matches the OCaml string only if both were built from the same commit,
+  or if you set `KAPPA_VERSION`. This applies to every tool.
+- **DV-1, `-make-sim` and `-load-sim`.** The Rust KaSim writes its own
+  simulation package format, not OCaml's `Marshal`. Rust cannot load an
+  OCaml blob, and OCaml cannot load a Rust one.
+- **DV-3 and DV-4, stack overflows.** On some pathological inputs, OCaml
+  KaSa or KaDE dies with `Stack overflow`. One example is the
+  50 000-agent species of `examples/large/big/big_1.ka` with
+  `--compute-symmetries`. Rust raises the same error at a depth calibrated
+  on OCaml with an 8 MB stack. Near that boundary, OCaml's own result
+  depends on its stack limit and environment.
+- **DV-5, agent behaviour that is not deterministic in OCaml.** For
+  example, negative file positions in KaMoHa, or a missing agent binary.
+  In these cases Rust picks one of the outcomes OCaml shows.
+
+### Upstream bugs fixed in Rust
+
+The port first reproduced every OCaml bug on purpose, so that the
+differential tests could prove it exact. The bugs are listed in
+[`docs/rust-rewrite/UPSTREAM_BUGS.md`](../docs/rust-rewrite/UPSTREAM_BUGS.md).
+They are now being fixed in Rust. Each fix changes the output, compared
+with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
+
+| Bug | Tool | Effect of the fix |
+|---|---|---|
+| UB-1, UB-9 | KaSim and agents | `ValMap` double rotations lost weights, so rule instances of unary-rate rules were drawn with the wrong probabilities. Trajectories of models with unary-rate rules change. |
+| UB-18 (and the latent UB-8) | KaSim and agents | Two connected components picked on overlapping roots were applied as an event, instead of a null (clashing) event. Trajectories of rules with two or more multi-agent connected components that can overlap change. |
+| UB-61, UB-62 | KaStor and KaSim stories | The story table merged stories that are not isomorphic, and dropped stories. Story files, `*_Summary.dat` and occurrence counts change. |
+| UB-142 | KaDE | `Alg_expr_extra.simplify` rewrote four expression shapes wrongly, for example `6*'k'/3` printed as `0`. ODE files of every backend change on such expressions. |
+| UB-148 | KaDE | DOTNET observable groups lost a division by an integer constant. |
+
+Because UB-1 is fixed, three upstream integration tests no longer match
+their `.ref` files when you run them with the Rust KaSim:
+`tests/integration/simulation/{distance_unary_a_bn_c,mixture_and_intervention,overlapping_unaries}`.
+Those `.ref` files record the trajectories of the OCaml KaSim, which still
+has the bug. They have been left unchanged on purpose for now.
+
+[`docs/rust-rewrite/KNOWN_DIFFS.md`](../docs/rust-rewrite/KNOWN_DIFFS.md)
+explains how the test gates still check the fixed tools strictly. The
+current state of every bug is in UPSTREAM_BUGS.md.
+
+## Using the Rust tools with kappy and the agents
+
+The Python client `kappy` (`KappaStd`, in `kappy/kappa_std.py`) starts
+`KappaSwitchman` from a bin directory. The switchman starts `KaMoHa`,
+`KaSimAgent` and `KaSaAgent` from the directory of its own executable
+(`/proc/self/exe`). `rust/target/release/` contains all four, so you can
+pass it directly:
+
+```python
+from kappy import KappaStd
+client = KappaStd(kappa_bin_path="/path/to/repo/rust/target/release")
+```
+
+You can also set the `KAPPY_DIR` environment variable to a directory with
+a `bin/` subdirectory that holds the binaries (`kappy/kappa_common.py`).
+If you build a bin directory by hand, **copy** `KappaSwitchman` into it;
+do not symlink it. The agents are found next to the resolved executable.
+Symlinks for the agents themselves are fine.
+
+Mixed stacks also work, because every agent speaks the OCaml protocol
+byte for byte. For example, you can run the OCaml switchman with the Rust
+`KaSimAgent`. As upstream, the switchman never starts `KaStor` (that code
+is commented out).
+
+The protocols, the scheduling of a running simulation, and the details
+of every agent are described in
+[`docs/rust-rewrite/AGENT.md`](../docs/rust-rewrite/AGENT.md). That file
+also covers the interactive mode of `KaSim`.
+
+## Performance and memory
+
+Every speed-up keeps the output byte-identical: the random draws, the
+events and every float are unchanged.
+
+- **KaSim** (Phase 6c; PLAN.md §11, "6c: performance"). The benchmark
+  covers the `examples/large` models, the slowest other examples, and
+  three fuzz cases (`dev/bench/bench.sh`, cases in `dev/bench/cases.txt`).
+  Rust takes 0.28–0.64 of OCaml's wall time, about half on most models.
+  Its peak memory is 0.12–0.90 of OCaml's. For example, `big` takes
+  3.7 s and 407 MB, against 6.6 s and 759 MB for OCaml. On the three
+  fuzz cases where OCaml needed 11–13 GB, Rust needs 0.26 GB. The main
+  changes:
+  - rule instances are kept as indices and built only when a rule is
+    applied;
+  - the parsers no longer build lists in quadratic time;
+  - the persistent maps and site-graph tables are more compact;
+  - the global allocator is mimalloc, set up to return freed memory at
+    once;
+  - FxHash is used for lookup-only tables;
+  - the release build uses fat LTO.
+
+  All tool binaries now use mimalloc.
+- **KaStor, KaSa, KaDE and the agents** were benchmarked when they were
+  ported (PLAN.md, Phases 7–10).
+  - KaStor is 1.1–2.4 times faster than OCaml on every trace.
+  - KaDE takes 0.08–0.81 of OCaml's time.
+  - KaSa's analyses are faster, but parsing large models is still slower:
+    after the memory redesign, `n_phos_sites_10` takes 0.26 s against
+    0.19 s and `big_1` 1.84 s against 1.54 s (indicative, shared node).
+  - The switchman stack is faster than OCaml's.
+- **Memory redesign** (after Phase 10; commits `f390e36c0`, `6f93cb5e4`,
+  `c10451f8c` and `a65845e35`). The parser and AST originally made KaSa,
+  KaDE and KaMoHa use more memory than OCaml on large models. The
+  redesign removes whole-model deep copies, streams the AST JSON output,
+  and shrinks `Port`, `Site`, `Loc` and `Rule`. Peak RSS now, against
+  OCaml:
+
+  | Tool and model | Rust | OCaml |
+  |---|---|---|
+  | KaSa `n_phos_sites_10` (`--no-compute-reachability-analysis`) | 52 MB | 65 MB |
+  | KaSa `big_1 -syntax 3` (`--no-compute-reachability-analysis`) | 378 MB | 420 MB |
+  | KaDE `n_phos_sites_10` | 108 MB | 308 MB |
+  | KaMoHa parsing `n_phos_sites_10` | 115 MB | 280 MB |
+
+  These are the latest measurements, from the commit messages. A final
+  measurement on an idle node is still to be done.
+
+## Differential testing against OCaml
+
+Correctness is checked by running the Rust and OCaml tools on the same
+inputs and comparing their outputs byte for byte. This needs a build of
+the OCaml tools, called the *oracle*.
+
+### Building the OCaml oracle
+
+Use OCaml 4.14: OCaml 5 changed `Random`. The setup is described in
+[`docs/rust-rewrite/ORACLE.md`](../docs/rust-rewrite/ORACLE.md):
+
+```sh
+opam switch create kappa-oracle ocaml-base-compiler.4.14.2
+eval $(opam env --switch=kappa-oracle)
+opam install . --deps-only -y
+dune build @install dev/oracle/kappa_oracle.exe   # OCaml tools in _build/install/default/bin
+```
+
+Some tests also need other OCaml executables from `dev/oracle`, such as
+the KaSa and KaDE stage oracles. Their executable names are in
+`dev/oracle/dune` and `dev/oracle/kade/dune`. The script or test that
+needs one names it, for example
+`dune build dev/oracle/oracle_kasa_frontend.exe`.
+
+### Cargo tests
+
+```sh
+cd rust
+cargo test --release
+cargo clippy --release --all-targets   # the gates require 0 warnings
+```
+
+Many tests compare with the oracle: the Layer-2 module oracles,
+`_build/install/default/bin`, and the lockstep traces. These tests
+**fail** when the oracle is missing, so that they are never skipped
+silently. Set `KAPPA_SKIP_ORACLE=1` to skip them, or `KAPPA_ORACLE` to
+point at `kappa_oracle.exe`. Some tests compare with OCaml binaries
+patched for the fixed upstream bugs. They take them from
+`KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md).
+
+### Comparison scripts
+
+Each script runs the OCaml and the Rust tools and compares everything
+they write. Its usage is in its header.
+
+| Script | Compares |
+|---|---|
+| `dev/oracle/integration_compare.sh OCAMLBIN RUSTBIN OUTDIR [KIND ...]` | the upstream integration tests (`tests/integration`). By default only KaSim is Rust; `RUST_TOOLS="KaSim KaStor KaSa KaDE"` makes the other tools Rust too |
+| `dev/oracle/lockstep_suite.sh KAPPABIN/ OUTDIR [EVERY]` + `lockstep_compare.sh REF CAND` | event-by-event simulation traces of the integration tests ([LOCKSTEP.md](../docs/rust-rewrite/LOCKSTEP.md)) |
+| `dev/oracle/lockstep_examples.sh`, `examples_compare.sh` | every `examples/**/*.ka`, with several seeds |
+| `dev/oracle/interactive_compare.sh` | interactive KaSim sessions |
+| `dev/oracle/kasa_cli_compare.sh`, `dev/oracle/kasa_compare.py` | the KaSa binary: command lines, integration tests, examples, fuzz models |
+| `dev/oracle/kade_compare.py` | the KaDE binary: every backend and option set |
+| `dev/oracle/kasa_agent_compare.sh`, `agent_compare.sh`, `kamoha_compare.py`, `switchman_compare.py`, `agents_cli_compare.py` | the agents, and kappy on a Rust or a mixed stack |
+| `dev/oracle/kasa_*_oracle.sh` | KaSa internal stages (frontend, influence, reachability, mvbdu, numerical domains, symmetries) |
+| `dev/fuzz/kafuzz.py` | random Kappa models, for KaSim (`run`), KaSa (`kasa`) and KaDE (`kade`) ([FUZZ.md](../docs/rust-rewrite/FUZZ.md)) |
+
+A typical first check, after building both sides:
+
+```sh
+dev/oracle/integration_compare.sh _build/install/default/bin rust/target/release /tmp/integ
+```
+
+The complete gate suite, how fixed upstream bugs are handled in it (the
+known-diff registry and the patched oracle), and how to add a fix are
+described in
+[`docs/rust-rewrite/TESTING.md`](../docs/rust-rewrite/TESTING.md).
+The full gates are heavy: they need hours of CPU time on many cores. On a
+shared machine or cluster, run them as batch jobs.
