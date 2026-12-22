@@ -2,7 +2,7 @@
   "ub": "UB-142",
   "status": "fixed",
   "commit": "",
-  "summary": "KaDE Alg_expr_extra.simplify: (a*b)/c with c|a gave (c/a)*b (now (a/c)*b, and no Division_by_zero for c=0), a/(b/c) gave a/(b*c) (now (a*c)/b, c<>0), x mod 1 gave x (no rewrite now), sin 1 / tan 1 gave 0 (now sin 0 / tan 0). Expected artifact = the one of an OCaml KaDE with UB-142.patch: apply the patch to a copy of the oracle sources, `dune build core/odes/KaDE.exe`, copy it as KaDE into the directory named by KNOWN_DIFFS_PATCHED_BIN (default _build-ub/install/default/bin). Hook UB-142.py; only kade_compare.py passes the ctx['rerun'] it needs.",
+  "summary": "KaDE Alg_expr_extra.simplify: (a*b)/c with c|a gave (c/a)*b (now (a/c)*b, and no Division_by_zero for c=0), a/(b/c) gave a/(b*c) (now (a*c)/b, c<>0), x mod 1 gave x (no rewrite now), sin 1 / tan 1 gave 0 (now sin 0 / tan 0). Expected artifact = the one of the combined patched OCaml KaDE (every fixed KaDE UB's patch, UB-142.patch included; dev/oracle/known_diffs/build_patched_kade.sh, directory KNOWN_DIFFS_PATCHED_BIN), attributed to UB-142 iff UB-142.patch alone changes the artifact (patched_kade.py). Hook UB-142.py; only kade_compare.py passes the ctx['rerun'] it needs.",
   "oracle_patch": "UB-142.patch",
   "rules": [
     {

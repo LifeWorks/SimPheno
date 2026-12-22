@@ -1,0 +1,15 @@
+--- a/core/odes/lin_comb.ml
++++ b/core/odes/lin_comb.ml
+@@ -126,7 +126,11 @@
+             (match b with
+             | Alg_expr.CONST b, _ when Nbr.is_zero b -> None
+             | Alg_expr.CONST b, _ ->
+-              scale (Nbr.internal_div Nbr.one b) (of_expr env a)
++              (* UB-148: divide each coefficient (was: scale by the integer
++                 reciprocal Nbr.internal_div 1 b, 0 for an int |b| >= 2) *)
++              lift1
++                (Map.map (fun x -> Nbr.of_bin_alg_op Operator.DIV x b))
++                (of_expr env a)
+             | ( ( Alg_expr.ALG_VAR _ | Alg_expr.BIN_ALG_OP _
+                 | Alg_expr.UN_ALG_OP _ | Alg_expr.STATE_ALG_OP _
+                 | Alg_expr.KAPPA_INSTANCE _ | Alg_expr.TOKEN_ID _

@@ -98,8 +98,20 @@ pub fn of_expr(env: &dyn Fn(i64) -> Option<Expr>, expr: &Expr) -> KResult<Option
             BinAlgOp::Div => match &b.0 {
                 AlgExpr::Const(y) if y.is_zero() => Ok(None),
                 AlgExpr::Const(y) => {
-                    let r = of_expr(env, a)?;
-                    scale1(ne(Nbr::I(1).internal_div(*y))?, r)
+                    // UB-148: OCaml scales by `Nbr.internal_div 1 y`, the
+                    // integer reciprocal (0 for an integer |y| >= 2), so
+                    // `|A()| / 2` gave an empty combination; divide each
+                    // coefficient instead (`Nbr.of_bin_alg_op DIV`: integer
+                    // when exact, float otherwise)
+                    let y = *y;
+                    match of_expr(env, a)? {
+                        None => Ok(None),
+                        Some(t) => Ok(Some(
+                            t.into_iter()
+                                .map(|(k, v)| Ok((k, ne(Nbr::of_bin_alg_op(BinAlgOp::Div, v, y))?)))
+                                .collect::<KResult<T>>()?,
+                        )),
+                    }
                 }
                 _ => Ok(None),
             },

@@ -318,3 +318,42 @@ fn simplify_ref_matches_simplify() {
     }
     assert!(changed > 1000);
 }
+
+/// UB-148 (fixed in Rust; OCaml `Lin_comb.of_expr` scales `x / c` by the
+/// integer reciprocal `1 / c`, i.e. 0 for an integer `|c| >= 2`, so the
+/// DOTNET group of `|A()| / 2` is empty): each coefficient is divided,
+/// with an integer result when the division is exact.
+#[test]
+fn ub148_lin_comb_div_by_int() -> kappa_ds::error::KResult<()> {
+    use kappa_odes::lin_comb::{self, Var};
+    let inst = |m: i64| -> Expr { (AlgExpr::KappaInstance(m), Loc::dummy()) };
+    let flt = |f: f64| -> Expr { (AlgExpr::Const(Nbr::F(f)), Loc::dummy()) };
+    let add = |a: Expr, b: Expr| -> Expr { (AlgExpr::BinAlgOp(BinAlgOp::Sum, Box::new(a), Box::new(b)), Loc::dummy()) };
+    let env = |_: i64| -> Option<Expr> { None };
+    let lin = |e: Expr| -> kappa_ds::error::KResult<Vec<(Var, String)>> {
+        Ok(lin_comb::of_expr(&env, &e)?
+            .unwrap_or_else(|| panic!("not linear: {e:?}"))
+            .into_iter()
+            .map(|(k, v)| (k, v.to_ocaml_string()))
+            .collect())
+    };
+    let i = Var::Instances;
+    let s = |x: &str| x.to_string();
+    // x/2 -> 0.5*x (OCaml: empty)
+    assert_eq!(lin(ae::div(inst(1), int(2)))?, vec![(i(1), s("0.5"))]);
+    // (3*x)/2 -> 1.5*x
+    assert_eq!(lin(ae::div(ae::mult(int(3), inst(1)), int(2)))?, vec![(i(1), s("1.5"))]);
+    // (x+y)/4 -> 0.25*x + 0.25*y
+    assert_eq!(lin(ae::div(add(inst(1), inst(2)), int(4)))?, vec![(i(1), s("0.25")), (i(2), s("0.25"))]);
+    // (4*x + 2*y)/2 -> 2*x + y (integers when exact)
+    let e = ae::div(add(ae::mult(int(4), inst(1)), ae::mult(int(2), inst(2))), int(2));
+    let l = lin_comb::of_expr(&env, &e)?.unwrap_or_default();
+    assert!(matches!(l.get(&i(1)), Some(Nbr::I(2))) && matches!(l.get(&i(2)), Some(Nbr::I(1))), "{l:?}");
+    // x/-1 -> -x ; x/1 -> x ; x/2.0 -> 0.5*x (unchanged by the fix)
+    assert!(matches!(lin_comb::of_expr(&env, &ae::div(inst(1), int(-1)))?.unwrap_or_default().get(&i(1)), Some(Nbr::I(-1))));
+    assert!(matches!(lin_comb::of_expr(&env, &ae::div(inst(1), int(1)))?.unwrap_or_default().get(&i(1)), Some(Nbr::I(1))));
+    assert_eq!(lin(ae::div(inst(1), flt(2.0)))?, vec![(i(1), s("0.5"))]);
+    // x/0 is not linear
+    assert!(lin_comb::of_expr(&env, &ae::div(inst(1), int(0)))?.is_none());
+    Ok(())
+}

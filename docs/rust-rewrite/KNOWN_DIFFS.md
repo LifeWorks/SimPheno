@@ -1,7 +1,10 @@
 # Known differences: accepting the effect of fixed upstream bugs in the oracle gates
 
 Status: mechanism implemented (`dev/oracle/known_diffs.py`); registry:
-UB-142 (KaDE, hook on a patched OCaml KaDE; fixed in Rust, 7c8b2aa5a).
+UB-142 (KaDE, hook on a patched OCaml KaDE; fixed in Rust, 7c8b2aa5a),
+UB-148 (KaDE DOTNET groups, same patched-oracle hook; fixed in Rust,
+2026-12-22). Both use the combined patched OCaml KaDE described in
+"Patched KaDE oracle (several fixed UBs)" below.
 
 ## Problem
 
@@ -73,7 +76,8 @@ hooks) live next to the entry, in `known_diffs/UB-<n>/` or as
     `workdir` for kafuzz; kade_compare also passes `rerun(binary)`, which
     runs another KaDE on the case in the same setup and returns its masked
     artifacts by name, so that a hook can take the expected output from an
-    OCaml oracle patched with the same fix, as UB-142.py does). For content-dependent fixes that must also work
+    OCaml oracle patched with the same fix, as UB-142.py and UB-148.py do,
+    see "Patched KaDE oracle" below). For content-dependent fixes that must also work
     on random inputs (kafuzz), e.g. UB-142 recomputing the simplified
     expressions.
   - `accept`: a reason string; explains the difference without looking at
@@ -146,6 +150,47 @@ correct output. For those:
 
 Per-artifact rules remain the tool for output-only fixes (messages,
 printers, JSON fields, KaDE expressions, KaMoHa answers).
+
+### Patched KaDE oracle (several fixed UBs)
+
+The KaDE fixes UB-142 and UB-148 are output-only, but the buggy OCaml
+output loses information (`6*'k'/3` printed as `0`, an empty DOTNET group),
+so their hooks take the expected artifact from an OCaml KaDE built with the
+fix, rerun on the case by kade_compare.py (`ctx["rerun"]`). With more than
+one such fix a single patched binary must contain **all** of them, or a case
+reaching two of the bugs could not be explained. Rule (shared by the hooks,
+`dev/oracle/known_diffs/patched_kade.py`):
+
+- **Expected artifact** = the artifact of the *combined* patched oracle
+  `$KNOWN_DIFFS_PATCHED_BIN/KaDE` (OCaml sources + the `oracle_patch` of
+  every fixed KaDE entry), byte for byte after the gate's mask.
+- **Attribution**: the hook of UB-n claims the artifact only if UB-n's patch
+  *alone* changes it, i.e. `$KNOWN_DIFFS_PATCHED_BIN/only/UB-n/KaDE`
+  (sources + `UB-n.patch` only) writes something else than the unpatched
+  OCaml. An artifact changed by two fixes is attributed to the first in
+  registry order (UB numbers); the case label lists the UBs of all its
+  artifacts (`KNOWN(UB-142,UB-148)`).
+- `$KNOWN_DIFFS_PATCHED_BIN/PATCHES` lists the UBs of the combined binary.
+  A hook whose UB is not listed explains nothing; when only that UB is
+  listed, the combined binary is its own (no `only/` needed); when several
+  are listed and `only/UB-n/KaDE` is missing, the hook explains nothing
+  (strict). A directory without `PATCHES` (an old single-fix build such as
+  /data/fengs/kappa-hpc/runs/11/ub142/bin) is taken as the binary of
+  whichever hook asks: use it only for that one UB.
+- Without the binary, or in a gate that passes no `rerun` (only
+  kade_compare.py does; not kafuzz's KaDE mode nor integration_compare.sh
+  yet), the hooks explain nothing.
+
+Build (in a copy of the sources; the working tree is never patched):
+`dev/oracle/known_diffs/build_patched_kade.sh OUT [UB-n ...]` (default: every
+fixed entry with an `oracle_patch`) writes `OUT/bin/KaDE`, `OUT/bin/PATCHES`
+and `OUT/bin/only/UB-n/KaDE`, from the copy `OUT/src` (dune builds there
+incrementally). Current build (UB-142 + UB-148):
+`/data/fengs/kappa-hpc/runs/11/patched/bin`; gates export
+`KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched/bin`.
+Rebuild it whenever an entry with an `oracle_patch` is added or the oracle
+sources change. The default directory (no env) is
+`_build-ub/install/default/bin` under the repository root.
 
 ## Workflow for one fix
 
