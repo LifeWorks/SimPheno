@@ -18,6 +18,32 @@ pub fn add_working_set_guard(guard: Option<Guard<String>>, k: i64, loc: &Loc) ->
     }
 }
 
+/// An instruction as handed to `append_to_ast_compil`: inline, or boxed as
+/// the syntax-4 parser keeps them (`internal_memory`), so the parse driver
+/// does not unbox the whole model into a second `Vec` first.
+pub trait InstrItem<AS, P, Mx, R> {
+    fn instr(&self) -> &Instruction<AS, P, Mx, String, R>;
+    fn into_instr(self) -> Instruction<AS, P, Mx, String, R>;
+}
+
+impl<AS, P, Mx, R> InstrItem<AS, P, Mx, R> for Instruction<AS, P, Mx, String, R> {
+    fn instr(&self) -> &Instruction<AS, P, Mx, String, R> {
+        self
+    }
+    fn into_instr(self) -> Instruction<AS, P, Mx, String, R> {
+        self
+    }
+}
+
+impl<AS, P, Mx, R> InstrItem<AS, P, Mx, R> for Box<Instruction<AS, P, Mx, String, R>> {
+    fn instr(&self) -> &Instruction<AS, P, Mx, String, R> {
+        self
+    }
+    fn into_instr(self) -> Instruction<AS, P, Mx, String, R> {
+        *self
+    }
+}
+
 /// OCaml prepends each new item (`x :: r.field`) while folding in source
 /// order; `new_in_order` holds the new items in that processing order.
 fn prepend_all<T>(old: Vec<T>, new_in_order: Vec<T>) -> Vec<T> {
@@ -38,14 +64,17 @@ fn prepend_all<T>(old: Vec<T>, new_in_order: Vec<T>) -> Vec<T> {
 /// source order, like OCaml. Working-set rules get the guard `@rule-k` with
 /// `k` counting down from `nr_working_set_rules - 1`, and `k` is set to
 /// `true` in `guard_param_values`.
-pub fn append_to_ast_compil<AS, P, Mx, R>(
+///
+/// `rules` is allocated at its final size (no doubling while the whole
+/// instruction list is still alive).
+pub fn append_to_ast_compil<AS, P, Mx, R, I: InstrItem<AS, P, Mx, R>>(
     nr_working_set_rules: i64,
-    rev_instr: Vec<Instruction<AS, P, Mx, String, R>>,
+    rev_instr: Vec<I>,
     compil: Compil<AS, P, Mx, String, R>,
 ) -> Compil<AS, P, Mx, String, R> {
     let mut r = compil;
     let mut k = nr_working_set_rules - 1;
-    let mut rules = Vec::new();
+    let mut rules = Vec::with_capacity(rev_instr.iter().filter(|i| matches!(i.instr(), Instruction::Rule(..))).count());
     let mut signatures = Vec::new();
     let mut tokens = Vec::new();
     let mut volumes = Vec::new();
@@ -57,7 +86,7 @@ pub fn append_to_ast_compil<AS, P, Mx, R>(
     let mut conflicts = Vec::new();
     let mut sequential_bonds = Vec::new();
     for instr in rev_instr.into_iter().rev() {
-        match instr {
+        match instr.into_instr() {
             Instruction::Rule(label, guard, (rule, loc), is_in_working_set) => {
                 if is_in_working_set {
                     let (updated_guard, name) = add_working_set_guard(guard, k, &loc);

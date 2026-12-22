@@ -65,12 +65,16 @@ pub type PortLink = Link<Annoted<String>, ()>;
 
 /// `Ast.port`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// Layout (S3): the two `*_mod` fields are boxed. They are `None` in almost
+/// every site (always in a pattern without `/` modifications), and inline they
+/// were 136 of the 256 bytes of a `Port`; boxed, a `Port` is 136 bytes.
 pub struct Port {
     pub port_name: Annoted<String>,
     pub port_int: Internal,
-    pub port_int_mod: Option<Annoted<String>>,
+    pub port_int_mod: Option<Box<Annoted<String>>>,
     pub port_link: Vec<Annoted<PortLink>>,
-    pub port_link_mod: Option<Option<Annoted<i64>>>,
+    pub port_link_mod: Option<Box<Option<Annoted<i64>>>>,
 }
 
 /// `Ast.counter_test`.
@@ -107,11 +111,13 @@ pub fn counter_sig_of_counter(c: &Counter) -> CounterSig {
 }
 
 /// `'counter Ast.site`.
-#[allow(clippy::large_enum_variant)] // mirrors OCaml; Port is the common case
+///
+/// Layout (S3): the counter is boxed (counters are rare, and `Counter` /
+/// `CounterSig` are larger than a `Port`), so a `Site` is the size of a `Port`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Site<C> {
     Port(Port),
-    Counter(C),
+    Counter(Box<C>),
 }
 
 /// `Ast.agent_mod`.
@@ -410,7 +416,7 @@ fn port_link_of_json(names: &Names, j: &Json) -> JResult<PortLink> {
 
 /// `Ast.port_to_json`.
 pub fn port_to_json(files: &Files, p: &Port) -> Json {
-    let mod_l = of_option(&p.port_link_mod, |m| match m {
+    let mod_l = of_option(&p.port_link_mod, |m| match &**m {
         None => Json::str("FREE"),
         Some(x) => yojson_of_annoted(files, x, int_json),
     });
@@ -454,9 +460,9 @@ pub fn build_port_of_json<C>(names: &Names, n: &Json, i: &Json, l: &Json) -> JRe
     } else if let Some([s]) = exact_fields(i, ["state"]) {
         (states_i(s)?, None)
     } else if let Some([m]) = exact_fields(i, ["mod"]) {
-        (Vec::new(), mod_i(m)?)
+        (Vec::new(), mod_i(m)?.map(Box::new))
     } else if let Some([s, m]) = exact_fields(i, ["state", "mod"]) {
-        let m = mod_i(m)?;
+        let m = mod_i(m)?.map(Box::new);
         (states_i(s)?, m)
     } else {
         return Err(type_error("Not internal states", i));
@@ -466,9 +472,9 @@ pub fn build_port_of_json<C>(names: &Names, n: &Json, i: &Json, l: &Json) -> JRe
     } else if let Some([s]) = exact_fields(l, ["state"]) {
         (states_l(s)?, None)
     } else if let Some([m]) = exact_fields(l, ["mod"]) {
-        (Vec::new(), mod_l(m)?)
+        (Vec::new(), mod_l(m)?.map(Box::new))
     } else if let Some([s, m]) = exact_fields(l, ["state", "mod"]) {
-        let m = mod_l(m)?;
+        let m = mod_l(m)?.map(Box::new);
         (states_l(s)?, m)
     } else {
         return Err(type_error("Not link states", i));
@@ -500,13 +506,13 @@ pub fn site_sig_of_json(names: &Names, j: &Json) -> JResult<Site<CounterSig>> {
         let counter_sig_default = yo_to_int(default)?;
         let counter_sig_max = bound(max)?;
         let counter_sig_min = bound(min)?;
-        return Ok(Site::Counter(CounterSig {
+        return Ok(Site::Counter(Box::new(CounterSig {
             counter_sig_name: annoted_of_yojson(names, n, yo_to_string)?,
             counter_sig_min,
             counter_sig_max,
             counter_sig_default,
             counter_sig_visible: Origin::FromOriginalAst,
-        }));
+        })));
     }
     port_of_json(names, j).unwrap_or_else(|| Err(type_error("Not an AST agent", j)))
 }
@@ -516,11 +522,11 @@ pub fn site_of_json(names: &Names, j: &Json) -> JResult<Site<Counter>> {
     if let Some([n, t, d]) = exact_fields(j, ["counter_name", "counter_test", "counter_delta"]) {
         let counter_delta = annoted_of_yojson(names, d, yo_to_int)?;
         let counter_test = to_option(t, |x| annoted_of_yojson(names, x, counter_test_of_json))?;
-        return Ok(Site::Counter(Counter {
+        return Ok(Site::Counter(Box::new(Counter {
             counter_name: annoted_of_yojson(names, n, yo_to_string)?,
             counter_test,
             counter_delta,
-        }));
+        })));
     }
     port_of_json(names, j).unwrap_or_else(|| Err(type_error("Not an AST agent", j)))
 }
@@ -551,7 +557,7 @@ pub fn counter_sig_to_json(files: &Files, c: &CounterSig) -> Json {
 pub fn site_to_json<C>(files: &Files, counter_to_json: &dyn Fn(&Files, &C) -> Json, s: &Site<C>) -> Json {
     match s {
         Site::Port(p) => port_to_json(files, p),
-        Site::Counter(c) => counter_to_json(files, c),
+        Site::Counter(c) => counter_to_json(files, &**c),
     }
 }
 
@@ -1146,7 +1152,7 @@ pub fn no_more_site_on_right<A, B>(error: bool, left: &[Site<A>], right: &[Site<
     Ok(true)
 }
 
-fn merge_internal_mod(mut acc: Internal, m: &Option<Annoted<String>>) -> Internal {
+fn merge_internal_mod(mut acc: Internal, m: Option<&Annoted<String>>) -> Internal {
     if let Some((x, pos)) = m {
         if !acc.iter().any(|(x2, _)| x2.as_deref() == Some(x.as_str())) {
             acc.insert(0, (Some(x.clone()), pos.clone()));
@@ -1175,7 +1181,7 @@ fn merge_sites_counter(c: CounterSig, mut l: Vec<Site<CounterSig>>) -> Vec<Site<
     }
     // OCaml stops at the first counter of the same name; a port of the same
     // name does not stop the search
-    l.push(Site::Counter(c));
+    l.push(Site::Counter(Box::new(c)));
     l
 }
 
@@ -1184,7 +1190,7 @@ fn merge_sites_port(p: &Port, mut l: Vec<Site<CounterSig>>) -> Vec<Site<CounterS
         if let Site::Port(h) = s {
             if h.port_name.0 == p.port_name.0 {
                 let ints = merge_internals(h.port_int.clone(), &p.port_int);
-                h.port_int = merge_internal_mod(ints, &p.port_int_mod);
+                h.port_int = merge_internal_mod(ints, p.port_int_mod.as_deref());
                 return l;
             }
         }
@@ -1216,7 +1222,7 @@ fn merge_agents(mut acc: Vec<AgentSig>, m: &Mixture) -> Vec<AgentSig> {
                         .iter()
                         .map(|site| match site {
                             Site::Port(p) => Site::Port(Port { port_link: Vec::new(), ..p.clone() }),
-                            Site::Counter(c) => Site::Counter(counter_sig_of_counter(c)),
+                            Site::Counter(c) => Site::Counter(Box::new(counter_sig_of_counter(c))),
                         })
                         .collect();
                     acc.push(ParametricAgent::Present(x.clone(), sites, AgentMod::NoMod));
@@ -1279,7 +1285,7 @@ fn pr_sep_space(f: &mut Formatter) {
     f.print_space();
 }
 
-fn print_ast_link(f: &mut Formatter, mod_l: &Option<Option<Annoted<i64>>>, l: &[Annoted<PortLink>]) {
+fn print_ast_link(f: &mut Formatter, mod_l: Option<&Option<Annoted<i64>>>, l: &[Annoted<PortLink>]) {
     if !l.is_empty() || mod_l.is_some() {
         f.print_string("[");
         for (k, (x, _)) in l.iter().enumerate() {
@@ -1305,7 +1311,7 @@ fn print_ast_link(f: &mut Formatter, mod_l: &Option<Option<Annoted<i64>>>, l: &[
     }
 }
 
-fn print_ast_internal(f: &mut Formatter, mod_i: &Option<Annoted<String>>, l: &Internal) {
+fn print_ast_internal(f: &mut Formatter, mod_i: Option<&Annoted<String>>, l: &Internal) {
     if !l.is_empty() || mod_i.is_some() {
         f.print_string("{");
         for (k, (x, _)) in l.iter().enumerate() {
@@ -1360,8 +1366,8 @@ fn print_ast_agent_gen<C>(f: &mut Formatter, a: &ParametricAgent<C>, print_count
                 match s {
                     Site::Port(p) => {
                         f.print_string(&p.port_name.0);
-                        print_ast_internal(f, &p.port_int_mod, &p.port_int);
-                        print_ast_link(f, &p.port_link_mod, &p.port_link);
+                        print_ast_internal(f, p.port_int_mod.as_deref(), &p.port_int);
+                        print_ast_link(f, p.port_link_mod.as_deref(), &p.port_link);
                     }
                     Site::Counter(c) => print_counter(f, c),
                 }
@@ -1862,6 +1868,15 @@ mod tests {
         Loc { file: Rc::from(f), from: Position { line: l, chr: c1 }, to: Position { line: l, chr: c2 } }
     }
 
+    /// Layout guard for the S3 compact AST (one `Site` per parsed site).
+    #[test]
+    fn site_layout() {
+        use std::mem::size_of;
+        assert_eq!(size_of::<Port>(), 136);
+        assert!(size_of::<Site<Counter>>() <= 144, "{}", size_of::<Site<Counter>>());
+        assert!(size_of::<Site<CounterSig>>() <= 144, "{}", size_of::<Site<CounterSig>>());
+    }
+
     #[test]
     fn port_and_agent_roundtrip() {
         let files: Vec<String> = vec!["".into(), "m.ka".into()];
@@ -1870,20 +1885,20 @@ mod tests {
         let p = Port {
             port_name: ("x".into(), l()),
             port_int: vec![(Some("u".into()), l()), (None, Loc::dummy())],
-            port_int_mod: Some(("p".into(), l())),
+            port_int_mod: Some(Box::new(("p".into(), l()))),
             port_link: vec![
                 (Link::LnkValue(1, ()), l()),
                 (Link::LnkAny, l()),
                 (Link::LnkType(("s".into(), l()), ("B".into(), l())), l()),
             ],
-            port_link_mod: Some(None),
+            port_link_mod: Some(Box::new(None)),
         };
         let c = Counter {
             counter_name: ("c".into(), l()),
             counter_test: Some((CounterTest::Cvar("v".into()), l())),
             counter_delta: (2, l()),
         };
-        let a: Agent = ParametricAgent::Present(("A".into(), l()), vec![Site::Port(p), Site::Counter(c)], AgentMod::Erase);
+        let a: Agent = ParametricAgent::Present(("A".into(), l()), vec![Site::Port(p), Site::Counter(Box::new(c))], AgentMod::Erase);
         let j = agent_to_json(&files, &a);
         assert_eq!(agent_of_json(&names, &j).unwrap(), a);
         let bare: Agent = ParametricAgent::Present(("A".into(), l()), vec![], AgentMod::NoMod);
@@ -1892,11 +1907,11 @@ mod tests {
         assert_eq!(agent_of_json(&names, &j).unwrap(), bare);
         let s: AgentSig = ParametricAgent::Present(
             ("A".into(), l()),
-            vec![Site::Counter(counter_sig_of_counter(&Counter {
+            vec![Site::Counter(Box::new(counter_sig_of_counter(&Counter {
                 counter_name: ("c".into(), l()),
                 counter_test: Some((CounterTest::Ceq(1), l())),
                 counter_delta: (5, l()),
-            }))],
+            })))],
             AgentMod::NoMod,
         );
         assert_eq!(agent_sig_of_json(&names, &agent_sig_to_json(&files, &s)).unwrap(), s);

@@ -227,7 +227,8 @@ pub type ParserEnv = kappa_grammar::engine::Env<kappa_grammar::parser4::V>;
 /// which cannot raise, giving `(compile', err' @ err)`), `Err` the message
 /// of the exception caught (`(compile, msg :: err)`), or `Hang`.
 enum One {
-    Ok(i64, Vec<ParsingInstruction>, Vec<(Vec<u8>, kappa_ds::loc::Loc)>),
+    #[allow(clippy::vec_box)]
+    Ok(i64, Vec<Box<ParsingInstruction>>, Vec<(Vec<u8>, kappa_ds::loc::Loc)>),
     Caught(Vec<u8>, kappa_ds::loc::Loc),
     Hang,
 }

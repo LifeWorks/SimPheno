@@ -118,7 +118,8 @@ pub enum V {
     Alarm(Option<Nbr>),
     Post(Box<Option<B>>),
     Pert(Box<PerturbationBody<Mixture, String, Rule>>),
-    Model(i64, Vec<ParsingInstruction>),
+    #[allow(clippy::vec_box)]
+    Model(i64, Vec<Box<ParsingInstruction>>),
     Cmd(Box<ParsingCommand>),
     /// syntax 3: a pattern (agent list)
     Agents(Vec<Agent>),
@@ -322,7 +323,13 @@ pub(crate) fn null_rule(rewrite: RuleContent) -> Rule {
 }
 
 pub(crate) fn port(port_name: Annoted<String>, port_int: Internal, port_int_mod: Option<Annoted<String>>, port_link: Vec<Annoted<PortLink>>, port_link_mod: LinkMod) -> Port {
-    Port { port_name, port_int, port_int_mod, port_link, port_link_mod }
+    Port {
+        port_name,
+        port_int,
+        port_int_mod: port_int_mod.map(Box::new),
+        port_link,
+        port_link_mod: port_link_mod.map(Box::new),
+    }
 }
 
 /// The syntax-4 grammar with its global state (`nr_working_set_rules`,
@@ -365,10 +372,13 @@ impl Parser4 {
 
     /// `output ()`: `(nr_working_set_rules, List.rev internal_memory)`,
     /// i.e. the instructions in source order; resets the state.
-    fn output(&mut self) -> (i64, Vec<ParsingInstruction>) {
+    /// The instructions stay boxed: `Cst.append_to_ast_compil` takes them
+    /// boxed (no second, unboxed copy of the whole model).
+    #[allow(clippy::vec_box)]
+    fn output(&mut self) -> (i64, Vec<Box<ParsingInstruction>>) {
         let n = std::mem::take(&mut self.nr_working_set_rules);
         let m = std::mem::take(&mut self.internal_memory);
-        (n, m.into_iter().map(|b| *b).collect())
+        (n, m)
     }
 
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
@@ -584,13 +594,13 @@ impl Parser4 {
                     None | Some((None, _)) => 0,
                     Some((Some(i), _)) => *i,
                 };
-                V::SiteSig(Box::new(Site::Counter(CounterSig {
+                V::SiteSig(Box::new(Site::Counter(Box::new(CounterSig {
                     counter_sig_name: name,
                     counter_sig_min,
                     counter_sig_max,
                     counter_sig_visible: Origin::FromOriginalAst,
                     counter_sig_default,
-                })))
+                }))))
             }
             "site_sig: ID annoted" | "site: ID annoted" => {
                 let name = (s!(1), rhs_pos(env, 1));
@@ -602,7 +612,7 @@ impl Parser4 {
                     V::SiteCounter(a, b) => (a, b),
                     o => return bug("SiteCounter", &o),
                 };
-                V::Site(Box::new(Site::Counter(Counter { counter_name, counter_test, counter_delta })))
+                V::Site(Box::new(Site::Counter(Box::new(Counter { counter_name, counter_test, counter_delta }))))
             }
 
             "interface:" => V::RevIface(vec![]),

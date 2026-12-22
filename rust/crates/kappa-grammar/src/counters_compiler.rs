@@ -174,7 +174,7 @@ fn prepare_agent(rsites: &[Site<Counter>], lsites: Vec<Site<Counter>>) -> Vec<Si
         .iter()
         .rev()
         .filter_map(|s| match s {
-            Site::Counter(c) => Some(c),
+            Site::Counter(c) => Some(&**c),
             Site::Port(_) => None,
         })
         .collect();
@@ -186,7 +186,7 @@ fn prepare_agent(rsites: &[Site<Counter>], lsites: Vec<Site<Counter>>) -> Vec<Si
                     c2.counter_delta = c.counter_delta.clone();
                 }
             }
-            None => sites.push(Site::Counter(c.clone())),
+            None => sites.push(Site::Counter(Box::new(c.clone()))),
         }
         sites
     })
@@ -275,7 +275,7 @@ fn counters_signature(s: &Annoted<String>, agents: &[AgentSig]) -> KResult<Vec<C
         .iter()
         .rev()
         .filter_map(|x| match x {
-            Site::Counter(c) => Some(c.clone()),
+            Site::Counter(c) => Some((**c).clone()),
             Site::Port(_) => None,
         })
         .collect())
@@ -308,11 +308,11 @@ fn split_cvar_counter_in_rules_per_value(
                 return Err(stack_overflow());
             }
             out.push((
-                Site::Counter(Counter {
+                Site::Counter(Box::new(Counter {
                     counter_name: counter_def.counter_sig_name.clone(),
                     counter_test: Some((CounterTest::Ceq(value), annot.clone())),
                     counter_delta: counter_delta.clone(),
-                }),
+                })),
                 vec![CvarValue { name: var_name.to_string(), value }],
             ));
         }
@@ -390,7 +390,10 @@ fn split_site(
             // OCaml: [abs delta + min_value]
             let t = if delta < 0 { int63::add(int63::wrap(delta.wrapping_abs()), min_value) } else { min_value };
             Ok(vec![(
-                Site::Counter(Counter { counter_test: Some((CounterTest::Cgte(t), Loc::dummy())), ..c.clone() }),
+                Site::Counter(Box::new(Counter {
+                    counter_test: Some((CounterTest::Cgte(t), Loc::dummy())),
+                    ..(**c).clone()
+                })),
                 Vec::new(),
             )])
         }

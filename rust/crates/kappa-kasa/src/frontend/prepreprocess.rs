@@ -1008,14 +1008,14 @@ fn split_mixture(m: &AstMixture) -> (AstMixture, AstMixture) {
                                         }));
                                         intfr.push(Site::Port(ast::Port {
                                             port_name: p.port_name.clone(),
-                                            port_int: match &p.port_int_mod {
+                                            port_int: match p.port_int_mod.as_deref() {
                                                 None => p.port_int.clone(),
                                                 Some((x, pos)) => {
                                                     vec![(Some(x.clone()), pos.clone())]
                                                 }
                                             },
                                             port_int_mod: None,
-                                            port_link: match &p.port_link_mod {
+                                            port_link: match p.port_link_mod.as_deref() {
                                                 None => p.port_link.clone(),
                                                 Some(None) => vec![(LLink::LnkFree, Loc::dummy())],
                                                 Some(Some((i, pos))) => {
@@ -1026,14 +1026,14 @@ fn split_mixture(m: &AstMixture) -> (AstMixture, AstMixture) {
                                         }));
                                     }
                                     Site::Counter(c) => {
-                                        intfl.push(Site::Counter(ast::Counter {
+                                        intfl.push(Site::Counter(Box::new(ast::Counter {
                                             counter_delta: (0, Loc::dummy()),
-                                            ..c.clone()
-                                        }));
-                                        intfr.push(Site::Counter(ast::Counter {
+                                            ..(**c).clone()
+                                        })));
+                                        intfr.push(Site::Counter(Box::new(ast::Counter {
                                             counter_test: None,
-                                            ..c.clone()
-                                        }));
+                                            ..(**c).clone()
+                                        })));
                                     }
                                 }
                             }

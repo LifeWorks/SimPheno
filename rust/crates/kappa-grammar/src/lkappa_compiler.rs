@@ -255,7 +255,7 @@ fn annotate_dropped_agent(
         if !pset.insert(p_id) {
             return Err(raise_several_occurence_of_site(agent_name, pn, p_pos));
         }
-        match (&p.port_link_mod, p.port_link.as_slice()) {
+        match (p.port_link_mod.as_deref(), p.port_link.as_slice()) {
             (None, _) => {}
             (Some(None), [(Link::LnkValue(_, ()), _)]) => {}
             (Some(_), _) => raise_if_modification(p_pos, &p.port_link_mod)?,
@@ -374,7 +374,7 @@ fn translate_modification(
     p_id: usize,
     warn_info: Option<(&str, &Loc)>,
     links: Both,
-    x: &Option<Option<Annoted<i64>>>,
+    x: Option<&Option<Annoted<i64>>>,
 ) -> KResult<(Switching, Both)> {
     match x {
         None => Ok((Switching::Maintained, links)),
@@ -423,7 +423,7 @@ fn annotate_edit_agent(
         if !pset.insert(p_id) {
             return Err(raise_several_occurence_of_site(agent_name, pn, p_pos));
         }
-        let lm = &p.port_link_mod;
+        let lm = p.port_link_mod.as_deref();
         links = match p.port_link.as_slice() {
             [(Link::LnkSome, pos)] => {
                 let (m, l2) =
@@ -467,7 +467,7 @@ fn annotate_edit_agent(
             }
             [_, (_, pos), ..] => return Err(KappaError::malformed("Several link state for a single site", pos)),
         };
-        match (p.port_int.as_slice(), &p.port_int_mod) {
+        match (p.port_int.as_slice(), p.port_int_mod.as_deref()) {
             ([(None, _)] | [], None) => {}
             ([(Some(va), pos)], Some(va2)) => {
                 // right to left
@@ -764,7 +764,7 @@ fn separate(ls: &[Site<Counter>]) -> (Vec<Port>, Vec<Counter>) {
         .iter()
         .rev()
         .filter_map(|s| match s {
-            Site::Counter(c) => Some(c.clone()),
+            Site::Counter(c) => Some((**c).clone()),
             Site::Port(_) => None,
         })
         .collect();
@@ -1907,20 +1907,24 @@ fn replace_counter_by_invert_owned(conv: &ConvMap, mix: Mixture) -> KResult<Mixt
                                 if c.counter_delta.0 != 0 {
                                     added.insert(
                                         0,
-                                        Site::Counter(Counter { counter_name: inv_name, counter_test: None, counter_delta: inv_delta }),
+                                        Site::Counter(Box::new(Counter {
+                                            counter_name: inv_name,
+                                            counter_test: None,
+                                            counter_delta: inv_delta,
+                                        })),
                                     );
                                 }
                                 mapped.push(site);
                             }
                             Some(value) => {
                                 let tloc = c.counter_test.as_ref().map(|t| t.1.clone()).unwrap_or_else(Loc::dummy);
-                                let new_site = Site::Counter(Counter {
+                                let new_site = Site::Counter(Box::new(Counter {
                                     counter_name: inv_name,
                                     counter_test: Some((CounterTest::Cgte(ci.convert_value.apply(value)), tloc)),
                                     counter_delta: inv_delta,
-                                });
+                                }));
                                 if c.counter_delta.0 != 0 {
-                                    added.insert(0, Site::Counter(Counter { counter_test: None, ..c.clone() }));
+                                    added.insert(0, Site::Counter(Box::new(Counter { counter_test: None, ..(**c).clone() })));
                                 }
                                 mapped.push(new_site);
                             }
@@ -1967,11 +1971,11 @@ fn add_inverted_counter_to_init_mixture(conv: &ConvMap, mix: Mixture) -> KResult
                                     }
                                     added.insert(
                                         0,
-                                        Site::Counter(Counter {
+                                        Site::Counter(Box::new(Counter {
                                             counter_name: (inverted_counter_name(&c.counter_name.0), c.counter_name.1.clone()),
                                             counter_test: Some((CounterTest::Ceq(ci.convert_value.apply(*value)), tloc.clone())),
                                             counter_delta: c.counter_delta.clone(),
-                                        }),
+                                        })),
                                     );
                                 }
                             },
@@ -2082,7 +2086,7 @@ fn translate_clte_into_cgte(mut c: ParsingCompil) -> KResult<ParsingCompil> {
                     conv.entry(agent_name.0.clone())
                         .or_default()
                         .insert(orig.counter_sig_name.0.clone(), counter.clone());
-                    new_sites.insert(0, Site::Counter(counter));
+                    new_sites.insert(0, Site::Counter(Box::new(counter)));
                 }
                 let mut s2 = site_list.clone();
                 s2.extend(new_sites);
@@ -2413,7 +2417,7 @@ pub fn compil_of_ast(
                 if let Site::Counter(cs) = s {
                     let site_id = agents_sig
                         .id_of_site((&agent_name.0, &agent_name.1), (&cs.counter_sig_name.0, &cs.counter_sig_name.1))?;
-                    *idx(idx(&mut counters_info, agent_id)?, site_id)? = Some(cs.clone());
+                    *idx(idx(&mut counters_info, agent_id)?, site_id)? = Some((**cs).clone());
                 }
             }
         }

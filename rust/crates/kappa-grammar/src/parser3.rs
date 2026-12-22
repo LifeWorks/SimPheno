@@ -843,7 +843,7 @@ fn counter(
     counter_test: Option<kappa_ds::loc::Annoted<CounterTest>>,
     counter_delta: kappa_ds::loc::Annoted<i64>,
 ) -> V {
-    V::Site(Box::new(Site::Counter(Counter { counter_name, counter_test, counter_delta })))
+    V::Site(Box::new(Site::Counter(Box::new(Counter { counter_name, counter_test, counter_delta }))))
 }
 
 fn counter_sig(
@@ -852,13 +852,13 @@ fn counter_sig(
     counter_sig_max: Option<kappa_ds::loc::Annoted<Option<i64>>>,
     counter_sig_default: i64,
 ) -> V {
-    V::SiteSig(Box::new(Site::Counter(CounterSig {
+    V::SiteSig(Box::new(Site::Counter(Box::new(CounterSig {
         counter_sig_name,
         counter_sig_min,
         counter_sig_max,
         counter_sig_visible: Origin::FromOriginalAst,
         counter_sig_default,
-    })))
+    }))))
 }
 
 fn rule_expr(v: V) -> R<(Option<kappa_terms::lkappa::Guard<String>>, kappa_ds::loc::Annoted<Rule>)> {
