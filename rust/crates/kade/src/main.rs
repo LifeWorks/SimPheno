@@ -2,10 +2,13 @@
 
 use std::os::unix::ffi::OsStrExt;
 
+// see `kasim::malloc` (which also configures it), as `KaSim` and `KaMoHa`
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // keep `kasim::malloc` (its constructor) linked in
+    std::hint::black_box(&kasim::malloc::INIT);
     let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
     // the OCaml KaDE links `Lockstep`, whose initialiser appends the
     // `{"start":[args]}` header to `$KAPPA_LOCKSTEP` at program start

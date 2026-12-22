@@ -31,7 +31,7 @@ pub mod kasa_errors;
 use kamoha::mpi::{next, read_int, read_parsing_compil, read_string, type_error, Msg};
 use kappa_ds::json::Json;
 use kappa_ds::loc::Loc;
-use kappa_grammar::ast::{compil_to_json, ParsingCompil};
+use kappa_grammar::ast::{compil_to_json_string, ParsingCompil};
 use kappa_kasa::public_data::{AccuracyLevel, RefinedInfluenceNode};
 use kappa_kasa::public_data_json as pj;
 use kasim::agent::proto::{self, Request};
@@ -114,6 +114,11 @@ fn write_t(o: &mut Vec<u8>, r: &Res<Vec<u8>>) {
 
 fn jbytes(j: &Json) -> Vec<u8> {
     ocaml_compat::ostr::into_bytes(j.to_compact_string())
+}
+
+/// `jbytes (Ast.compil_to_json c)`, written without the `Json` tree
+fn cbytes(c: &ParsingCompil) -> Vec<u8> {
+    ocaml_compat::ostr::into_bytes(compil_to_json_string(c))
 }
 
 /// A `JResult` error as the exception OCaml raises
@@ -864,11 +869,11 @@ impl Switchman {
         overwrites: &[(String, kappa_ds::nbr::Nbr)],
     ) -> (usize, usize) {
         // secret_simulation_load (posted first)
-        let ast = compil_to_json(out);
+        let ast = compil_to_json_string(out);
         let mut req = String::from("[\"SimulationLoad\",{\"pattern_sharing\":");
         sharing.to_json().write(&mut req);
         req.push_str(",\"ast\":");
-        ast.write(&mut req);
+        req.push_str(&ast);
         req.push_str(",\"variable_overwritten\":[");
         for (i, (n, v)) in overwrites.iter().enumerate() {
             if i > 0 {
@@ -884,7 +889,7 @@ impl Switchman {
         let load = self.sim(&ocaml_compat::ostr::into_bytes(req));
         // init_static_analyser, then the locators
         let mut init = b"[ \"INIT\", ".to_vec();
-        init.extend_from_slice(&jbytes(&ast));
+        init.extend_from_slice(&ocaml_compat::ostr::into_bytes(ast));
         init.push(b']');
         let locators = self.new_slot();
         self.kasa_raw(|_| SaTarget::Init(locators), &init);
@@ -949,7 +954,7 @@ impl Switchman {
                 let mut r = b"[\"ProjectOverwrite\",".to_vec();
                 r.extend(jbytes(&Json::String(id)));
                 r.push(b',');
-                r.extend(jbytes(&compil_to_json(&content)));
+                r.extend(cbytes(&content));
                 r.push(b']');
                 Slot(H::Nothing, self.moha(MohaH::Nothing, &r))
             }
@@ -957,7 +962,7 @@ impl Switchman {
             "INIT" => {
                 let compil = next(lb, read_parsing_compil)?;
                 let mut r = b"[ \"INIT\", ".to_vec();
-                r.extend(jbytes(&compil_to_json(&compil)));
+                r.extend(cbytes(&compil));
                 r.push(b']');
                 Pending::KasaInit(self.kasa_raw(SaTarget::Slot, &r))
             }
@@ -1410,7 +1415,7 @@ fn answer(id: i64, h: H, r: Res<V>) -> Result<Vec<u8>, Fatal> {
                 (H::Nothing, _) => b"null".to_vec(),
                 (_, V::Raw(b)) => b,
                 (_, V::Json(j)) => jbytes(&j),
-                (_, V::Ast(c)) => jbytes(&compil_to_json(&c)),
+                (_, V::Ast(c)) => cbytes(&c),
                 (_, V::Sim(_, a)) => a.unwrap_or_else(|| b"null".to_vec()),
             },
             st,

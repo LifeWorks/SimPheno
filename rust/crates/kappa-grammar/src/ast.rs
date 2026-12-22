@@ -980,6 +980,57 @@ pub fn compil_to_json(c: &ParsingCompil) -> Json {
     ])
 }
 
+/// [`compil_to_json`] written straight into `out` (Yojson compact format,
+/// byte-identical to `compil_to_json(c).write(out)`): the twelve fields are
+/// written one list element at a time, so only one element's `Json` tree
+/// is alive at once instead of the whole compil's.
+pub fn write_compil_json(c: &ParsingCompil, out: &mut String) {
+    fn list<T>(out: &mut String, key: &str, l: &[T], mut f: impl FnMut(&T) -> Json) {
+        out.push_str(key);
+        out.push('[');
+        for (i, x) in l.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            f(x).write(out);
+        }
+        out.push(']');
+    }
+    let files = compil_files(c);
+    let files = files.as_slice();
+    list(out, "{\"filenames\":", files, str_json);
+    list(out, ",\"signatures\":", &c.signatures, |a| agent_sig_to_json(files, a));
+    list(out, ",\"tokens\":", &c.tokens, |t| sa(files, t));
+    list(out, ",\"variables\":", &c.variables, |(n, e)| of_pair(sa(files, n), mix_expr_to_json(files, e)));
+    list(out, ",\"rules\":", &c.rules, |(label, guard, r)| {
+        of_triple(
+            of_option(label, |l| sa(files, l)),
+            string_guard_option_to_json(files, guard),
+            yojson_of_annoted(files, r, |r| rule_to_json(files, r)),
+        )
+    });
+    list(out, ",\"observables\":", &c.observables, |e| mix_expr_to_json(files, e));
+    list(out, ",\"init\":", &c.init, |(guard, e, i)| {
+        of_triple(string_guard_option_to_json(files, guard), mix_expr_to_json(files, e), init_to_json(files, i))
+    });
+    list(out, ",\"perturbations\":", &c.perturbations, |p| perturbation_to_json(files, p));
+    list(out, ",\"configurations\":", &c.configurations, |(n, l)| {
+        of_pair(sa(files, n), of_list(l, |x| sa(files, x)))
+    });
+    out.push_str(",\"guard_param_values\":");
+    of_map(&c.guard_param_values, str_json, |b| of_bool(*b)).write(out);
+    list(out, ",\"conflicts\":", &c.conflicts, |t| sa_triple_to_json(files, t));
+    list(out, ",\"sequential_bonds\":", &c.sequential_bonds, |t| sa_triple_to_json(files, t));
+    out.push('}');
+}
+
+/// `Yojson.Basic.to_string (Ast.compil_to_json c)`, through [`write_compil_json`].
+pub fn compil_to_json_string(c: &ParsingCompil) -> String {
+    let mut out = String::new();
+    write_compil_json(c, &mut out);
+    out
+}
+
 /// `Ast.compil_of_json`: `filenames` first, then the record's fields in
 /// the order OCaml's native code evaluates them (measured on
 /// `KaSimAgent`: not quite right to left), the `List.tl` of the file names
@@ -1860,5 +1911,6 @@ mod tests {
             r#"{"filenames":[""],"signatures":[],"tokens":[],"variables":[],"rules":[],"observables":[],"init":[],"perturbations":[],"configurations":[],"guard_param_values":[],"conflicts":[],"sequential_bonds":[]}"#
         );
         assert_eq!(compil_of_json(&j).unwrap(), c);
+        assert_eq!(compil_to_json_string(&c), j.to_compact_string());
     }
 }

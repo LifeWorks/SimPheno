@@ -248,7 +248,7 @@ impl Agent {
                 null(self.catalog.file_delete(&id)?)
             }
             "ProjectParse" => match self.catalog.parse(&mut self.env) {
-                Parsed::Ok(c) => Ok(kappa_grammar::ast::compil_to_json(&c).to_compact_string()),
+                Parsed::Ok(c) => Ok(kappa_grammar::ast::compil_to_json_string(&c)),
                 Parsed::Errors(l) => Err(l.into_iter().map(|(text, range)| Msg { text, range }).collect()),
                 Parsed::Exn(e) => return Err(Stop::Exn(Exn::Raw(e))),
                 Parsed::Hang(f) => return Err(Stop::Hang(f)),

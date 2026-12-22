@@ -47,7 +47,10 @@ impl Json {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Json::Int(i) => out.push_str(&i.to_string()),
+            Json::Int(i) => {
+                use std::fmt::Write;
+                let _ = write!(out, "{i}");
+            }
             Json::Float(f) => out.push_str(&yojson_float(*f)),
             Json::String(s) => write_string(out, s),
             Json::Assoc(l) => {

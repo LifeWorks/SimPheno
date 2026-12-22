@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
 use kappa_ds::json_read::parse;
-use kappa_grammar::ast::{compil_of_json, compil_to_json};
+use kappa_grammar::ast::{compil_of_json, compil_to_json, compil_to_json_string};
 use oracle_client::{skip_requested, Oracle};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -97,6 +97,8 @@ fn run() {
                 }
             };
             let back = compil_to_json(&c).to_compact_string();
+            // the direct writer (KaMoHa, KappaSwitchman, the parse driver) = the tree
+            assert_eq!(compil_to_json_string(&c), back, "v{syntax} {rel}: write_compil_json != compil_to_json");
             if back == text {
                 identical += 1;
             } else {

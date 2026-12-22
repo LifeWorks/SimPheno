@@ -67,8 +67,11 @@ impl Loc {
         Loc { file: empty_file(), from: p, to: p }
     }
 
+    /// `= Loc::dummy()`, field by field (no `Rc` clone; called for every
+    /// loc the JSON writers see)
     pub fn is_dummy(&self) -> bool {
-        *self == Loc::dummy()
+        let p = Position { chr: -1, line: 0 };
+        self.from == p && self.to == p && self.file.is_empty()
     }
 
     /// `Loc.to_string` (`Loc.print` in an `@[<h>` box; no breaks inside).
@@ -127,4 +130,19 @@ pub fn string_annoted_to_json(files: &[String], x: &Annoted<String>) -> Json {
 /// `Loc.string_option_annoted_to_json`.
 pub fn string_option_annoted_to_json(files: &[String], x: &Annoted<Option<String>>) -> Json {
     yojson_of_annoted(files, x, |s| crate::json::of_option(s, |s| Json::str(s.as_str())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_dummy_fieldwise() {
+        assert!(Loc::dummy().is_dummy());
+        let p = Position { chr: -1, line: 0 };
+        assert!(Loc { file: Rc::from(""), from: p, to: p }.is_dummy());
+        assert!(!Loc { file: Rc::from("a"), from: p, to: p }.is_dummy());
+        assert!(!Loc { file: Rc::from(""), from: Position { chr: 0, line: 0 }, to: p }.is_dummy());
+        assert!(!Loc { file: Rc::from(""), from: p, to: Position { chr: -1, line: 1 } }.is_dummy());
+    }
 }

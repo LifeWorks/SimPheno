@@ -2,7 +2,7 @@
 //! `exit 3`: parse a list of files (in order) into one `compil`, or report
 //! the syntax errors.
 
-use crate::ast::{compil_to_json, empty_compil, ParsingCompil};
+use crate::ast::{compil_to_json_string, empty_compil, ParsingCompil};
 use crate::cst::append_to_ast_compil;
 use crate::engine::{yyparse_env, Env, ParseFailure};
 use crate::lexbuf::{LexBuf, LexError};
@@ -41,7 +41,7 @@ pub fn parse_files(syntax: Syntax, files: &[String]) -> ParseOutcome {
 /// parses of the OCaml process left there; here: a fresh process).
 pub fn parse_files_with_stale(syntax: Syntax, files: &[String]) -> (ParseOutcome, bool) {
     match parse_files_compil_with_stale(syntax, files) {
-        (Ok(compil), stale) => (ParseOutcome::Ok(compil_to_json(&compil).to_compact_string()), stale),
+        (Ok(compil), stale) => (ParseOutcome::Ok(compil_to_json_string(&compil)), stale),
         (Err(o), stale) => (o, stale),
     }
 }
