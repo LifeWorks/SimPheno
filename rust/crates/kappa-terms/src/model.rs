@@ -30,7 +30,8 @@ pub struct Model {
     pub tokens: NamedDecls<()>,
     pub algs: NamedDecls<Annoted<PAlgExpr>>,
     pub observables: Vec<Annoted<PAlgExpr>>,
-    pub ast_rules: Vec<RuleWithLabelAndGuard>,
+    /// shared with the compiled compil, as in OCaml
+    pub ast_rules: Rc<[RuleWithLabelAndGuard]>,
     pub rules: Vec<ElementaryRule>,
     pub interventions: Vec<Perturbation>,
     pub dependencies_in_time: DepSet,
@@ -246,8 +247,9 @@ impl Model {
                         },
                         _ => Err(nf()),
                     })
-                    .collect::<Result<Vec<_>, _>>()?,
-                Json::Null => Vec::new(),
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into(),
+                Json::Null => Rc::from(Vec::new()),
                 _ => return Err(nf()),
             };
             let alg = |y: &Json| primitives::alg_expr_of_yojson(names, y).map(|e| (e, Loc::dummy()));

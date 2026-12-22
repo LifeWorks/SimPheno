@@ -198,7 +198,7 @@ pub fn get_compilation(state: State) -> Result<(State, Rc<ParsingCompil>), Fatal
         |show, state| {
             let syntax = rp::get_syntax_version(&state.parameters);
             let compil = match &state.init {
-                Init::Compil(c) => Rc::new((**c).clone()),
+                Init::Compil(c) => Rc::clone(c),
                 Init::Files(files) => {
                     show(&state);
                     Rc::new(get_ast_from_list_of_files(syntax, files)?)

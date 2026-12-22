@@ -518,9 +518,10 @@ fn split_rule(
 pub fn split_counter_variables_into_separate_rules(
     warning: &mut Warning,
     debug_mode: bool,
-    compil: &ParsingCompil,
+    mut compil: ParsingCompil,
 ) -> KResult<ParsingCompil> {
-    let rules = prepare_counters(&compil.rules)?;
+    // OCaml `{ compil with rules }` shares the rest; the old rules are dead once prepared.
+    let rules = prepare_counters(&std::mem::take(&mut compil.rules))?;
     // fold_left (split @ acc) then rev
     let mut acc: Vec<RuleDef<Rule>> = Vec::new();
     for r in &rules {
@@ -544,7 +545,7 @@ pub fn split_counter_variables_into_separate_rules(
             }
         });
     }
-    Ok(ParsingCompil { rules: acc, ..compil.clone() })
+    Ok(ParsingCompil { rules: acc, ..compil })
 }
 
 /// `make_counter_agent sigs (is_first, (dst, ra_erased)) (is_last, equal) i j loc created`.

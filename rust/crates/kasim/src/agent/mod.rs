@@ -111,7 +111,7 @@ impl Manager {
         let unit = |name: &str, r: Result<(), (Vec<Message>, Status)>| r.map(|()| proto::unit_variant(name));
         Ok(match req {
             Request::Load(sharing, ast, ov) => {
-                self.parse_state = Some(match Facade::parse(sharing, &ast, &ov) {
+                self.parse_state = Some(match Facade::parse(sharing, *ast, &ov) {
                     Ok(f) => Ok(Rc::new(RefCell::new(f))),
                     Err(ParseError::Messages(l)) => Err(l),
                     Err(ParseError::Fatal(e)) => return Err(e),

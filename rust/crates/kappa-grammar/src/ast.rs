@@ -257,13 +257,15 @@ pub enum Command<P, Id, R> {
 /// One entry of `compil.rules`: `(label, guard, rule)`.
 pub type RuleDef<R> = (Option<Annoted<String>>, Option<Guard<String>>, Annoted<R>);
 
-/// `Ast.compil` (without the phantom `'agent`).
+/// `Ast.compil` (without the phantom `'agent`). `Rs` is the container of
+/// the rules: a `Vec` while parsing, an `Rc<[_]>` once compiled, where OCaml
+/// shares the rule list with `Model.ast_rules`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Compil<AS, P, Mx, Id, R> {
+pub struct Compil<AS, P, Mx, Id, R, Rs = Vec<RuleDef<R>>> {
     pub filenames: Vec<String>,
     pub variables: Vec<VariableDef<P, Id>>,
     pub signatures: Vec<AS>,
-    pub rules: Vec<RuleDef<R>>,
+    pub rules: Rs,
     pub observables: Vec<Annoted<AlgExpr<P, Id>>>,
     pub init: Vec<InitStatement<P, Mx, Id>>,
     pub perturbations: Vec<Perturbation<P, Id, R>>,
@@ -276,13 +278,13 @@ pub struct Compil<AS, P, Mx, Id, R> {
     pub sequential_bonds: Vec<(Annoted<Id>, Annoted<Id>, Annoted<Id>)>,
 }
 
-impl<AS, P, Mx, Id, R> Default for Compil<AS, P, Mx, Id, R> {
+impl<AS, P, Mx, Id, R, Rs: Default> Default for Compil<AS, P, Mx, Id, R, Rs> {
     fn default() -> Self {
         Compil {
             filenames: Vec::new(),
             variables: Vec::new(),
             signatures: Vec::new(),
-            rules: Vec::new(),
+            rules: Rs::default(),
             observables: Vec::new(),
             init: Vec::new(),
             perturbations: Vec::new(),
@@ -1200,8 +1202,9 @@ fn sig_from_rule((ags, toks): SigAcc, r: &Rule) -> SigAcc {
 }
 
 /// `Ast.infer_agent_signatures`.
-pub fn infer_agent_signatures(r: &ParsingCompil) -> ParsingCompil {
-    let mut acc: SigAcc = (r.signatures.clone(), r.tokens.clone());
+pub fn infer_agent_signatures(mut r: ParsingCompil) -> ParsingCompil {
+    // OCaml `{ r with signatures; tokens }` shares the rest of `r`: take it by value.
+    let mut acc: SigAcc = (std::mem::take(&mut r.signatures), std::mem::take(&mut r.tokens));
     for (_, _, i) in &r.init {
         acc = match i {
             InitT::InitMix((m, _)) => (merge_agents(acc.0, m), acc.1),
@@ -1218,7 +1221,7 @@ pub fn infer_agent_signatures(r: &ParsingCompil) -> ParsingCompil {
             }
         }
     }
-    Compil { signatures: acc.0, tokens: acc.1, ..r.clone() }
+    Compil { signatures: acc.0, tokens: acc.1, ..r }
 }
 
 fn pr_sep_space(f: &mut Formatter) {

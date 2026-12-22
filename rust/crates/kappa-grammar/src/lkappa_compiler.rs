@@ -2391,12 +2391,12 @@ pub fn compil_of_ast(
     let ast_compil = if implicit && has_counters {
         return Err(KappaError::malformed("implicit signature is incompatible with counters", &Loc::dummy()));
     } else if implicit {
-        infer_agent_signatures(&ast_compil)
+        infer_agent_signatures(ast_compil)
     } else {
         ast_compil
     };
     let ast_compil = if has_counters {
-        cc::split_counter_variables_into_separate_rules(warning, debug_mode, &ast_compil)?
+        cc::split_counter_variables_into_separate_rules(warning, debug_mode, ast_compil)?
     } else {
         ast_compil
     };
@@ -2523,17 +2523,17 @@ pub fn compil_of_ast(
     let sequential_bonds = conflicts_to_id(&ast_compil.sequential_bonds)?;
     let init = inits_of_ast(warning, &env, &mut contact_map, &ast_compil.init, &ast_compil.guard_param_values)?;
     let result: CompiledCompil = CompiledCompil {
-        filenames: ast_compil.filenames.clone(),
+        filenames: ast_compil.filenames,
         variables,
-        rules,
+        rules: rules.into(),
         observables,
         init,
         perturbations,
-        volumes: ast_compil.volumes.clone(),
-        tokens: ast_compil.tokens.clone(),
-        signatures: ast_compil.signatures.clone(),
-        configurations: ast_compil.configurations.clone(),
-        guard_param_values: ast_compil.guard_param_values.clone(),
+        volumes: ast_compil.volumes,
+        tokens: ast_compil.tokens,
+        signatures: ast_compil.signatures,
+        configurations: ast_compil.configurations,
+        guard_param_values: ast_compil.guard_param_values,
         conflicts,
         sequential_bonds,
     };

@@ -10,7 +10,7 @@
 //! with the file table, unlike `LKappa.rule_of_json`).
 
 use crate::ast::{
-    agent_sig_of_json, agent_sig_to_json, AgentSig, Compil, InitT, ModifExpr, Names, PExpr, Perturbation,
+    agent_sig_of_json, agent_sig_to_json, AgentSig, Compil, InitT, ModifExpr, Names, PExpr, Perturbation, RuleDef,
 };
 use kappa_ds::json::{of_bool, of_list, of_option, of_pair, of_triple, Json};
 use kappa_ds::json_read::{
@@ -35,7 +35,7 @@ use std::rc::Rc;
 
 /// The compiled `Ast.compil`:
 /// `(agent, agent_sig, LKappa.rule_agent list, Raw_mixture.t, int, LKappa.rule) compil`.
-pub type CompiledCompil = Compil<AgentSig, RuleMixture, RawMixture, usize, Rule>;
+pub type CompiledCompil = Compil<AgentSig, RuleMixture, RawMixture, usize, Rule, Rc<[RuleDef<Rule>]>>;
 pub type CompiledModif = ModifExpr<RuleMixture, usize, Rule>;
 pub type CompiledPerturbation = Perturbation<RuleMixture, usize, Rule>;
 
@@ -76,7 +76,7 @@ fn of_fbits(j: &Json) -> JResult<f64> {
 }
 
 /// The file index of a compil: `"" :: c.filenames`.
-pub fn files_of<AS, P, Mx, Id, R>(c: &Compil<AS, P, Mx, Id, R>) -> Vec<String> {
+pub fn files_of<AS, P, Mx, Id, R, Rs>(c: &Compil<AS, P, Mx, Id, R, Rs>) -> Vec<String> {
     let mut files = vec![String::new()];
     files.extend(c.filenames.iter().cloned());
     files
@@ -335,7 +335,8 @@ pub fn compiled_compil_of_json(j: &Json) -> JResult<CompiledCompil> {
                 Ok((lab, guard, (rule, r.pos(&t[2])?)))
             }
             x => Err(type_error("Invalid compiled rule", x)),
-        })?,
+        })?
+        .into(),
         observables: to_list(get("observables")?, |e| r.alg(e))?,
         init: to_list(get("init")?, |x| match x {
             Json::List(t) if t.len() == 3 => {

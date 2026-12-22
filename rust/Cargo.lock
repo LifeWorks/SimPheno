@@ -264,6 +264,7 @@ dependencies = [
  "kappa-grammar",
  "kasim",
  "libc",
+ "mimalloc",
  "ocaml-compat",
 ]
 
@@ -790,6 +791,7 @@ dependencies = [
  "kappa-terms",
  "kasim",
  "libc",
+ "mimalloc",
  "ocaml-compat",
 ]
 

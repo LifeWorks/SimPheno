@@ -15,7 +15,7 @@ use kappa_params::remanent_parameters_sig::CalledFrom;
 /// parameters of `called_from`, no command line)
 pub fn init_with_compil(compil: kappa_grammar::ast::ParsingCompil, called_from: CalledFrom) -> Result<State, Fatal> {
     let parameters = rp::get_parameters(None, called_from).map_err(Fatal::Exn)?;
-    Ok(rs::create_state(None, parameters, Init::Compil(Box::new(compil))))
+    Ok(rs::create_state(None, parameters, Init::Compil(std::rc::Rc::new(compil))))
 }
 
 /// `Export_to_KaDE.init ?compil ()` / `Export_to_Trace_Checker.init`

@@ -9,7 +9,7 @@
 //! `i mod 2^61` when that is inside the array, a segmentation fault
 //! otherwise (UB-144; [`Fault::Segv`]).
 
-use kappa_grammar::ast::ParsingCompil;
+use kappa_grammar::ast::{ParsingCompil, ParsingInstruction};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -222,16 +222,17 @@ pub enum Parsed {
 pub type ParserEnv = kappa_grammar::engine::Env<kappa_grammar::parser4::V>;
 
 /// One file of `Kfiles.parse`: `Klexer4.model` (restarting after each
-/// syntax error) then `Cst.append_to_ast_compil`, under `Lwt.catch`:
-/// `Ok` is `(compile', err' @ err)`, `Err` the message of the exception
-/// caught (`(compile, msg :: err)`), or `Hang`.
+/// syntax error), under `Lwt.catch`: `Ok` is the parsed model and the
+/// syntax errors (the caller appends it with `Cst.append_to_ast_compil`,
+/// which cannot raise, giving `(compile', err' @ err)`), `Err` the message
+/// of the exception caught (`(compile, msg :: err)`), or `Hang`.
 enum One {
-    Ok(Box<ParsingCompil>, Vec<(Vec<u8>, kappa_ds::loc::Loc)>),
+    Ok(i64, Vec<ParsingInstruction>, Vec<(Vec<u8>, kappa_ds::loc::Loc)>),
     Caught(Vec<u8>, kappa_ds::loc::Loc),
     Hang,
 }
 
-fn parse_one(env: &mut ParserEnv, id: &str, content: &str, compile: ParsingCompil) -> One {
+fn parse_one(env: &mut ParserEnv, id: &str, content: &str) -> One {
     use kappa_grammar::engine::{yyparse_env, ParseFailure};
     use kappa_grammar::lexbuf::{LexBuf, LexError};
     use kappa_grammar::parser4::{Parser4, Raised, MODEL, V};
@@ -246,9 +247,7 @@ fn parse_one(env: &mut ParserEnv, id: &str, content: &str, compile: ParsingCompi
     };
     loop {
         match yyparse_env(&mut p, MODEL, &mut lb, None, env) {
-            Ok(V::Model(n, instrs)) => {
-                return One::Ok(Box::new(kappa_grammar::cst::append_to_ast_compil(n, instrs, compile)), errs);
-            }
+            Ok(V::Model(n, instrs)) => return One::Ok(n, instrs, errs),
             Ok(_) => return failure("BUG model value"),
             Err(ParseFailure::Action(Raised::Syntax(m, l)) | ParseFailure::Lex(LexError::Syntax(m, l))) => {
                 errs.push((m, l));
@@ -292,26 +291,27 @@ impl Catalog {
          -> Option<ParsingCompil> {
             let mut compile = compile;
             compile.filenames.insert(0, x.to_string());
-            let keep = compile.clone();
-            match parse_one(env, x, content, compile) {
-                One::Ok(c, mut e) => {
+            // `compile` is only touched once the parse succeeded: a caught
+            // exception returns it as it is (OCaml keeps the same value)
+            match parse_one(env, x, content) {
+                One::Ok(n, instrs, mut e) => {
                     e.append(err);
                     *err = e;
-                    Some(*c)
+                    Some(kappa_grammar::cst::append_to_ast_compil(n, instrs, compile))
                 }
                 One::Caught(m, l) => {
                     err.insert(0, (m, l));
-                    Some(keep)
+                    Some(compile)
                 }
                 One::Hang => None,
             }
         };
         let mut rest = slots.iter();
         if let Some(x) = rest.next() {
-            let Some(content) = self.elements.get(x).map(|i| i.content.clone()) else {
+            let Some(content) = self.elements.get(x).map(|i| i.content.as_str()) else {
                 return Parsed::Exn("Not_found".into());
             };
-            match step(env, x, &content, compile, &mut err) {
+            match step(env, x, content, compile, &mut err) {
                 Some(c) => compile = c,
                 None => return Parsed::Hang(false),
             }
@@ -319,12 +319,12 @@ impl Catalog {
             let mut contents = Vec::new();
             for x in rest {
                 match self.elements.get(x) {
-                    Some(i) => contents.push((x.clone(), i.content.clone())),
+                    Some(i) => contents.push((x, i.content.as_str())),
                     None => return Parsed::Exn("Not_found".into()),
                 }
             }
             for (x, content) in contents {
-                match step(env, &x, &content, compile, &mut err) {
+                match step(env, x, content, compile, &mut err) {
                     Some(c) => compile = c,
                     None => return Parsed::Hang(true),
                 }

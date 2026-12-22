@@ -395,8 +395,17 @@ fn main(argv: &[String], start_time: f64, mut hook: Option<Hook<'_>>) -> Result<
         Encoding::Octave | Encoding::Matlab | Encoding::Mathematica | Encoding::Maple | Encoding::Json => (false, false),
         _ => (true, false),
     };
+    let reduction = match lowercase(&ode_args.with_symmetries.borrow()).as_str() {
+        "true" | "forward" => 1,
+        "backward" => 2,
+        _ => 0,
+    };
+    let with_kasa = reduction != 0 || ode_args.show_symmetries.get();
     let ast = cli::get_ast(&cli)?;
-    let preprocessed = cli::preprocess(&cli, ast.clone())?;
+    // the AST goes to the compiler by value; KaSa only gets a copy when the
+    // symmetries are computed (OCaml shares the one immutable value)
+    let kasa_ast = if with_kasa { Some(ast.clone()) } else { None };
+    let preprocessed = cli::preprocess(&cli, ast)?;
     // Ode_args.build_kasa_parameters ~called_from:KaSa
     kappa_params::config::update(|c| {
         c.with_views_analysis = ode_args.views.get();
@@ -405,11 +414,6 @@ fn main(argv: &[String], start_time: f64, mut hook: Option<Hook<'_>>) -> Result<
         c.trace = debug;
     });
     let parameters = rp::get_parameters(None, CalledFrom::KaSa).map_err(|e| Stop::Uncaught(e.to_printexc()))?;
-    let reduction = match lowercase(&ode_args.with_symmetries.borrow()).as_str() {
-        "true" | "forward" => 1,
-        "backward" => 2,
-        _ => 0,
-    };
     let opts = CompilOpts {
         debug_mode: debug,
         dotnet,
@@ -420,7 +424,7 @@ fn main(argv: &[String], start_time: f64, mut hook: Option<Hook<'_>>) -> Result<
         internal_meaning,
         compute_jacobian,
     };
-    let (mut network, compil) = if reduction != 0 || ode_args.show_symmetries.get() {
+    let (mut network, compil) = if let Some(ast) = kasa_ast {
         print_out_fmt("+ compute symmetric sites... @.", &mut []);
         let state = kasa::export_to::init_server(ast)?;
         let (state, contact_map) = kasa::export_api::get_contact_map(AccuracyLevel::High, state)?;

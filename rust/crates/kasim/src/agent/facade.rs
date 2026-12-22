@@ -228,7 +228,7 @@ pub enum ParseError {
 
 impl Facade {
     /// `Kappa_facade.parse ~patternSharing ast var_overwrite`
-    pub fn parse(sharing: SharingLevel, ast: &ParsingCompil, var_overwrite: &[(String, Nbr)]) -> Result<Facade, ParseError> {
+    pub fn parse(sharing: SharingLevel, ast: ParsingCompil, var_overwrite: &[(String, Nbr)]) -> Result<Facade, ParseError> {
         let (conf, _, _, _): (Configuration, _, _, _) = configuration::parse(&ast.configurations)
             .map_err(|e| ParseError::Fatal(fatal_text(&e)))?;
         let mut log = LogBuf::default();
@@ -237,7 +237,7 @@ impl Facade {
                 let mut warning = |pos: &kappa_ds::loc::Loc, pr: &mut dyn FnMut(&mut Formatter)| {
                     log.push(&kappa_sim::data::render_warning(Some(pos), pr));
                 };
-                lkappa_compiler::compil_of_ast(&mut warning, false, SyntaxVersion::V4, var_overwrite, ast.clone())?
+                lkappa_compiler::compil_of_ast(&mut warning, false, SyntaxVersion::V4, var_overwrite, ast)?
             };
             let lastyield = sys_time();
             let (env, _, init_l) = {

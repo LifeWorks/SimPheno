@@ -686,7 +686,7 @@ fn compile_inner(
         tokens: tk_nd.clone(),
         algs: alg_nd,
         observables: obs,
-        ast_rules: result.rules.clone(),
+        ast_rules: Rc::clone(&result.rules),
         rules: compiled_rules,
         interventions: pert,
         dependencies_in_time: deps.in_t,

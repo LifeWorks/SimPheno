@@ -29,7 +29,8 @@ pub type InternalSccDecompositionMap = AccuracyMap<AccuracyMap<InternalSccDecomp
 /// `init`
 #[derive(Debug, Clone)]
 pub enum Init {
-    Compil(Box<ParsingCompil>),
+    /// shared, never copied (OCaml shares the compil)
+    Compil(std::rc::Rc<ParsingCompil>),
     Files(Vec<String>),
 }
 
