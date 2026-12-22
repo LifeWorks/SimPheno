@@ -265,7 +265,8 @@ Many tests compare with the oracle: the Layer-2 module oracles,
 silently. Set `KAPPA_SKIP_ORACLE=1` to skip them, or `KAPPA_ORACLE` to
 point at `kappa_oracle.exe`. Some tests compare with OCaml binaries
 patched for the fixed upstream bugs. They take them from
-`KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md).
+`KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md; the gates currently use
+`/data/fengs/kappa-hpc/runs/11/patched-ub7/bin`, see TESTING.md).
 
 ### Comparison scripts
 

@@ -203,9 +203,10 @@ UBs with a kade_compare hook, from the copy `OUT/src` (dune builds there
 incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
 UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62) + UB-3 (with UB-4, UB-5,
-UB-6), 2026-12-22): `/data/fengs/kappa-hpc/runs/11/patched-lex/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-lex/bin`
-(older builds: `runs/11/patched-lex/bin` has everything but the lexer fix,
+UB-6) + UB-7, 2026-12-22): `/data/fengs/kappa-hpc/runs/11/patched-ub7/bin`; gates
+export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub7/bin`
+(older builds: `runs/11/patched-lex/bin` has everything but the parser fix
+UB-7, `runs/11/patched61/bin` has everything but the lexer and parser fixes,
 `runs/11/patched1/bin` has everything but UB-61/UB-62 and the lexer fix
 and no `oracle_causal`, `runs/11/patched18/bin` has UB-142 + UB-148 + UB-18, and
 `runs/11/patched/bin` has KaDE only; with them the cases of the later fixes
@@ -334,6 +335,29 @@ in its `PATCHES`).
   gate inputs of 2026-12-22, see UPSTREAM_BUGS.md UB-3).
 - KaSim trajectories are unchanged: the lockstep reference stays
   /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
+
+### Patched parser (UB-7)
+
+**Status: Fixed in Rust (2026-12-22).** UB-7 (the syntax-4 `site_internal:
+error` action located "invalid internal state or missing '}'" with
+`rhs_pos 3` of a 1-symbol production, a stale slot above the parser stack
+top) changes only the location of that error, on invalid input (no corpus
+file reaches it). Patch `UB-7.patch` (kparser4.mly, semantic action only:
+the ocamlyacc tables, and so `tables4.rs`, are unchanged); `UB-7.json` has
+`"oracle_patch": "UB-7.patch"` and no rules: compared **strictly against
+the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-7 in its `PATCHES`).
+
+- `kappa-grammar/tests/oracle_parse.rs` asserts that Rust never reads
+  above the stack top (`stale`); when the oracle of `common::oracle_bin()`
+  does not hold UB-7 (`common::oracle_has("UB-7")`), it skips the cases
+  whose Rust result has the UB-7 message (`common::UB7_MESSAGE`), tagged
+  "skipped (no patched oracle with UB-7)".
+- `kasim/tests/messages_fuzz.rs`: when its OCaml KaSim does not hold UB-7,
+  a differing case whose Rust output has the UB-7 message is counted as
+  skipped.
+- `oracle_compile`, `oracle_compiled_json`, `oracle_lkappa_compiler` and
+  `oracle_printers` have no UB-7 skip: they need the patched oracle with
+  UB-7 if their fuzz inputs reach this error.
 
 ## Workflow for one fix
 

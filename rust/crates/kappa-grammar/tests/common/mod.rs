@@ -145,20 +145,39 @@ pub fn readmes() -> Vec<PathBuf> {
     v
 }
 
+/// True when `dir/PATCHES` (a patched oracle directory built by
+/// dev/oracle/known_diffs/build_patched.sh) lists the fix `ub`.
+pub fn patches_have(dir: &std::path::Path, ub: &str) -> bool {
+    std::fs::read_to_string(dir.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == ub))
+}
+
 /// The `kappa_oracle` these tests compare with: the patched one of
 /// `$KNOWN_DIFFS_PATCHED_BIN` when it holds the lexer fix UB-3 (with UB-4,
 /// UB-5, UB-6: dev/oracle/known_diffs/UB-3.patch), else the unpatched one
-/// (then [`lexer_fix_affected`] cases are skipped).
+/// (then [`lexer_fix_affected`] cases are skipped). Every later patched set
+/// holds UB-3; whether it also holds a later parser fix (UB-7) is
+/// [`oracle_has`].
 pub fn oracle_bin() -> (PathBuf, bool) {
     if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN") {
         let d = PathBuf::from(d);
-        let has_ub3 = std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-3"));
-        if has_ub3 && d.join("kappa_oracle").exists() {
+        if patches_have(&d, "UB-3") && d.join("kappa_oracle").exists() {
             return (d.join("kappa_oracle"), true);
         }
     }
     (oracle_client::oracle_path(), false)
 }
+
+/// True when the oracle of [`oracle_bin`] is patched and holds the fix `ub`.
+pub fn oracle_has(ub: &str) -> bool {
+    let (p, patched) = oracle_bin();
+    patched && p.parent().is_some_and(|d| patches_have(d, ub))
+}
+
+/// The message of the syntax-4 `site_internal: error` action, whose
+/// location the unpatched OCaml reads above the parser stack top (UB-7,
+/// dev/oracle/known_diffs/UB-7.patch). Without an oracle holding UB-7,
+/// cases with this message are skipped.
+pub const UB7_MESSAGE: &str = "invalid internal state or missing '}'";
 
 /// Spawn [`oracle_bin`].
 pub fn oracle() -> oracle_client::Oracle {

@@ -1,0 +1,22 @@
+{
+  "ub": "UB-7",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Syntax-4 parser (kparser4.mly site_internal: error): the error action located 'invalid internal state or missing '}'' with rhs_pos 3 of a 1-symbol production, a read above the parser stack top, so the location was a stale slot left by earlier reductions (it depended on the parse history, e.g. on a previous file in the same invocation). Fixed with rhs_pos 1 (the error symbol, i.e. the offending token), in OCaml (UB-7.patch, semantic action only: the ocamlyacc tables and tables4.rs are unchanged) and Rust (parser4.rs). Only the error location on invalid syntax-4 input changes. Compared strictly against the patched oracle $KNOWN_DIFFS_PATCHED_BIN (its kappa_oracle is used by kappa-grammar/tests/oracle_parse.rs, its KaSim by kasim/tests/messages_fuzz.rs).",
+  "oracle_patch": "UB-7.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSa",
+      "KaDE",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

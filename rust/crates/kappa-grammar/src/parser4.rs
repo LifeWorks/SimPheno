@@ -505,8 +505,8 @@ impl Parser4 {
             "site_internal: internal_states internal_modif CL_CUR" => {
                 V::SiteInt(env.take(1).istates()?, env.take(2).imod()?)
             }
-            // rhs_pos 3 of a 1-symbol rule: reads above the stack top (sic)
-            "site_internal: error" => return syntax("invalid internal state or missing '}'", rhs_pos(env, 3)),
+            // OCaml reads rhs_pos 3 of this 1-symbol rule, above the stack top (UB-7, fixed: the error symbol)
+            "site_internal: error" => return syntax("invalid internal state or missing '}'", rhs_pos(env, 1)),
 
             "counter_modif: PLUS annoted EQUAL annoted INT" => {
                 let i = env.take(5).int()?;

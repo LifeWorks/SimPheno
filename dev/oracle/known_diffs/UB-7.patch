@@ -1,0 +1,11 @@
+--- a/core/grammar/kparser4.mly
++++ b/core/grammar/kparser4.mly
+@@ -124,7 +124,7 @@
+   | internal_states internal_modif CL_CUR { ($1, $2) }
+   | error
+     { raise (ExceptionDefn.Syntax_Error
+-               ("invalid internal state or missing '}'",rhs_pos 3)) }
++               ("invalid internal state or missing '}'",rhs_pos 1)) }
+   ;
+ 
+ counter_modif:

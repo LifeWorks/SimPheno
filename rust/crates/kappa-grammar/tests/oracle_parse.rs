@@ -33,6 +33,12 @@ fn rust_response(syntax: Syntax, files: &[String]) -> (Value, bool) {
 /// Compare one case; returns a short tag for statistics.
 fn check(o: &mut Oracle, syntax: Syntax, files: &[String], what: &str) -> &'static str {
     let (got, stale) = rust_response(syntax, files);
+    // UB-7 fixed: Rust no longer reads above the parser stack top
+    assert!(!stale, "{what}: stale parser stack read in Rust");
+    if !common::oracle_has("UB-7") && got.to_string().contains(common::UB7_MESSAGE) {
+        // UB-7: the unpatched OCaml locates this error at a stale slot
+        return "skipped (no patched oracle with UB-7)";
+    }
     let req = json!({"cmd":"parse","syntax": if syntax == Syntax::V4 { 4 } else { 3 },"files":files});
     if got.get("diverges").is_some() {
         assert!(common::oracle_with_timeout(&req, 3).is_none(), "{what}: Rust says OCaml hangs, but it answered");

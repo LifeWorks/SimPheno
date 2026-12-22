@@ -31,8 +31,7 @@ fn ocaml_bin() -> Option<PathBuf> {
     }
     // the patched OCaml oracle when it holds the lexer fix UB-3 (UB-3..UB-6)
     if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN").map(PathBuf::from) {
-        let has_ub3 = std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-3"));
-        if has_ub3 && d.join("KaSim").exists() {
+        if common::patches_have(&d, "UB-3") && d.join("KaSim").exists() {
             return Some(d);
         }
     }
@@ -100,6 +99,8 @@ struct Worker {
     dir: PathBuf,
     ocaml: PathBuf,
     rust: PathBuf,
+    /// the OCaml KaSim holds the parser fix UB-7
+    ub7: bool,
 }
 
 impl Worker {
@@ -107,7 +108,7 @@ impl Worker {
         let dir = base.join(format!("w{i}"));
         std::fs::create_dir_all(&dir).unwrap();
         let rust = base.join("rust-bin");
-        Worker { dir, ocaml: ocaml.to_path_buf(), rust }
+        Worker { dir, ocaml: ocaml.to_path_buf(), rust, ub7: common::patches_have(ocaml, "UB-7") }
     }
 
     fn link(&self, to: &Path) {
@@ -136,8 +137,11 @@ impl Worker {
         } else {
             None
         };
+        let ub7_loc = || [&r.1, &r.2].iter().any(|b| String::from_utf8_lossy(b).contains(common::UB7_MESSAGE));
         match what {
             None => Ok(true),
+            // UB-7: without the fix, OCaml locates this error at a stale slot
+            Some(_) if !self.ub7 && ub7_loc() => Ok(false),
             Some(w) => Err(format!(
                 "{w} differs ({args:?})\n--- ocaml stdout\n{}\n--- rust stdout\n{}\n--- ocaml stderr\n{}\n--- rust stderr\n{}",
                 String::from_utf8_lossy(&o.1),
@@ -218,7 +222,7 @@ fn kasim_messages_match_ocaml() {
     });
     let (ok, skipped, fails) = results.into_inner().unwrap();
     eprintln!(
-        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout), {n_lexfix} mutants skipped (no patched oracle with UB-3), {} differ",
+        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout, or UB-7 error location without a patched oracle with UB-7), {n_lexfix} mutants skipped (no patched oracle with UB-3), {} differ",
         cases.len(),
         files.len(),
         fails.len()

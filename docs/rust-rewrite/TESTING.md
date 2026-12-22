@@ -41,9 +41,9 @@ Three switches control this:
 The details are in [KNOWN_DIFFS.md](KNOWN_DIFFS.md).
 
 **Current patched oracle** (2026-12-22):
-`/data/fengs/kappa-hpc/runs/11/patched-lex/bin`. Its `PATCHES` file lists
-UB-142, UB-148, UB-18, UB-1 and UB-61. UB-8, UB-9 and UB-62 are part of
-these patches.
+`/data/fengs/kappa-hpc/runs/11/patched-ub7/bin`. Its `PATCHES` file lists
+UB-142, UB-148, UB-18, UB-1, UB-61, UB-3 and UB-7. UB-8, UB-9, UB-62 and
+UB-4, UB-5, UB-6 are part of these patches.
 
 **Current lockstep reference**:
 `/data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched`. It was made
