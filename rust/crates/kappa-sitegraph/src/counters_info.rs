@@ -228,7 +228,7 @@ mod tests {
     fn json_roundtrip() {
         let files: Vec<String> = vec!["".into(), "a.ka".into()];
         let names: Vec<Rc<str>> = files.iter().map(|s| Rc::from(s.as_str())).collect();
-        let l = Loc { file: names[1].clone(), from: Position { line: 1, chr: 2 }, to: Position { line: 1, chr: 3 } };
+        let l = Loc::new(&names[1], Position { line: 1, chr: 2 }, Position { line: 1, chr: 3 });
         let cs = CounterSig {
             counter_sig_name: ("c".into(), l.clone()),
             counter_sig_min: Some((None, l.clone())),

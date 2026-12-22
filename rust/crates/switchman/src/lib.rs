@@ -1263,11 +1263,12 @@ fn read_position(lb: &mut Lb) -> R<(i64, i64)> {
 
 /// `Loc.is_included_in file {line; chr} range`
 fn is_included_in(file: &str, (line, chr): (i64, i64), r: &Loc) -> bool {
-    *file == *r.file
-        && line >= r.from.line
-        && line <= r.to.line
-        && (line != r.from.line || chr >= r.from.chr)
-        && (line != r.to.line || chr <= r.to.chr)
+    let (from, to) = (r.from(), r.to());
+    file == r.file()
+        && line >= from.line
+        && line <= to.line
+        && (line != from.line || chr >= from.chr)
+        && (line != to.line || chr <= to.chr)
 }
 
 fn jstr(s: &str) -> Vec<u8> {

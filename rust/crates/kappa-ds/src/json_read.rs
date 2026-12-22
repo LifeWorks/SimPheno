@@ -635,11 +635,11 @@ impl Loc {
                         Some(Json::Int(i)) => *i,
                         Some(x) => return Err(type_error(INV, x)),
                     };
-                    Ok(Loc {
-                        file,
-                        from: Position { line: of_line, chr: of_chr },
-                        to: Position { line: to_line, chr: to_chr },
-                    })
+                    Ok(Loc::new(
+                        &file,
+                        Position { line: of_line, chr: of_chr },
+                        Position { line: to_line, chr: to_chr },
+                    ))
                 })(),
                 "Incorrect AST arrow_notation", // sic
                 j,
@@ -703,7 +703,7 @@ mod tests {
     fn loc_roundtrip() {
         let files: Vec<String> = vec!["".into(), "a.ka".into()];
         let rc: Vec<Rc<str>> = files.iter().map(|s| Rc::from(s.as_str())).collect();
-        let l = Loc { file: rc[1].clone(), from: Position { chr: 3, line: 2 }, to: Position { chr: 1, line: 4 } };
+        let l = Loc::new(&rc[1], Position { chr: 3, line: 2 }, Position { chr: 1, line: 4 });
         let j = l.to_compact_yojson(&files);
         assert_eq!(Loc::of_compact_yojson(&j, &rc).unwrap(), l);
         assert_eq!(Loc::of_compact_yojson(&Json::Null, &rc).unwrap(), Loc::dummy());

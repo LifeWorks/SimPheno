@@ -448,7 +448,7 @@ impl Parser4 {
             "link_state: ID annoted DOT annoted ID" => {
                 let (p, ag) = (s!(1), s!(5));
                 let (l1, l5) = (rhs_pos(env, 1), rhs_pos(env, 5));
-                V::Link(Box::new((Link::LnkType((p, l1), (ag, l5)), add_pos(env, 5))))
+                V::Link(Box::new((Link::LnkType(Box::new((p, l1)), Box::new((ag, l5))), add_pos(env, 5))))
             }
             "link_state: SHARP" => V::Link(Box::new((Link::LnkAny, add_pos(env, 1)))),
             "link_state: ID annoted error" => return syntax("incomplete link state", add_pos(env, 3)),
@@ -982,7 +982,7 @@ impl Parser4 {
                     o => return bug("Content", &o),
                 };
                 let l = from(env, 1, &pos_end);
-                V::Rule(Box::new((guard, (Rule { rewrite, bidirectional, k_def, k_un, k_op, k_op_un }, l))))
+                V::Rule(Box::new((guard, (Rule { rewrite, bidirectional, k_def, k_un: k_un.map(Box::new), k_op, k_op_un: k_op_un.map(Box::new) }, l))))
             }
             "rule: rule_guard_and_content error" => return syntax("rule rate expected", add_pos(env, 2)),
 

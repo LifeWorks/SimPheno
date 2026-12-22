@@ -449,17 +449,18 @@ fn split_mixture(
     }
 }
 
-type RateUnPair = Option<(Annoted<MixExpr>, Option<Annoted<MixExpr>>)>;
+type RateUnPair = crate::ast::OptRateUn;
 
 fn update_pair_rate(values: &[CvarValue], r: &RateUnPair) -> KResult<RateUnPair> {
     match r {
         None => Ok(None),
-        Some((r1, r2)) => {
+        Some(b) => {
+            let (r1, r2) = &**b;
             let r2 = match r2 {
                 None => None,
                 Some(r) => Some(update_rate(values, r)?),
             };
-            Ok(Some((update_rate(values, r1)?, r2)))
+            Ok(Some(Box::new((update_rate(values, r1)?, r2))))
         }
     }
 }
@@ -474,11 +475,11 @@ fn split_rule(
         RuleContent::Arrow(c) => &c.lhs,
     };
     let mut exprs: Vec<Option<&Annoted<MixExpr>>> = vec![Some(&rule.k_def), rule.k_op.as_ref()];
-    if let Some((a, b)) = &rule.k_un {
+    if let Some((a, b)) = rule.k_un.as_deref() {
         exprs.push(Some(a));
         exprs.push(b.as_ref());
     }
-    if let Some((a, b)) = &rule.k_op_un {
+    if let Some((a, b)) = rule.k_op_un.as_deref() {
         exprs.push(Some(a));
         exprs.push(b.as_ref());
     }

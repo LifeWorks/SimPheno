@@ -542,7 +542,7 @@ impl Parser3 {
                     V::Content(r, b) => (r, b),
                     o => return bug("Content", &o),
                 };
-                V::Rule(Box::new((None, (Rule { rewrite, bidirectional, k_def, k_un, k_op, k_op_un }, add_pos(env)))))
+                V::Rule(Box::new((None, (Rule { rewrite, bidirectional, k_def, k_un: k_un.map(Box::new), k_op, k_op_un: k_op_un.map(Box::new) }, add_pos(env)))))
             }
 
             "arrow: KAPPA_RAR" => V::Bool(false),
@@ -809,7 +809,7 @@ impl Parser3 {
             "a_link_state: KAPPA_LNK ID DOT ID" => {
                 let p = (s!(2), rhs_pos(env, 2));
                 let a = (s!(4), rhs_pos(env, 4));
-                V::Link(Box::new((Link::LnkType(p, a), add_pos(env))))
+                V::Link(Box::new((Link::LnkType(Box::new(p), Box::new(a)), add_pos(env))))
             }
             "a_link_state: KAPPA_WLD" => V::Link(Box::new((Link::LnkAny, add_pos(env)))),
             "a_link_state: KAPPA_LNK error" => return syntax("Invalid link state", add_pos(env)),

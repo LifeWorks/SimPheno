@@ -60,8 +60,13 @@ pub fn merge_version(a: SyntaxVersion, b: SyntaxVersion) -> SyntaxVersion {
 /// `internal = string option Loc.annoted list`.
 pub type Internal = Vec<Annoted<Option<String>>>;
 
-/// `(string Loc.annoted, unit) LKappa.link`.
-pub type PortLink = Link<Annoted<String>, ()>;
+/// `(string Loc.annoted, unit) LKappa.link`. The two names of a
+/// `LNK_TYPE` (`s.A`) are boxed: that variant is rare, and inline it made
+/// every link 128 B (now 24 B; `Annoted<PortLink>` 48 B).
+pub type PortLink = Link<LinkEnd, ()>;
+
+/// A site or agent name of a `LNK_TYPE` link.
+pub type LinkEnd = Box<Annoted<String>>;
 
 /// `Ast.port`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -145,6 +150,9 @@ pub type MixExpr = AlgExpr<Mixture, String>;
 pub type TokenDelta = (Annoted<MixExpr>, Annoted<String>);
 /// Rate with optional radius: `(e Loc.annoted * e Loc.annoted option)`.
 pub type RateUn = (Annoted<MixExpr>, Option<Annoted<MixExpr>>);
+/// `rate_un option`, boxed in `Rule`: the `{un}` rates are rare and were
+/// 2 x 128 B inline in every rule.
+pub type OptRateUn = Option<Box<RateUn>>;
 
 /// `Ast.edit_notation`.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,9 +183,9 @@ pub struct Rule {
     pub rewrite: RuleContent,
     pub bidirectional: bool,
     pub k_def: Annoted<MixExpr>,
-    pub k_un: Option<RateUn>,
+    pub k_un: OptRateUn,
     pub k_op: Option<Annoted<MixExpr>>,
-    pub k_op_un: Option<RateUn>,
+    pub k_op_un: OptRateUn,
 }
 
 /// `Ast.flip_label`.
@@ -407,11 +415,11 @@ pub fn counter_test_of_json(j: &Json) -> JResult<CounterTest> {
 }
 
 fn port_link_to_json(files: &Files, l: &PortLink) -> Json {
-    link_to_json(&|_, p| sa(files, p), &|a| sa(files, a), &|_: &()| Vec::new(), l)
+    link_to_json(&|_, p: &LinkEnd| sa(files, p), &|a: &LinkEnd| sa(files, a), &|_: &()| Vec::new(), l)
 }
 
 fn port_link_of_json(names: &Names, j: &Json) -> JResult<PortLink> {
-    link_of_json(&|_, p| sa_of(names, p), &|a| sa_of(names, a), &|_| Ok(()), j)
+    link_of_json(&|_, p| sa_of(names, p).map(Box::new), &|a| sa_of(names, a).map(Box::new), &|_| Ok(()), j)
 }
 
 /// `Ast.port_to_json`.
@@ -781,13 +789,13 @@ pub fn rule_content_of_yojson(names: &Names, j: &Json) -> JResult<RuleContent> {
     }
 }
 
-fn rate_un_to_json(files: &Files, r: &Option<RateUn>) -> Json {
-    of_option(r, |(a, b)| of_pair(mix_expr_to_json(files, a), of_option(b, |b| mix_expr_to_json(files, b))))
+fn rate_un_to_json(files: &Files, r: Option<&RateUn>) -> Json {
+    of_option(&r, |(a, b)| of_pair(mix_expr_to_json(files, a), of_option(b, |b| mix_expr_to_json(files, b))))
 }
 
-fn rate_un_of_json(names: &Names, j: &Json) -> JResult<Option<RateUn>> {
+fn rate_un_of_json(names: &Names, j: &Json) -> JResult<OptRateUn> {
     to_option(j, |x| {
-        to_pair(x, |a| mix_expr_of_json(names, a), |b| to_option(b, |b| mix_expr_of_json(names, b)))
+        to_pair(x, |a| mix_expr_of_json(names, a), |b| to_option(b, |b| mix_expr_of_json(names, b))).map(Box::new)
     })
 }
 
@@ -797,9 +805,9 @@ pub fn rule_to_json(files: &Files, r: &Rule) -> Json {
         ("rewrite", rule_content_to_yojson(files, &r.rewrite)),
         ("bidirectional", Json::Bool(r.bidirectional)),
         ("k_def", mix_expr_to_json(files, &r.k_def)),
-        ("k_un", rate_un_to_json(files, &r.k_un)),
+        ("k_un", rate_un_to_json(files, r.k_un.as_deref())),
         ("k_op", of_option(&r.k_op, |e| mix_expr_to_json(files, e))),
-        ("k_op_un", rate_un_to_json(files, &r.k_op_un)),
+        ("k_op_un", rate_un_to_json(files, r.k_op_un.as_deref())),
     ])
 }
 
@@ -1293,8 +1301,8 @@ fn print_ast_link(f: &mut Formatter, mod_l: Option<&Option<Annoted<i64>>>, l: &[
                 pr_sep_space(f);
             }
             print_link(
-                &|f: &mut Formatter, _: &Annoted<String>, p: &Annoted<String>| f.print_string(&p.0),
-                &|f: &mut Formatter, a: &Annoted<String>| f.print_string(&a.0),
+                &|f: &mut Formatter, _: &LinkEnd, p: &LinkEnd| f.print_string(&p.0),
+                &|f: &mut Formatter, a: &LinkEnd| f.print_string(&a.0),
                 &|_: &mut Formatter, _: &()| {},
                 f,
                 x,
@@ -1437,7 +1445,7 @@ fn print_one_size(f: &mut Formatter, tk: &[TokenDelta], mix: &Mixture) {
     }
 }
 
-fn print_rates_one_dir(f: &mut Formatter, un: &Option<RateUn>, def: &MixExpr) {
+fn print_rates_one_dir(f: &mut Formatter, un: Option<&RateUn>, def: &MixExpr) {
     print_ast_alg_expr(f, def);
     if let Some(((d, _), max_dist)) = un {
         f.print_string(" {");
@@ -1494,16 +1502,16 @@ pub fn print_ast_rule(f: &mut Formatter, r: &Rule) {
         }
     }
     f.print_string(" @ ");
-    print_rates_one_dir(f, &r.k_un, &r.k_def.0);
+    print_rates_one_dir(f, r.k_un.as_deref(), &r.k_def.0);
     match (&r.k_op, &r.k_op_un) {
         (None, None) => {}
         (None, _) => {
             f.print_string(" , ");
-            print_rates_one_dir(f, &r.k_op_un, &AlgExpr::Const(Nbr::I(0)));
+            print_rates_one_dir(f, r.k_op_un.as_deref(), &AlgExpr::Const(Nbr::I(0)));
         }
         (Some(a), _) => {
             f.print_string(" , ");
-            print_rates_one_dir(f, &r.k_op_un, &a.0);
+            print_rates_one_dir(f, r.k_op_un.as_deref(), &a.0);
         }
     }
     f.close_box();
@@ -1865,16 +1873,19 @@ mod tests {
     use kappa_ds::loc::Position;
 
     fn loc(f: &str, l: i64, c1: i64, c2: i64) -> Loc {
-        Loc { file: Rc::from(f), from: Position { line: l, chr: c1 }, to: Position { line: l, chr: c2 } }
+        Loc::new(f, Position { line: l, chr: c1 }, Position { line: l, chr: c2 })
     }
 
     /// Layout guard for the S3 compact AST (one `Site` per parsed site).
     #[test]
     fn site_layout() {
         use std::mem::size_of;
-        assert_eq!(size_of::<Port>(), 136);
-        assert!(size_of::<Site<Counter>>() <= 144, "{}", size_of::<Site<Counter>>());
-        assert!(size_of::<Site<CounterSig>>() <= 144, "{}", size_of::<Site<CounterSig>>());
+        assert_eq!(size_of::<Loc>(), 20);
+        assert_eq!(size_of::<Port>(), 112);
+        assert_eq!(size_of::<Annoted<PortLink>>(), 48);
+        assert!(size_of::<Site<Counter>>() <= 120, "{}", size_of::<Site<Counter>>());
+        assert!(size_of::<Site<CounterSig>>() <= 120, "{}", size_of::<Site<CounterSig>>());
+        assert!(size_of::<Rule>() <= 256, "{}", size_of::<Rule>());
     }
 
     #[test]
@@ -1889,7 +1900,7 @@ mod tests {
             port_link: vec![
                 (Link::LnkValue(1, ()), l()),
                 (Link::LnkAny, l()),
-                (Link::LnkType(("s".into(), l()), ("B".into(), l())), l()),
+                (Link::LnkType(Box::new(("s".into(), l())), Box::new(("B".into(), l()))), l()),
             ],
             port_link_mod: Some(Box::new(None)),
         };

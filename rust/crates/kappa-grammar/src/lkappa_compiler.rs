@@ -1235,7 +1235,7 @@ struct RuleInterRep {
     rm_token: Vec<TokenDelta>,
     add_token: Vec<TokenDelta>,
     k_def: Annoted<MixExpr>,
-    k_un: Option<(Annoted<MixExpr>, Option<Annoted<MixExpr>>)>,
+    k_un: crate::ast::OptRateUn,
     pos: Loc,
 }
 
@@ -1258,7 +1258,7 @@ fn assemble_rule(warning: &mut Warning, env: &Env, rule: RuleInterRep) -> KResul
         r_delta_tokens.push((e, t));
     }
     let r_rate = alg_expr_of_ast(warning, env, None, &rule.k_def)?;
-    let r_un_rate = match &rule.k_un {
+    let r_un_rate = match rule.k_un.as_deref() {
         None => None,
         Some((un, dist)) => {
             let un2 = alg_expr_of_ast(warning, env, None, un)?;
@@ -1371,21 +1371,22 @@ fn perturbation_of_ast(
     Ok((((*alarm, pre2, mods2, post2), pos.clone()), up))
 }
 
-type UnRate = Option<(Annoted<MixExpr>, Option<Annoted<MixExpr>>)>;
+type UnRate = crate::ast::OptRateUn;
 type VarDecls = Vec<(Annoted<String>, Annoted<MixExpr>)>;
 
 /// `acc` is kept in reversed list order (see `AccRules`).
 fn add_un_variable(k_un: &UnRate, mut acc: VarDecls, rate_var: String) -> (VarDecls, UnRate) {
     match k_un {
         None => (acc, None),
-        Some((k, dist)) => {
+        Some(b) => {
+            let (k, dist) = &**b;
             let k2 = if has_mix(&k.0) {
                 acc.push(((rate_var.clone(), Loc::dummy()), k.clone()));
                 (AlgExpr::AlgVar(rate_var), Loc::dummy())
             } else {
                 k.clone()
             };
-            (acc, Some((k2, dist.clone())))
+            (acc, Some(Box::new((k2, dist.clone()))))
         }
     }
 }
@@ -1535,7 +1536,7 @@ fn prepare_agent_sig(sites: &[Site<CounterSig>]) -> KResult<(NamedDecls<PreSite>
                                 pos,
                             ))
                         }
-                        Link::LnkType(a, b) => links.insert(0, (a.clone(), b.clone())),
+                        Link::LnkType(a, b) => links.insert(0, ((**a).clone(), (**b).clone())),
                     }
                 }
                 let mut states = Vec::with_capacity(p.port_int.len());
@@ -1809,7 +1810,7 @@ fn fold_rule(f: &mut CounterFold, r: &AstRule) -> KResult<()> {
     if let RuleContent::Arrow(c) = &r.rewrite {
         fold_mixture(f, &c.lhs)?;
     }
-    let un = |f: &mut CounterFold, k: &Option<(Annoted<MixExpr>, Option<Annoted<MixExpr>>)>| -> KResult<()> {
+    let un = |f: &mut CounterFold, k: Option<&crate::ast::RateUn>| -> KResult<()> {
         match k {
             None => Ok(()),
             Some((e, Some(e2))) => {
@@ -1819,9 +1820,9 @@ fn fold_rule(f: &mut CounterFold, r: &AstRule) -> KResult<()> {
             Some((e, None)) => fold_expr(f, e),
         }
     };
-    un(f, &r.k_un)?;
+    un(f, r.k_un.as_deref())?;
     fold_expr(f, &r.k_def)?;
-    un(f, &r.k_op_un)?;
+    un(f, r.k_op_un.as_deref())?;
     if let Some(e) = &r.k_op {
         fold_expr(f, e)?;
     }
@@ -2132,15 +2133,15 @@ fn translate_clte_into_cgte(mut c: ParsingCompil) -> KResult<ParsingCompil> {
             None => Ok(r),
         }
     };
-    let map_un = |k: &Option<(Annoted<MixExpr>, Option<Annoted<MixExpr>>)>| -> KResult<_> {
-        Ok(match k {
+    let map_un = |k: &crate::ast::OptRateUn| -> KResult<_> {
+        Ok(match k.as_deref() {
             None => None,
             Some((a, b)) => {
                 let b2 = match b {
                     None => None,
                     Some(b) => Some(map_expr(b)?),
                 };
-                Some((map_expr(a)?, b2))
+                Some(Box::new((map_expr(a)?, b2)))
             }
         })
     };

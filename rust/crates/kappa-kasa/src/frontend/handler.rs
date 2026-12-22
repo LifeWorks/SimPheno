@@ -612,16 +612,12 @@ pub fn loc_merge(b: &Loc, e: &Loc) -> Loc {
     } else if e.is_dummy() {
         b.clone()
     } else {
-        if b.file != e.file {
+        if b.file() != e.file() {
             kappa_params::exception::raise(Exn::Other(
                 "Assert_failure(\"core/dataStructures/loc.ml\", 186, 11)".into(),
             ));
         }
-        Loc {
-            file: b.file.clone(),
-            from: b.from,
-            to: e.to,
-        }
+        b.with_to(e.to())
     }
 }
 

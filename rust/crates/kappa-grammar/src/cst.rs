@@ -139,10 +139,9 @@ mod tests {
     };
     use kappa_ds::loc::Position;
     use kappa_terms::alg_expr::int;
-    use std::rc::Rc;
 
     fn loc(line: i64) -> Loc {
-        Loc { file: Rc::from("t.ka"), from: Position { line, chr: 0 }, to: Position { line, chr: 5 } }
+        Loc::new("t.ka", Position { line, chr: 0 }, Position { line, chr: 5 })
     }
 
     fn rule(rate: i64) -> Rule {

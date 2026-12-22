@@ -382,7 +382,6 @@ mod tests {
     use super::*;
     use kappa_ds::json_read::parse;
     use kappa_ds::loc::Position;
-    use std::rc::Rc;
 
     fn site(states: &[&str], links: Option<Links>, ci: Option<CounterInfo>) -> SiteSig<Links> {
         let internal_state = NamedDecls::create_no_loc(None, states.iter().map(|s| (s.to_string(), ())).collect());
@@ -410,7 +409,7 @@ mod tests {
     }
 
     fn l() -> Loc {
-        Loc { file: Rc::from("m.ka"), from: Position { line: 3, chr: 1 }, to: Position { line: 3, chr: 2 } }
+        Loc::new("m.ka", Position { line: 3, chr: 1 }, Position { line: 3, chr: 2 })
     }
 
     fn md(m: &str) -> KappaError {

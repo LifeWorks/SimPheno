@@ -158,10 +158,9 @@ impl<T> NamedDecls<T> {
 mod tests {
     use super::*;
     use crate::loc::Position;
-    use std::rc::Rc;
 
     fn loc(l: i64) -> Loc {
-        Loc { file: Rc::from("f.ka"), from: Position { line: l, chr: 0 }, to: Position { line: l, chr: 3 } }
+        Loc::new("f.ka", Position { line: l, chr: 0 }, Position { line: l, chr: 3 })
     }
 
     #[test]

@@ -334,7 +334,7 @@ fn translate_link_state(
         },
         [(LLink::LnkAny, position)] => (ck::Link::LnkAny(position.clone()), remanent),
         [(LLink::LnkSome, position)] => (ck::Link::LnkSome(position.clone()), remanent),
-        [(LLink::LnkType(x, y), _)] => (ck::Link::LnkType(y.clone(), x.clone()), remanent),
+        [(LLink::LnkType(x, y), _)] => (ck::Link::LnkType((**y).clone(), (**x).clone()), remanent),
         [_, (_, pos), ..] => {
             let (error, va) = remanent;
             let r = warn_gen(
@@ -1465,7 +1465,7 @@ fn translate_rule(
     let (error, rhs) = refine_mixture_in_rule(parameters, error, prefix, tail_lhs, 0, &ast_rhs);
     let mut rf = |e: Errors, m: &AstMixture| refine_mixture(parameters, e, m);
     let (error, k_def) = alg_with_pos_map(&mut rf, error, &rule.k_def);
-    let (error, k_un) = match kappa_toolset::tools_kasa::fst_option(&rule.k_un) {
+    let (error, k_un) = match rule.k_un.as_ref().map(|r| r.0.clone()) {
         None => (error, None),
         Some(a) => {
             let (error, a) = alg_with_pos_map(&mut rf, error, &a);
@@ -1589,7 +1589,7 @@ pub fn translate_compil(
                 Some(k) => k.clone(),
             };
             let (e, k_op) = alg_with_pos_map(&mut rf, error, &k_op_src);
-            let (e, k_op_un) = match kappa_toolset::tools_kasa::fst_option(&rule.k_op_un) {
+            let (e, k_op_un) = match rule.k_op_un.as_ref().map(|r| r.0.clone()) {
                 None => (e, None),
                 Some(a) => {
                     let (e, a) = alg_with_pos_map(&mut rf, e, &a);

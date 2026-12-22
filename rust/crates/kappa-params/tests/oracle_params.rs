@@ -315,7 +315,7 @@ fn set_unsafe(p: &Parameters, b: bool) -> Parameters {
 fn loc_of(v: &Value) -> Loc {
     let a = v.as_array().unwrap();
     let i = |k: usize| a[k].as_i64().unwrap();
-    Loc { file: Rc::from(a[0].as_str().unwrap()), from: Position { line: i(1), chr: i(2) }, to: Position { line: i(3), chr: i(4) } }
+    Loc::new(a[0].as_str().unwrap(), Position { line: i(1), chr: i(2) }, Position { line: i(3), chr: i(4) })
 }
 
 fn gen_error_ops(r: &mut Rng, n: usize) -> Vec<Value> {

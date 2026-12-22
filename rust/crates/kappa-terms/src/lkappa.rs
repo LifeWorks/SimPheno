@@ -1260,7 +1260,7 @@ mod tests {
     fn rule_json_roundtrip() {
         let files: Vec<String> = vec!["".into(), "m.ka".into()];
         let names: Vec<Rc<str>> = files.iter().map(|s| Rc::from(s.as_str())).collect();
-        let l = Loc { file: names[1].clone(), from: kappa_ds::loc::Position { line: 2, chr: 0 }, to: kappa_ds::loc::Position { line: 2, chr: 5 } };
+        let l = Loc::new(&names[1], kappa_ds::loc::Position { line: 2, chr: 0 }, kappa_ds::loc::Position { line: 2, chr: 5 });
         let mut a = agent();
         a.ra_ports.push(((Link::LnkType(1, 0), l.clone()), Switching::Erased));
         a.ra_ints.extend([RuleInternal::IAnyChanged(1), RuleInternal::IAnyErased, RuleInternal::IValErased(0)]);
