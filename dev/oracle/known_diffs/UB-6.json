@@ -1,0 +1,23 @@
+{
+  "ub": "UB-6",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Syntax-4 lexer (klexer4.mll inline_comment): end of input ended the comment silently, so everything after an unclosed /* was ignored and the truncated model was used; now the syntax error \"Unterminated comment\" located from the opening /* to the end of input (nested comments: from the innermost unclosed /*). Its OCaml change is part of UB-3.patch; comparison strict against $KNOWN_DIFFS_PATCHED_BIN.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSa",
+      "KaDE",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-3"
+  },
+  "rules": []
+}

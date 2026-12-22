@@ -67,7 +67,7 @@ struct Checker {
 
 impl Checker {
     fn new() -> Checker {
-        Checker { oracle: Oracle::spawn().unwrap_or_else(|e| panic!("{e}")), stats: BTreeMap::new() }
+        Checker { oracle: Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}")), stats: BTreeMap::new() }
     }
 
     /// Compare one case; `None` when OCaml stopped before `compil_of_ast`.
@@ -113,7 +113,7 @@ impl Checker {
         };
         if member("error", &resp).unwrap() != &Json::Null {
             // an escaped exception can leave state behind: restart
-            self.oracle = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+            self.oracle = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
         }
         *self.stats.entry(format!("{syntax:?} {tag}")).or_insert(0) += 1;
         (tag != "not configured").then_some(tag)
@@ -205,6 +205,7 @@ fn lkappa_compiler_fuzz_matches_ocaml() {
         std::fs::create_dir_all(&tmp).unwrap();
         let mut c = Checker::new();
         let mut g = common::SplitMix(0x1CA9);
+        let patched = common::oracle_bin().1;
         let want: usize = std::env::var("KAPPA_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
         let (mut kept, mut tried) = (0, 0);
         while kept < want {
@@ -217,7 +218,10 @@ fn lkappa_compiler_fuzz_matches_ocaml() {
             std::fs::write(&path, &m).unwrap();
             let p = path.to_string_lossy().to_string();
             let syntax = if g.below(4) == 0 { Syntax::V3 } else { Syntax::V4 };
-            if parse_files_compil(syntax, std::slice::from_ref(&p)).is_ok()
+            // UB-3..UB-6: mutants the unpatched lexers handle differently
+            // need the patched oracle
+            if (patched || !common::lexer_fix_affected(&m))
+                && parse_files_compil(syntax, std::slice::from_ref(&p)).is_ok()
                 && c.check(syntax, std::slice::from_ref(&p), &[], &format!("case {tried} from {f} ({syntax:?}), kept at {p}"))
                     .is_some()
             {

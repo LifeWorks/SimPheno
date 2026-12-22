@@ -63,7 +63,6 @@ pub fn lex(syntax: u8, file: &str, src: Vec<u8>) -> (Vec<Value>, Value) {
                 return (out, json!([esc_bytes(&msg), esc_bytes(&ocaml_compat::ostr::to_bytes(&loc.to_ocaml_string()))]));
             }
             Err(LexError::Failure(f)) => return (out, json!({"failure": f})),
-            Err(e) => return (out, json!(format!("{e:?}"))),
         }
     }
 }
@@ -84,7 +83,7 @@ fn corpus_test(syntax: u8) {
     }
     let root = common::repo_root();
     std::env::set_current_dir(&root).unwrap();
-    let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
     let files = common::corpus();
     assert!(files.len() > 400, "corpus too small: {}", files.len());
     let mut n_err = 0;
@@ -121,10 +120,11 @@ fn fuzz_test(syntax: u8) {
     let files = common::corpus();
     let tmp = std::env::temp_dir().join(format!("kappa-lexfuzz{syntax}-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
     let mut g = common::SplitMix(0x1E8 + u64::from(syntax));
     let cases: usize = std::env::var("KAPPA_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
-    let (mut diverged, mut errors) = (0, 0);
+    let patched = common::oracle_bin().1;
+    let (mut skipped, mut errors) = (0, 0);
     for case in 0..cases {
         let f = &files[g.below(files.len())];
         let src = std::fs::read(f).unwrap();
@@ -132,21 +132,20 @@ fn fuzz_test(syntax: u8) {
         let a = g.below(src.len().max(1));
         let w = &src[a.min(src.len())..(a + 1 + g.below(600)).min(src.len())];
         let m = common::mutate(&mut g, w);
+        if !patched && common::lexer_fix_affected(&m) {
+            skipped += 1; // UB-3..UB-6: needs the patched oracle
+            continue;
+        }
         let path = tmp.join(format!("case{case}.ka"));
         std::fs::write(&path, &m).unwrap();
         let p = path.to_string_lossy().to_string();
         let (toks, err) = lex(syntax, &p, m);
         let req = json!({"cmd":"lex","syntax":syntax,"file":p});
-        if err.as_str().is_some_and(|e| e.starts_with("Diverges")) {
-            assert!(common::oracle_with_timeout(&req, 3).is_none(), "case {case}: Rust says OCaml hangs, but it answered");
-            diverged += 1;
-            continue;
-        }
         let exp = o.call(&req).unwrap_or_else(|e| panic!("case {case}: {e}"));
         assert_eq!(json!(toks), exp["tokens"], "case {case} ({f}): tokens; file kept at {p}");
         assert_eq!(err, exp["lex_error"], "case {case} ({f}): error; file kept at {p}");
         errors += usize::from(!err.is_null());
         std::fs::remove_file(&path).unwrap();
     }
-    eprintln!("syntax {syntax}: {cases} fuzz cases identical ({errors} lexer errors, {diverged} confirmed OCaml hangs)");
+    eprintln!("syntax {syntax}: {cases} fuzz cases, {} identical ({errors} lexer errors), {skipped} skipped (no patched oracle with UB-3)", cases - skipped);
 }

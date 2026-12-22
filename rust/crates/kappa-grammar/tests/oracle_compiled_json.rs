@@ -103,7 +103,7 @@ fn check_model(tag: &str, model: &Json, failures: &mut Vec<String>, stats: &mut 
 }
 
 fn run() {
-    let spawn = || match Oracle::spawn() {
+    let spawn = || match Oracle::spawn_path(common::oracle_bin().0) {
         Ok(o) => Some(o),
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");

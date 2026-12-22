@@ -267,7 +267,7 @@ fn parse_one(env: &mut ParserEnv, id: &str, content: &str) -> One {
                 return One::Caught(b"Stdlib.Parsing.Parse_error".to_vec(), kappa_ds::loc::Loc::dummy())
             }
             Err(ParseFailure::Lex(LexError::Failure(m))) => return failure(&m),
-            Err(ParseFailure::Lex(LexError::Diverges(_)) | ParseFailure::Diverges) => return One::Hang,
+            Err(ParseFailure::Diverges) => return One::Hang,
         }
     }
 }

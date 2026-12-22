@@ -29,6 +29,13 @@ fn ocaml_bin() -> Option<PathBuf> {
         eprintln!("KAPPA_SKIP_ORACLE set: skipped");
         return None;
     }
+    // the patched OCaml oracle when it holds the lexer fix UB-3 (UB-3..UB-6)
+    if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN").map(PathBuf::from) {
+        let has_ub3 = std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-3"));
+        if has_ub3 && d.join("KaSim").exists() {
+            return Some(d);
+        }
+    }
     let b = common::repo_root().join("_build/install/default/bin");
     if b.join("KaSim").exists() {
         Some(b)
@@ -170,11 +177,17 @@ fn kasim_messages_match_ocaml() {
     let mut g = common::SplitMix(0x4D53_4746);
     let mut n_mut = 0;
     let mut n_non_utf8 = 0;
+    let patched = ocaml.join("PATCHES").exists();
+    let mut n_lexfix = 0;
     while n_mut < want {
         let f = small[g.below(small.len())];
         let m = common::mutate(&mut g, &std::fs::read(root.join(f)).unwrap());
         let syntax3 = g.below(2) == 0;
         n_mut += 1;
+        if !patched && common::lexer_fix_affected(&m) {
+            n_lexfix += 1; // UB-3..UB-6: needs the patched oracle
+            continue;
+        }
         n_non_utf8 += usize::from(std::str::from_utf8(&m).is_err());
         cases.push((format!("mutant {n_mut} of {f}"), m, syntax3));
     }
@@ -205,7 +218,7 @@ fn kasim_messages_match_ocaml() {
     });
     let (ok, skipped, fails) = results.into_inner().unwrap();
     eprintln!(
-        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout), {} differ",
+        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout), {n_lexfix} mutants skipped (no patched oracle with UB-3), {} differ",
         cases.len(),
         files.len(),
         fails.len()

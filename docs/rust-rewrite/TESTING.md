@@ -41,7 +41,7 @@ Three switches control this:
 The details are in [KNOWN_DIFFS.md](KNOWN_DIFFS.md).
 
 **Current patched oracle** (2026-12-22):
-`/data/fengs/kappa-hpc/runs/11/patched61/bin`. Its `PATCHES` file lists
+`/data/fengs/kappa-hpc/runs/11/patched-lex/bin`. Its `PATCHES` file lists
 UB-142, UB-148, UB-18, UB-1 and UB-61. UB-8, UB-9 and UB-62 are part of
 these patches.
 

@@ -70,7 +70,7 @@ fn check(o: &mut Oracle, syntax: Syntax, files: &[String], what: &str) -> &'stat
         Err(e) => {
             // an exception escaped the OCaml parser (e.g. Failure from the
             // lexer): the OCaml process state is now stale, respawn
-            *o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+            *o = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
             let msg = e;
             let esc = got.get("escaped").and_then(Value::as_str).unwrap_or_else(|| panic!("{what}: OCaml raised {msg}, Rust gave {got}"));
             assert!(msg.contains(esc), "{what}: OCaml raised {msg}, Rust escaped {esc}");
@@ -86,7 +86,7 @@ fn parse_matches_ocaml_on_corpus() {
     }
     let root = common::repo_root();
     std::env::set_current_dir(&root).unwrap();
-    let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
     let mut stats = std::collections::BTreeMap::new();
     for f in common::corpus() {
         for syntax in [Syntax::V4, Syntax::V3] {
@@ -106,7 +106,7 @@ fn parse_matches_ocaml_on_test_invocations() {
     }
     let root = common::repo_root();
     std::env::set_current_dir(&root).unwrap();
-    let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
     let mut n = 0;
     for readme in common::readmes() {
         let dir = readme.parent().unwrap().to_path_buf();
@@ -142,14 +142,20 @@ fn parse_fuzz_matches_ocaml() {
     let files = common::corpus();
     let tmp = std::env::temp_dir().join(format!("kappa-parsefuzz-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
     let mut g = common::SplitMix(0x9A55);
+    let patched = common::oracle_bin().1;
     let cases: usize = std::env::var("KAPPA_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
     let mut stats = std::collections::BTreeMap::new();
     for case in 0..cases {
         let f = &files[g.below(files.len())];
         let src = std::fs::read(f).unwrap();
         let m = common::mutate(&mut g, &src);
+        if !patched && common::lexer_fix_affected(&m) {
+            // UB-3..UB-6: needs the patched oracle
+            *stats.entry(("any".to_string(), "skipped (no patched oracle with UB-3)")).or_insert(0) += 1;
+            continue;
+        }
         let path = tmp.join(format!("case{case}.ka"));
         std::fs::write(&path, &m).unwrap();
         let p = path.to_string_lossy().to_string();

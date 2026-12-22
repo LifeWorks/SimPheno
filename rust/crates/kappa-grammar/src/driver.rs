@@ -136,7 +136,7 @@ pub(crate) fn other_failure<E: std::fmt::Debug>(f: ParseFailure<E>) -> ParseOutc
     match f {
         ParseFailure::ParseError => ParseOutcome::Escaped("Parse_error".into()),
         ParseFailure::Lex(LexError::Failure(m)) => ParseOutcome::Escaped(m),
-        ParseFailure::Lex(LexError::Diverges(_)) | ParseFailure::Diverges => ParseOutcome::Diverges,
+        ParseFailure::Diverges => ParseOutcome::Diverges,
         other => ParseOutcome::Escaped(format!("BUG {other:?}")),
     }
 }

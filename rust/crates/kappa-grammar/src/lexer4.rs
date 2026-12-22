@@ -6,6 +6,7 @@
 
 use crate::lexbuf::{eol, integer, is_blank, real, span, LexBuf, LexError};
 use crate::tokens4::Token;
+use kappa_ds::loc::{Loc, Pos};
 use ocaml_compat::parse::{float_of_string, int_of_string};
 
 fn is_id_char(c: u8) -> bool {
@@ -224,7 +225,10 @@ pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
             lb.new_line();
             Token::Comment(self::s(&lex[2..2 + n]))
         }
-        R::BlockComment => Token::Comment(self::s(&inline_comment(lb, Vec::new())?)),
+        R::BlockComment => {
+            let start = lb.start_p.clone();
+            Token::Comment(self::s(&inline_comment(lb, start, Vec::new())?))
+        }
         R::Eol => {
             lb.new_line();
             Token::Newline
@@ -233,7 +237,8 @@ pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
         R::Fixed(i) => (FIXED[i].1)(),
         R::Integer => {
             let t = self::s(lex);
-            Token::Int(int_of_string(&t).map_err(|e| LexError::Failure(e.0.into()))?)
+            // UB-4 (fixed): a located syntax error, not an uncaught Failure
+            Token::Int(int_of_string(&t).map_err(|_| syntax_error(lb, format!("{t} is an incorrect integer").as_bytes()))?)
         }
         R::Real => {
             let t = self::s(lex);
@@ -326,11 +331,16 @@ enum C {
     UnterminatedStr,
     Nested,
     SlashNewline,
+    Any,
 }
 
-/// The OCaml `inline_comment acc` rule (after `/*`): returns the comment
-/// text, without the final `*/`.
-fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError> {
+/// The OCaml `inline_comment start acc` rule (after the `/*` starting at
+/// `start`): returns the comment text, without the final `*/`.
+/// UB-3 (fixed): the first rule needs one char (OCaml looped on its empty
+/// match), the string rules accept `""`, and a final catch-all takes any
+/// other char. UB-6 (fixed): end of input raises "Unterminated comment"
+/// located from `start` (OCaml silently ended the comment there).
+fn inline_comment(lb: &mut LexBuf, start: Pos, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError> {
     loop {
         lb.begin();
         let s = lb.rest_owned();
@@ -340,8 +350,9 @@ fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError
                 cands.push((l, r));
             }
         };
-        // ([^'\n' '*' '\"' '/'] *) as x       (may match the empty string)
-        push(Some(span(&s, |c| !matches!(c, b'\n' | b'*' | b'"' | b'/'))), C::Plain);
+        // ([^'\n' '*' '\"' '/'] +) as x
+        let n = span(&s, |c| !matches!(c, b'\n' | b'*' | b'"' | b'/'));
+        push((n > 0).then_some(n), C::Plain);
         // ('/' '/' [^'\r''\n']* as x) eol
         if s.starts_with(b"//") {
             let n = 2 + span(&s[2..], |c| c != b'\r' && c != b'\n');
@@ -355,22 +366,22 @@ fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError
         push(s.starts_with(b"*/").then_some(2), C::End);
         push(s.is_empty().then_some(0), C::Eof);
         push(s.starts_with(b"*\n").then_some(2), C::StarNewline);
-        // (('*' | '/')? '\"' [^'\n' '\"']+ '\"') as x  / unterminated variant
+        // (('*' | '/')? '\"' [^'\n' '\"']* '\"') as x  / unterminated variant
         let q = usize::from(matches!(s.first(), Some(b'*' | b'/')));
         if s.get(q) == Some(&b'"') {
             let n = span(&s[q + 1..], |c| c != b'\n' && c != b'"');
-            if n > 0 {
-                let after = q + 1 + n;
-                push((s.get(after) == Some(&b'"')).then_some(after + 1), C::QuotedStr);
-                push(match s.get(after) {
-                    None => Some(after),
-                    Some(b'\n') => Some(after + 1),
-                    _ => None,
-                }, C::UnterminatedStr);
-            }
+            let after = q + 1 + n;
+            push((s.get(after) == Some(&b'"')).then_some(after + 1), C::QuotedStr);
+            push(match s.get(after) {
+                None => Some(after),
+                Some(b'\n') => Some(after + 1),
+                _ => None,
+            }, C::UnterminatedStr);
         }
         push(s.starts_with(b"/*").then_some(2), C::Nested);
         push(s.starts_with(b"/\n").then_some(2), C::SlashNewline);
+        // _ as c
+        push((!s.is_empty()).then_some(1), C::Any);
 
         let mut best: Option<(usize, C)> = None;
         for c in cands {
@@ -381,17 +392,10 @@ fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError
         let Some((len, rule)) = best else {
             return Err(LexError::Failure("lexing: empty token".into()));
         };
-        // ocamllex treats `eof` as a pseudo-character: at end of input the
-        // `eof` rule beats the empty match of the first rule
-        let (len, rule) = if s.is_empty() { (0, C::Eof) } else { (len, rule) };
-        if len == 0 && rule == C::Plain {
-            // OCaml recurses forever on an empty lexeme here
-            return Err(LexError::Diverges(lb.lexeme_loc()));
-        }
         let lex = s[..len].to_vec();
         lb.advance(len);
         match rule {
-            C::Plain | C::StarOther | C::SlashOther | C::QuotedStr => acc.extend_from_slice(&lex),
+            C::Plain | C::StarOther | C::SlashOther | C::QuotedStr | C::Any => acc.extend_from_slice(&lex),
             C::LineComment => {
                 let n = 2 + span(&lex[2..], |c| c != b'\r' && c != b'\n');
                 lb.new_line();
@@ -401,7 +405,8 @@ fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError
                 lb.new_line();
                 acc.extend_from_slice(&lex);
             }
-            C::End | C::Eof => return Ok(acc),
+            C::End => return Ok(acc),
+            C::Eof => return Err(LexError::Syntax(b"Unterminated comment".to_vec(), Loc::of_pos(&start, &lb.curr_p))),
             C::StarNewline => {
                 lb.new_line();
                 acc.extend_from_slice(b"*\n");
@@ -410,7 +415,7 @@ fn inline_comment(lb: &mut LexBuf, mut acc: Vec<u8>) -> Result<Vec<u8>, LexError
                 return Err(syntax_error(lb, &[b"Unterminated string in comment: ".as_slice(), &lex].concat()));
             }
             C::Nested => {
-                let inner = inline_comment(lb, b"/*".to_vec())?;
+                let inner = inline_comment(lb, lb.start_p.clone(), b"/*".to_vec())?;
                 acc.extend_from_slice(&inner);
                 acc.extend_from_slice(b"*/");
             }

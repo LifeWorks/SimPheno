@@ -49,10 +49,10 @@ Counts: High 4, Medium 20, Low 102, Cosmetic 6, None 1. Columns: severity; tools
 |---|---|---|---|---|---|
 | UB-1 | High | KaSim/agents trajectories (unary-rate rules) | `kappa-ds/val_map.rs ValMap::bal` | M | UB-9; ValMap; fixed in Rust |
 | UB-2 | Low (latent) | none observable (I64 only from hand-crafted JSON) | `kappa-ds/nbr.rs tools_pow64` | S |  |
-| UB-3 | Medium | all syntax-4 readers (KaSim/KaSa/KaDE/agents): hang | `kappa-grammar/lexer4.rs inline_comment` | S | UB-6,UB-5; comment lexing |
-| UB-4 | Low | all syntax-4 readers: error message | `kappa-grammar/lexer4.rs token (integer)` | S | comment lexing |
-| UB-5 | Low | syntax-3 readers: error message | `kappa-grammar/lexer3.rs inline_comment` | S | UB-3,UB-6; comment lexing |
-| UB-6 | Low | all syntax-4 readers: model silently truncated | `kappa-grammar/lexer4.rs inline_comment (Eof)` | S | UB-3; comment lexing |
+| UB-3 | Medium | all syntax-4 readers (KaSim/KaSa/KaDE/agents): hang | `kappa-grammar/lexer4.rs inline_comment` | S | UB-6,UB-5; comment lexing; fixed in Rust |
+| UB-4 | Low | all syntax-4 readers: error message | `kappa-grammar/lexer4.rs token (integer)` | S | comment lexing; fixed in Rust |
+| UB-5 | Low | syntax-3 readers: error message | `kappa-grammar/lexer3.rs inline_comment` | S | UB-3,UB-6; comment lexing; fixed in Rust |
+| UB-6 | Low | all syntax-4 readers: model silently truncated | `kappa-grammar/lexer4.rs inline_comment (Eof)` | S | UB-3; comment lexing; fixed in Rust |
 | UB-7 | Low | syntax-4 readers: error location | `kappa-grammar/parser4.rs site_internal:error` | S |  |
 | UB-8 | Low (latent) | none (latent; KaSa Map_wrapper exposes it, no caller) | `kappa-ds/map.rs Map::union` | S | UB-18; SetMap; fixed in Rust |
 | UB-9 | Low (perf) | KaSim perf (unary-rate rules); draws change on fix | `kappa-ds/val_map.rs ValMap::create` | S | UB-1; ValMap; fixed in Rust |
@@ -212,7 +212,10 @@ per-artifact rules.
 
 **Medium** (grouped by code)
 
-5. Syntax-4/3 lexers: UB-3 with UB-6, UB-5, UB-4 (and UB-7 in the parser).
+5. Syntax-4/3 lexers: UB-3 with UB-6, UB-5, UB-4: fixed in Rust
+   (2026-12-22; one patch UB-3.patch, patched oracle; reach:
+   no corpus file, invalid or hanging inputs only; see the UB-3 entry).
+   UB-7 (parser) still open.
 6. Counters compiler: UB-11 with UB-12. (UB-30: its repro is a UB-18
    case, fixed with UB-18; see the entry.)
 7. `Pattern_compiler.find_implicit_infos`: UB-15.
@@ -287,6 +290,7 @@ known diff).
 
 ## UB-3: KaSim hangs on `/* "" */` in syntax 4 (Medium)
 
+- **Status:** **Fixed in Rust (2026-12-22)**, together with UB-4, UB-5 and UB-6 (one OCaml patch). As proposed below: `lexer4::inline_comment` (rust/crates/kappa-grammar/src/lexer4.rs) takes the start position of its `/*`; first rule `+` (a candidate only when it matches at least one char), both string-in-comment rules accept the empty string, a final catch-all `_` (`C::Any`), and end of input raises the UB-6 error; `LexError::Diverges` is gone (lexbuf.rs; driver.rs and kamoha kfiles.rs no longer match it; the parser's own `ParseFailure::Diverges` stays). Same fix in OCaml: `dev/oracle/known_diffs/UB-3.patch` (klexer4.mll: `inline_comment start acc`, the rules above, the nested case binds the inner comment with `let`; the integer rule of UB-4; kappaLexer.mll: the `inline_comment start` `eof` rule of UB-5). Registry: `UB-3.json` (`"oracle_patch": "UB-3.patch"`, `"rules": []`), `UB-4.json`, `UB-5.json`, `UB-6.json` (`"oracle_patch": ""`, `patch_of` UB-3): strict comparison against the patched oracle (KNOWN_DIFFS.md "Patched lexers"). Current build: /data/fengs/kappa-hpc/runs/11/patched-lex/bin (patched61 set + UB-3; PBS 319338). Tests: `kappa-grammar/tests/ub3_lexer_comments.rs` (4 tests: the UB-3 repros `/* "" */`, `*""`/`/""`, a quote before newline/EOF, unclosed comments ending in `*`/`/`, nested comments unchanged; UB-6 located error incl. nested; UB-5 incl. an open string inside the comment; UB-4 message and location, max_int still lexes); they all fail on the unfixed tree (PBS 319341: `Diverges`, `Ok` of the truncated comment, `Failure("lexing: empty token")`, `Failure("int_of_string")`). The kappa-grammar oracle tests (`oracle_lexer`, `oracle_parse`, `oracle_compile`, `oracle_compiled_json`, `oracle_lkappa_compiler`), `kappa-sim/tests/oracle_printers.rs` and `kasim/tests/messages_fuzz.rs` use the patched `kappa_oracle`/KaSim of `$KNOWN_DIFFS_PATCHED_BIN` when its `PATCHES` lists UB-3 (`common::oracle_bin`); without it they skip the cases `common::lexer_fix_affected` flags (a `/*`, or a digit run of 19 or more). Verified (PBS 319339, 2026-12-22): release build, clippy 0 warnings; Rust vs patched OCaml, strict: `oracle_lexer` corpus 548 files × 2 syntaxes identical, fuzz 2000 + 2000 identical (no more "confirmed OCaml hangs"); `oracle_parse` corpus 1096, 111 test invocations, fuzz 2000 identical. **Reach** (unpatched OCaml): no corpus file (the corpus parts pass unchanged against the unpatched oracle); with the unpatched oracle the fuzz tests skip 333 (syntax 3) / 398 (syntax 4) of 2000 lexer cases and 683 of 2000 parse cases (an upper bound: cases containing `/*` or a long digit run). Full split gate (runs/11/lex/{build,tests,rest}.sh, `KNOWN_DIFFS_PATCHED_BIN` = runs/11/patched-lex/bin, PBS 319339/319342/319340): build ok, clippy 0 warnings, 90 test binaries; tests: 90 binaries exit 0, 209 tests passed, 0 failed (incl. `ub3_lexer_comments` and every lexer-dependent oracle test against the patched oracle, `messages_fuzz` against the patched KaSim); rest: integration 159 OK, with Rust tools 264 OK, kasa cli 117 OK, kade_compare integration SAME 67, cli SAME 112, fuzz SAME 2440 KNOWN(UB-142) 47 DIFF 0, kasa agent SAME 2010, lockstep 57/57 OK (reference runs/11/ub1/lockstep-ocaml-patched: KaSim unchanged), kamoha 3835 SAME, agents cli 82/82, agent stack all OK (direct 453/453, switchman 39/39, kappy OK, malformed 540/540, astfuzz 2000/2000 ×2), switchman 1494 SAME + 5 SAME(timeout), no stray files. Not done: reach on fuzz measured as unpatched vs patched OCaml (only the skip counts above); UB-7 (parser) not part of this fix. Scripts and outputs: /data/fengs/kappa-hpc/runs/11/lex/.
 - **Severity:** Medium — infinite loop (no output, no stack overflow) on a comment content that is otherwise harmless (unchanged).
 - **Affects:** every syntax-4 reader: KaSim (default syntax), KaSa, KaDE, KaSimAgent/KaSaAgent/KaMoHa parse requests.
 - **OCaml:** `core/grammar/klexer4.mll` lines 158–177 (rule `inline_comment`; the empty-matching first case is line 159, string rules lines 168–174); entered from `token` on `/*` (line 36).
@@ -298,6 +302,7 @@ known diff).
 
 ## UB-4: integer literal ≥ 2^62 crashes syntax 4 (Low)
 
+- **Status:** **Fixed in Rust (2026-12-22)**, with UB-3 (same OCaml patch `UB-3.patch`; see the UB-3 entry for tests and verification). The integer case of `lexer4::token` raises the located `Syntax_Error` "`<n>` is an incorrect integer" (syntax 3's "a incorrect" left unchanged). Test: `ub4_out_of_range_integer_is_a_located_error_in_syntax_4`.
 - **Severity:** Low — uncaught exception without location on an out-of-range literal (unchanged).
 - **Affects:** all syntax-4 readers (KaSim, KaSa, KaDE, agents): error text/exit path only.
 - **OCaml:** `core/grammar/klexer4.mll` line 68 (`token`): `| integer as n { INT (int_of_string n) }`. Syntax 3 handles it in `core/grammar/kappaLexer.mll` lines 115–119 (`"... is a incorrect integer"` with a location).
@@ -308,6 +313,7 @@ known diff).
 
 ## UB-5: unterminated `/*` crashes syntax 3 (Low)
 
+- **Status:** **Fixed in Rust (2026-12-22)**, with UB-3 (same OCaml patch `UB-3.patch`; see the UB-3 entry). `lexer3::inline_comment` takes the start of its `/*` (nested comments their own) and raises "Unterminated comment" from there to the end of input; a string left open inside the comment (`read_label` stops at EOF) reaches the same error. Test: `ub5_unterminated_comment_is_a_located_error_in_syntax_3`.
 - **Severity:** Low — uncaught `Failure` instead of a located syntax error, invalid input only (unchanged).
 - **Affects:** syntax-3 readers (`KaSim -syntax 3`, KaSa/KaDE with syntax 3): error message/exit path.
 - **OCaml:** `core/grammar/kappaLexer.mll` lines 187–194 (rule `inline_comment`, no `eof` case); entered from `token` on `/*` (line 114). Only `Syntax_Error` is caught by `KappaLexer.compile` (line 196 on).
@@ -318,6 +324,7 @@ known diff).
 
 ## UB-6: unterminated `/*` swallows the rest of a syntax-4 file (Low)
 
+- **Status:** **Fixed in Rust (2026-12-22)**, with UB-3 (same rule, same OCaml patch `UB-3.patch`; see the UB-3 entry). End of input inside a comment raises "Unterminated comment" located from the innermost unclosed `/*` to the end of input (the strict alternative, not the warning). Test: `ub6_unterminated_comment_is_a_located_error_in_syntax_4`.
 - **Severity:** Low — invalid input silently accepted (everything after `/*` ignored, model still runs) (unchanged; borderline Medium since the run silently uses a truncated model).
 - **Affects:** all syntax-4 readers (KaSim, KaSa, KaDE, agents): the model that is simulated/analysed.
 - **OCaml:** `core/grammar/klexer4.mll` line 166 (`inline_comment`): `| eof { String.concat "" (List.rev acc) }`; entered from `token` line 36 and the nested case lines 175–176.

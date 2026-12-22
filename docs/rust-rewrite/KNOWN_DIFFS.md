@@ -10,7 +10,9 @@ ValMap) are trajectory-changing: strict comparison against the patched
 OCaml KaSim ("Patched KaSim oracle" below). UB-61 with UB-62 (Dag story
 table; fixed in Rust 2026-12-22) change the stories KaStor finds: strict
 comparison against the patched OCaml KaStor ("Patched KaStor oracle"
-below).
+below). UB-3 with UB-4, UB-5, UB-6 (syntax-4/3 lexers; fixed in Rust
+2026-12-22): strict comparison against the patched lexers
+("Patched lexers" below).
 
 ## Problem
 
@@ -200,14 +202,16 @@ for the story table, UB-61/UB-62), `OUT/bin/PATCHES`, and `OUT/bin/only/UB-n/KaD
 UBs with a kade_compare hook, from the copy `OUT/src` (dune builds there
 incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
-UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62), 2026-12-22):
-`/data/fengs/kappa-hpc/runs/11/patched61/bin`; gates export
-`KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched61/bin`
-(older builds: `runs/11/patched1/bin` has everything but UB-61/UB-62 and no
-`oracle_causal`, `runs/11/patched18/bin` has UB-142 + UB-148 + UB-18, and
+UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62) + UB-3 (with UB-4, UB-5,
+UB-6), 2026-12-22): `/data/fengs/kappa-hpc/runs/11/patched-lex/bin`; gates
+export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-lex/bin`
+(older builds: `runs/11/patched-lex/bin` has everything but the lexer fix,
+`runs/11/patched1/bin` has everything but UB-61/UB-62 and the lexer fix
+and no `oracle_causal`, `runs/11/patched18/bin` has UB-142 + UB-148 + UB-18, and
 `runs/11/patched/bin` has KaDE only; with them the cases of the later fixes
 are DIFF). An entry whose OCaml change is part of another entry's patch
-(UB-9 in UB-1.patch, UB-62 in UB-61.patch) has `"oracle_patch": ""`, so
+(UB-9 in UB-1.patch, UB-62 in UB-61.patch, UB-4/UB-5/UB-6 in UB-3.patch)
+has `"oracle_patch": ""`, so
 that the patch is applied once.
 Rebuild it whenever an entry with an `oracle_patch` is added or the oracle
 sources change. The default directory of the KaDE hooks (no env) is
@@ -298,6 +302,38 @@ its `PATCHES`).
   (reads `_build/install/default/bin/KaStor` directly).
 - KaSim's lockstep traces do not depend on the story table: the lockstep
   reference stays /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
+
+### Patched lexers (UB-3/UB-4/UB-5/UB-6)
+
+UB-3 (a comment on which the syntax-4 lexer looped forever), UB-6
+(unterminated `/*` silently accepted in syntax 4), UB-5 (unterminated `/*`:
+uncaught `Failure` in syntax 3) and UB-4 (out-of-range integer: uncaught
+`Failure` in syntax 4) change the lexers' answer on invalid or hanging
+inputs only (no corpus file is affected). One patch, `UB-3.patch`
+(klexer4.mll, kappaLexer.mll); `UB-3.json` has `"oracle_patch":
+"UB-3.patch"`, `UB-4.json`, `UB-5.json`, `UB-6.json` have `"oracle_patch":
+""` (`patch_of` UB-3); no per-artifact rules: every reader is compared
+**strictly against the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-3
+in its `PATCHES`).
+
+- `kappa-grammar/tests/common/mod.rs` `oracle_bin()`: the patched
+  `kappa_oracle` when `PATCHES` lists UB-3, else the repository's one; used
+  by `oracle_lexer`, `oracle_parse`, `oracle_compile`,
+  `oracle_compiled_json`, `oracle_lkappa_compiler` and
+  `kappa-sim/tests/oracle_printers.rs`. `kasim/tests/messages_fuzz.rs`
+  takes the OCaml KaSim (and its tools) from `$KNOWN_DIFFS_PATCHED_BIN` on
+  the same condition.
+- Without the patched oracle these tests skip the fuzz cases
+  `lexer_fix_affected` flags (the input contains `/*` or a run of 19 or
+  more digits; the unpatched OCaml may hang on them), and say how many.
+- The comparison scripts that take the patched simulation tools
+  (`patched_bin.sh`: KaSim, KaStor, KaSimAgent, KaMoHa, KappaSwitchman) see
+  the fix through them; KaSa, KaDE and KaSaAgent stay unpatched there
+  (`kasa_cli_compare.sh`, `kade_compare.py`, `kasa_agent_compare.sh`), which
+  is fine as long as their inputs do not reach the lexer fix (true for the
+  gate inputs of 2026-12-22, see UPSTREAM_BUGS.md UB-3).
+- KaSim trajectories are unchanged: the lockstep reference stays
+  /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
 
 ## Workflow for one fix
 

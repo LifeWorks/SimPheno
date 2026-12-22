@@ -23,9 +23,6 @@ pub enum LexError {
     /// literal that does not fit in 63 bits, or ocamllex's
     /// "lexing: empty token"): KaSim dies with this exception.
     Failure(String),
-    /// the OCaml lexer would loop forever here (an ocamllex rule matching the
-    /// empty string, e.g. `/* "" */`); KaSim hangs. Reported instead.
-    Diverges(Loc),
 }
 
 impl LexBuf {

@@ -164,7 +164,7 @@ struct Checker {
 
 impl Checker {
     fn new() -> Checker {
-        Checker { oracle: Oracle::spawn().unwrap_or_else(|e| panic!("{e}")), stats: BTreeMap::new() }
+        Checker { oracle: Oracle::spawn_path(gcommon::oracle_bin().0).unwrap_or_else(|e| panic!("{e}")), stats: BTreeMap::new() }
     }
 
     fn bump(&mut self, k: String) {
@@ -207,7 +207,7 @@ impl Checker {
         assert_eq!(ek, gk, "{what}: keys");
         let ok = !ek.contains(&"error");
         if !ok {
-            self.oracle = Oracle::spawn().unwrap();
+            self.oracle = Oracle::spawn_path(gcommon::oracle_bin().0).unwrap();
         }
         let errs = exp
             .iter()
@@ -298,7 +298,10 @@ fn printers_match_ocaml_on_fuzz() {
                     .collect()
             };
             let with_graph = key_lines(&src) == key_lines(&m);
-            if parse_files_compil(syntax, std::slice::from_ref(&p)).is_ok()
+            // UB-3..UB-6: mutants the unpatched lexers handle differently
+            // need the patched oracle
+            if (gcommon::oracle_bin().1 || !gcommon::lexer_fix_affected(&m))
+                && parse_files_compil(syntax, std::slice::from_ref(&p)).is_ok()
                 && c.check(std::slice::from_ref(&p), syntax, debug, with_graph, &format!("case {tried} from {f} ({syntax:?}), at {p}"))
                     == Some(true)
             {

@@ -105,7 +105,7 @@ pub fn mutate(g: &mut SplitMix, src: &[u8]) -> Vec<u8> {
 pub fn oracle_with_timeout(req: &serde_json::Value, secs: u64) -> Option<serde_json::Value> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let mut child = Command::new(oracle_client::oracle_path())
+    let mut child = Command::new(oracle_bin().0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -143,4 +143,39 @@ pub fn readmes() -> Vec<PathBuf> {
     }
     v.sort();
     v
+}
+
+/// The `kappa_oracle` these tests compare with: the patched one of
+/// `$KNOWN_DIFFS_PATCHED_BIN` when it holds the lexer fix UB-3 (with UB-4,
+/// UB-5, UB-6: dev/oracle/known_diffs/UB-3.patch), else the unpatched one
+/// (then [`lexer_fix_affected`] cases are skipped).
+pub fn oracle_bin() -> (PathBuf, bool) {
+    if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN") {
+        let d = PathBuf::from(d);
+        let has_ub3 = std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-3"));
+        if has_ub3 && d.join("kappa_oracle").exists() {
+            return (d.join("kappa_oracle"), true);
+        }
+    }
+    (oracle_client::oracle_path(), false)
+}
+
+/// Spawn [`oracle_bin`].
+pub fn oracle() -> oracle_client::Oracle {
+    oracle_client::Oracle::spawn_path(oracle_bin().0).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// True when the unpatched OCaml lexers may answer differently from the
+/// fixed ones (or hang): an inline comment `/*` (UB-3, UB-5, UB-6) or an
+/// integer literal of 19 digits or more (UB-4). Only such cases are
+/// skipped when the patched oracle is not available.
+pub fn lexer_fix_affected(src: &[u8]) -> bool {
+    let mut run = 0;
+    for &c in src {
+        run = if c.is_ascii_digit() { run + 1 } else { 0 };
+        if run >= 19 {
+            return true;
+        }
+    }
+    src.windows(2).any(|w| w == b"/*")
 }

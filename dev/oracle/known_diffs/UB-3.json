@@ -1,0 +1,22 @@
+{
+  "ub": "UB-3",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Syntax-4 lexer (klexer4.mll inline_comment): the first rule matched the empty string and re-entered itself, so a comment holding \"\", a '\"' before a newline or end of input, '*\"\"'/'/\"\"', or an unclosed comment ending in '*' or '/' made every syntax-4 reader loop forever. Fixed with UB-4, UB-5 and UB-6 in one patch (UB-3.patch, klexer4.mll + kappaLexer.mll): first rule '+', both string-in-comment rules accept the empty string, final catch-all '_'. Inputs on which OCaml hung now lex (or end in a located syntax error); no change on inputs that terminated. Compared strictly against the patched oracle $KNOWN_DIFFS_PATCHED_BIN (its kappa_oracle is used by kappa-grammar/tests/oracle_lexer.rs and oracle_parse.rs).",
+  "oracle_patch": "UB-3.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSa",
+      "KaDE",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

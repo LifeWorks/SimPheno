@@ -7,6 +7,7 @@
 
 use crate::lexbuf::{eol, integer, is_blank, is_digit, span, LexBuf, LexError};
 use crate::tokens3::Token;
+use kappa_ds::loc::{Loc, Pos};
 use ocaml_compat::parse::{float_of_string, int_of_string};
 
 fn is_id_tail(c: u8) -> bool {
@@ -281,7 +282,8 @@ pub fn token(lb: &mut LexBuf) -> Result<Token, LexError> {
                 None => continue,
             },
             R::BlockComment => {
-                inline_comment(lb)?;
+                let start = lb.start_p.clone();
+                inline_comment(lb, start)?;
                 continue;
             }
             R::Integer => match int_of_string(&st(&lex)) {
@@ -374,14 +376,16 @@ fn comment(lb: &mut LexBuf) -> Result<Option<Token>, LexError> {
     }
 }
 
-/// The `inline_comment` rule (after `/*`), nested comments included. It has
-/// no `eof` case: an unterminated comment makes ocamllex fail.
-fn inline_comment(lb: &mut LexBuf) -> Result<(), LexError> {
+/// The `inline_comment start` rule (after the `/*` starting at `start`),
+/// nested comments included. UB-5 (fixed): end of input raises
+/// "Unterminated comment" located from `start` (OCaml had no `eof` case and
+/// failed with "lexing: empty token").
+fn inline_comment(lb: &mut LexBuf, start: Pos) -> Result<(), LexError> {
     loop {
         lb.begin();
         let s = lb.rest_owned();
         if s.is_empty() {
-            return Err(LexError::Failure("lexing: empty token".into()));
+            return Err(LexError::Syntax(b"Unterminated comment".to_vec(), Loc::of_pos(&start, &lb.curr_p)));
         }
         let mut c: Vec<(usize, u8)> = Vec::new();
         if let Some(n) = eol(&s) {
@@ -407,7 +411,7 @@ fn inline_comment(lb: &mut LexBuf) -> Result<(), LexError> {
             2 => {
                 read_label(lb, b'"')?;
             }
-            3 => inline_comment(lb)?,
+            3 => inline_comment(lb, lb.start_p.clone())?,
             _ => {}
         }
     }

@@ -95,11 +95,11 @@ struct Checker {
 
 impl Checker {
     fn new() -> Checker {
-        Checker { oracle: Oracle::spawn().unwrap_or_else(|e| panic!("{e}")), stats: BTreeMap::new() }
+        Checker { oracle: Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}")), stats: BTreeMap::new() }
     }
 
     fn respawn(&mut self) {
-        self.oracle = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+        self.oracle = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
     }
 
     fn bump(&mut self, k: String) {
@@ -322,6 +322,7 @@ fn compile_fuzz_matches_ocaml() {
         std::fs::create_dir_all(&tmp).unwrap();
         let mut c = Checker::new();
         let mut g = common::SplitMix(0xC0F1);
+        let patched = common::oracle_bin().1;
         let want: usize = std::env::var("KAPPA_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
         let (mut kept, mut tried) = (0, 0);
         while kept < want {
@@ -344,8 +345,10 @@ fn compile_fuzz_matches_ocaml() {
                 }
                 _ => {}
             }
-            // only mutants that go through every stage count
-            if parse_files_compil(syntax, std::slice::from_ref(&p)).is_ok() {
+            // only mutants that go through every stage count (UB-3..UB-6:
+            // mutants the unpatched lexers handle differently need the
+            // patched oracle)
+            if (patched || !common::lexer_fix_affected(&m)) && parse_files_compil(syntax, std::slice::from_ref(&p)).is_ok() {
                 let tag = c.check(std::slice::from_ref(&p), &opts, &format!("case {tried} from {f} ({syntax:?}), at {p}"));
                 if tag.is_some_and(|t| t == "ok (model_batch)") {
                     kept += 1;

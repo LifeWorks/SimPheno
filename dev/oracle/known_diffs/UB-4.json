@@ -1,0 +1,23 @@
+{
+  "ub": "UB-4",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Syntax-4 lexer: an integer literal that does not fit in 63 bits escaped as an uncaught Failure(\"int_of_string\") without location; now the located syntax error \"<n> is an incorrect integer\" (syntax 3 says \"is a incorrect integer\", unchanged). Its OCaml change is part of UB-3.patch; comparison strict against $KNOWN_DIFFS_PATCHED_BIN.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSa",
+      "KaDE",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-3"
+  },
+  "rules": []
+}
