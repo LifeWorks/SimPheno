@@ -1,7 +1,7 @@
 # Known differences: accepting the effect of fixed upstream bugs in the oracle gates
 
 Status: mechanism implemented (`dev/oracle/known_diffs.py`); registry:
-UB-142 (KaDE, hook on a patched OCaml KaDE; fixed in Rust, uncommitted).
+UB-142 (KaDE, hook on a patched OCaml KaDE; fixed in Rust, 7c8b2aa5a).
 
 ## Problem
 
