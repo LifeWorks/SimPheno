@@ -2,18 +2,18 @@
 //! carrying integer weights, with weighted random pick by `Int64`.
 //!
 //! Exact-port notes (all observable through `random`):
-//! * `create` sets the height to `1 + min(hl, hr)` (sic, **min** not max), so
-//!   rebalancing does not follow textbook AVL; the shapes are reproduced.
+//! * `create` sets the height to `1 + max(hl, hr)` (UB-9 fixed in Rust and in
+//!   the patched OCaml oracle; upstream OCaml uses **min**, so trees
+//!   degenerate).
 //! * `find_acc` searches left subtree, then right subtree, then the node
 //!   (post-order over cumulative weights).
 //! * `add` on an existing key keeps the old height and subtrees.
 //! * weights are OCaml `int` converted with `Int64.of_int`; sums use
 //!   wrapping `Int64` arithmetic.
-//! * **upstream bug**: the double rotations of `bal` move weight from the
-//!   promoted key to the demoted one (see the test
-//!   `ocaml_double_rotation_weight_drift_is_reproduced`). Reproduced on
-//!   purpose; a corrected variant belongs behind an explicit non-bit-exact
-//!   option (PLAN.md §11).
+//! * UB-1 fixed (in Rust and in the patched OCaml oracle,
+//!   dev/oracle/known_diffs/UB-1.patch): upstream OCaml's double rotations
+//!   of `bal` moved weight from the promoted key to the demoted one; here
+//!   every rotated node is rebuilt from its own weight (`node`).
 
 use ocaml_compat::random::{RandomError, State};
 use crate::src_rc::SRc;
@@ -98,8 +98,16 @@ impl ValMap {
     }
 
     fn create(l: ValMap, key: i64, acc: i64, r: ValMap) -> Self {
-        let h = 1 + l.height().min(r.height()); // sic: min
+        let h = 1 + l.height().max(r.height()); // UB-9 fixed: OCaml had min
         Self::mk(l, key, r, h, acc)
+    }
+
+    /// `node l k w r = create l k (accval l + w + accval r) r`: a node built
+    /// from its own weight (UB-1 fix: accumulators are never derived by
+    /// subtraction).
+    fn node(l: ValMap, key: i64, w: i64, r: ValMap) -> Self {
+        let acc = add64(add64(l.accval(), w), r.accval());
+        Self::create(l, key, acc, r)
     }
 
     fn bal(l: ValMap, x: i64, w: i64, r: ValMap) -> Self {
@@ -107,56 +115,42 @@ impl ValMap {
         let hr = r.height();
         if hl > hr + 2 {
             if let Some(ln) = &l.0 {
-                let (ll, lv, lr, acc_l) = (&ln.left, ln.key, &ln.right, ln.acc);
-                let acc_r = r.accval();
+                let (ll, lv, lr) = (&ln.left, ln.key, &ln.right);
+                let wl = l.weight();
                 if ll.height() >= lr.height() {
-                    return Self::create(
-                        ll.clone(),
-                        lv,
-                        add64(add64(acc_l, w), acc_r),
-                        Self::create(lr.clone(), x, add64(add64(w, lr.accval()), acc_r), r),
-                    );
+                    return Self::node(ll.clone(), lv, wl, Self::node(lr.clone(), x, w, r));
                 } else if let Some(lrn) = &lr.0 {
-                    let acc_lrr = lrn.right.accval();
-                    return Self::create(
-                        Self::create(ll.clone(), lv, sub64(acc_l, acc_lrr), lrn.left.clone()),
+                    let wlr = lr.weight();
+                    return Self::node(
+                        Self::node(ll.clone(), lv, wl, lrn.left.clone()),
                         lrn.key,
-                        add64(add64(acc_l, w), acc_r),
-                        Self::create(lrn.right.clone(), x, add64(add64(acc_lrr, w), acc_r), r),
+                        wlr,
+                        Self::node(lrn.right.clone(), x, w, r),
                     );
                 }
             }
             debug_assert!(false, "Val_map.bal (left)");
-            let acc = add64(add64(l.accval(), w), r.accval());
-            Self::create(l, x, acc, r)
+            Self::node(l, x, w, r)
         } else if hr > hl + 2 {
             if let Some(rn) = &r.0 {
-                let (rl, rv, rr, acc_r) = (&rn.left, rn.key, &rn.right, rn.acc);
-                let acc_l = l.accval();
+                let (rl, rv, rr) = (&rn.left, rn.key, &rn.right);
+                let wr = r.weight();
                 if rr.height() >= rl.height() {
-                    let racc = rl.accval();
-                    return Self::create(
-                        Self::create(l, x, add64(add64(acc_l, w), racc), rl.clone()),
-                        rv,
-                        add64(add64(acc_l, w), acc_r),
-                        rr.clone(),
-                    );
+                    return Self::node(Self::node(l, x, w, rl.clone()), rv, wr, rr.clone());
                 } else if let Some(rln) = &rl.0 {
-                    let acc_rll = rln.left.accval();
-                    return Self::create(
-                        Self::create(l, x, add64(add64(acc_l, w), acc_rll), rln.left.clone()),
+                    let wrl = rl.weight();
+                    return Self::node(
+                        Self::node(l, x, w, rln.left.clone()),
                         rln.key,
-                        add64(add64(acc_l, w), acc_r),
-                        Self::create(rln.right.clone(), rv, sub64(acc_r, acc_rll), rr.clone()),
+                        wrl,
+                        Self::node(rln.right.clone(), rv, wr, rr.clone()),
                     );
                 }
             }
             debug_assert!(false, "Val_map.bal (right)");
-            let acc = add64(add64(l.accval(), w), r.accval());
-            Self::create(l, x, acc, r)
+            Self::node(l, x, w, r)
         } else {
-            let acc = add64(add64(l.accval(), w), r.accval());
-            Self::create(l, x, acc, r)
+            Self::node(l, x, w, r)
         }
     }
 
@@ -308,23 +302,80 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// Upstream OCaml bug, reproduced on purpose (bit-exact mode): the double
-    /// rotations in `bal` compute `acc_l - acc_lrr` (resp. `acc_r - acc_rll`)
-    /// for the demoted node, which still includes the promoted node's own
-    /// weight. Weight thus moves between keys. Totals stay right until a key
-    /// with a corrupted weight is removed. This exact sequence was found by
-    /// shrinking against the oracle; OCaml gives the same `bindings`.
+    /// Every node: `acc = accval l + weight + accval r` (by construction of
+    /// `weight`), `weight >= 0`, and the height is the AVL height.
+    fn check(m: &ValMap) -> i64 {
+        match &m.0 {
+            None => 0,
+            Some(n) => {
+                let hl = check(&n.left);
+                let hr = check(&n.right);
+                assert!(m.weight() >= 0, "negative weight at key {}", n.key);
+                assert_eq!(n.height, 1 + hl.max(hr), "height at key {}", n.key);
+                n.height
+            }
+        }
+    }
+
+    /// UB-1 regression (repro of the entry): upstream OCaml's double rotations
+    /// stored `acc_l - acc_lrr` (resp. `acc_r - acc_rll`) for the demoted
+    /// node, leaving key 22 with weight 0 and key 40 with 110.
     #[test]
-    fn ocaml_double_rotation_weight_drift_is_reproduced() {
+    fn ub1_double_rotation_keeps_weights() {
         let seq = [(8, 10), (40, 10), (46, 100), (22, 100), (13, 1), (9, 1), (30, 100), (50, 10), (26, 100), (37, 10), (16, 1), (42, 10)];
         let m = seq.iter().fold(ValMap::empty(), |m, (k, w)| m.add(*k, *w));
         let b: BTreeMap<i64, i64> = m.bindings().into_iter().collect();
-        assert_eq!(b[&22], 0, "OCaml stores 0 instead of 100");
-        assert_eq!(b[&40], 110, "OCaml stores 110 instead of 10");
+        assert_eq!(b[&22], 100);
+        assert_eq!(b[&40], 10);
+        assert_eq!(b, seq.iter().copied().collect::<BTreeMap<i64, i64>>());
         assert_eq!(m.total(), seq.iter().map(|(_, w)| w).sum::<i64>());
-        // only additions, no rotation: weights stay exact
-        let m2 = [(1, 5), (2, 7)].iter().fold(ValMap::empty(), |m, (k, w)| m.add(*k, *w));
-        assert_eq!(m2.bindings(), vec![(1, 5), (2, 7)]);
+        check(&m);
+    }
+
+    /// UB-1 property: random add/update/remove sequences keep every binding's
+    /// weight equal to a reference map, all weights >= 0 and the total right.
+    #[test]
+    fn ub1_random_ops_match_reference() {
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for _round in 0..200 {
+            let mut m = ValMap::empty();
+            let mut r: BTreeMap<i64, i64> = BTreeMap::new();
+            for _ in 0..300 {
+                let k = next(64) as i64;
+                if next(4) == 0 {
+                    m = m.remove(k);
+                    r.remove(&k);
+                } else {
+                    let w = next(1000) as i64;
+                    m = m.add(k, w);
+                    r.insert(k, w);
+                }
+                assert_eq!(m.bindings().into_iter().collect::<BTreeMap<_, _>>(), r);
+                assert_eq!(m.total(), r.values().sum::<i64>());
+                check(&m);
+            }
+        }
+    }
+
+    /// UB-9 regression: in-order insertion gives a logarithmic tree (upstream
+    /// OCaml's `min` height gave a chain of depth n).
+    #[test]
+    fn ub9_sorted_insertion_height_is_logarithmic() {
+        let m = (1..=10_000).fold(ValMap::empty(), |m, k| m.add(k, 1));
+        let h = m.height();
+        assert!(h <= 2 * 14 + 2, "height {h}");
+        assert_eq!(m.total(), 10_000);
+        check(&m);
+        let m = (1..=10_000).rev().fold(m, |m, k| if k % 2 == 0 { m.remove(k) } else { m });
+        assert!(m.height() <= 2 * 13 + 2, "height {}", m.height());
+        assert_eq!(m.total(), 5_000);
+        check(&m);
     }
 
     #[test]

@@ -81,6 +81,12 @@ impl Oracle {
         Self::spawn_at(named_oracle_path(name))
     }
 
+    /// An oracle executable at an explicit path (e.g. the patched
+    /// `kappa_oracle` of `$KNOWN_DIFFS_PATCHED_BIN`).
+    pub fn spawn_path(path: PathBuf) -> Result<Oracle, OracleError> {
+        Self::spawn_at(path)
+    }
+
     fn spawn_at(path: PathBuf) -> Result<Oracle, OracleError> {
         if !path.exists() {
             return Err(OracleError::NotFound(path));

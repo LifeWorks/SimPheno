@@ -19,8 +19,8 @@
 //!   matchings are then counted instead (a unary activity adjusted to 0 is
 //!   not cached, so 0 is always accepted for a unary rule). The ccs cached
 //!   in `nb_rectangular_instances_by_cc` are compared to the recount (keys
-//!   only: the cached weights drift, UB-1). A unary activity equal to the
-//!   unary rate × the drifted cached total (UB-1) is accepted.
+//!   and weights; UB-1, the weight drift of upstream OCaml's `ValMap`, is
+//!   fixed).
 
 use crate::rule_interpreter::Graph;
 use crate::state_interpreter::Sim;
@@ -240,13 +240,10 @@ fn check_graph(sim: &Sim) -> Result<(), Mismatch> {
                 }
             }
             let total: i64 = by_cc.iter().map(|(_, n)| n).sum();
-            // keys only: the cached weights may drift (UB-1)
-            let cached: Vec<i64> = g
-                .nb_rectangular_instances_by_cc
-                .get(&i)
-                .map_or_else(Vec::new, |m| m.bindings().into_iter().map(|(c, _)| c).collect());
-            let fresh_ccs: Vec<i64> = by_cc.iter().filter(|(_, n)| *n > 0).map(|(c, _)| *c).collect();
-            if cached != fresh_ccs {
+            let cached: Vec<(i64, i64)> =
+                g.nb_rectangular_instances_by_cc.get(&i).map_or_else(Vec::new, |m| m.bindings());
+            let fresh: Vec<(i64, i64)> = by_cc.iter().filter(|(_, n)| *n > 0).copied().collect();
+            if cached != fresh {
                 return fail(format!("unary instances of rule {i} by cc: cached {cached:?}, recomputed {by_cc:?}"));
             }
             if !stale(i) {
@@ -269,11 +266,7 @@ fn check_graph(sim: &Sim) -> Result<(), Mismatch> {
                 };
                 let stored = activities.find(2 * i as i64 + 1).map_err(crate::rule_interpreter::tree_err)?;
                 let same = |a: f64, b: f64| a.to_bits() == b.to_bits() || a == b;
-                // UB-1: the activity uses the cached `ValMap` total, which
-                // drifts once a key with a drifted weight is removed
-                let drifted = g.nb_rectangular_instances_by_cc.get(&i).map(|m| m.total()).unwrap_or(0);
-                let with_drift = r.map_or(f64::INFINITY, |r| r * drifted as f64);
-                if !same(stored, expected) && !same(stored, adjusted) && !same(stored, with_drift) {
+                if !same(stored, expected) && !same(stored, adjusted) {
                     return fail(format!("unary activity of rule {i}: stored {stored}, recomputed {expected}"));
                 }
             }

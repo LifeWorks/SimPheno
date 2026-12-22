@@ -1,6 +1,12 @@
 //! Layer 2: `ValMap`, `IntCollection` and `List_util.random` vs OCaml. These
 //! are the remaining random-choice structures of the simulator (D4-D6);
 //! results, tree shapes (ValMap) and the final RNG state must all match.
+//!
+//! `ValMap` has UB-1 and UB-9 fixed (every operation changes the tree shape
+//! or the weights), so it is compared with the patched oracle
+//! `$KNOWN_DIFFS_PATCHED_BIN/kappa_oracle` (dev/oracle/known_diffs/
+//! build_patched.sh, with UB-1.patch); without it, the same operations are
+//! checked against a reference map (bindings, total, drawn keys).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -11,6 +17,8 @@ use ocaml_compat::lockstep::rng_fingerprint;
 use ocaml_compat::random::State;
 use oracle_client::{skip_requested, Oracle};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 struct SplitMix(u64);
 impl SplitMix {
@@ -35,7 +43,17 @@ fn valmap_matches_ocaml() {
     if skip_requested() {
         return;
     }
-    let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+    // the patched oracle (UB-1, UB-9), when there is one
+    let patched = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
+        .map(|p| PathBuf::from(p).join("kappa_oracle"))
+        .filter(|p| p.exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"));
+    let mut o = match &patched {
+        Some(p) => Some(Oracle::spawn_path(p.clone()).unwrap_or_else(|e| panic!("{e}"))),
+        None => {
+            eprintln!("no patched kappa_oracle (KNOWN_DIFFS_PATCHED_BIN): ValMap checked against a reference map only");
+            None
+        }
+    };
     let mut g = SplitMix(0x7A1);
     for case in 0..300u64 {
         let range = [6u64, 40, 300, 10_000][(case % 4) as usize];
@@ -61,15 +79,24 @@ fn valmap_matches_ocaml() {
             })
             .collect();
         let seed = [case as i64];
-        let exp = o.call(&json!({"cmd":"valmap","seed":seed,"ops":ops})).unwrap_or_else(|e| panic!("{e}"));
-        let exp_res = exp["results"].as_array().unwrap_or_else(|| panic!("oracle: {exp}"));
+        let exp = o.as_mut().map(|o| o.call(&json!({"cmd":"valmap","seed":seed,"ops":ops})).unwrap_or_else(|e| panic!("{e}")));
+        let exp_res = exp.as_ref().map(|exp| exp["results"].as_array().unwrap_or_else(|| panic!("oracle: {exp}")).clone());
         let mut rs = State::make(&seed);
         let mut m = ValMap::empty();
+        let mut reference: BTreeMap<i64, i64> = BTreeMap::new();
         for (i, op) in ops.iter().enumerate() {
             let a = op.as_array().unwrap();
             let got = match a[0].as_str().unwrap() {
-                "add" => { m = m.add(a[1].as_i64().unwrap(), a[2].as_i64().unwrap()); Value::Null }
-                "remove" => { m = m.remove(a[1].as_i64().unwrap()); Value::Null }
+                "add" => {
+                    m = m.add(a[1].as_i64().unwrap(), a[2].as_i64().unwrap());
+                    reference.insert(a[1].as_i64().unwrap(), a[2].as_i64().unwrap());
+                    Value::Null
+                }
+                "remove" => {
+                    m = m.remove(a[1].as_i64().unwrap());
+                    reference.remove(&a[1].as_i64().unwrap());
+                    Value::Null
+                }
                 "mem" => json!(m.mem(a[1].as_i64().unwrap())),
                 "total" => json!(m.total().to_string()),
                 "shape" => valmap_shape(&m),
@@ -80,10 +107,22 @@ fn valmap_matches_ocaml() {
                 },
                 _ => unreachable!(),
             };
-            assert_eq!(got, exp_res[i], "case {case}, op #{i} {op}");
+            match &exp_res {
+                Some(exp_res) => assert_eq!(got, exp_res[i], "case {case}, op #{i} {op}"),
+                None => {
+                    // reference semantics (UB-1 fixed): exact weights
+                    assert_eq!(m.bindings(), reference.iter().map(|(k, w)| (*k, *w)).collect::<Vec<_>>(), "case {case}, op #{i}");
+                    let total = reference.values().fold(0i64, |a, w| a.wrapping_add(*w));
+                    assert_eq!(m.total(), total, "case {case}, op #{i}");
+                    if let (false, Some(k)) = (big, got.as_i64()) {
+                        assert!(reference.get(&k).is_some_and(|w| *w > 0), "case {case}, op #{i}: drew {k}");
+                    }
+                }
+            }
         }
-        assert_eq!(valmap_shape(&m), valmap_shape(&m));
-        assert_eq!(rng_fingerprint(&rs), exp["rng"].as_str().unwrap(), "case {case}");
+        if let Some(exp) = &exp {
+            assert_eq!(rng_fingerprint(&rs), exp["rng"].as_str().unwrap(), "case {case}");
+        }
     }
 }
 

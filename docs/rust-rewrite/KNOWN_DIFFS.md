@@ -3,8 +3,11 @@
 Status: mechanism implemented (`dev/oracle/known_diffs.py`); registry:
 UB-142 (KaDE, hook on a patched OCaml KaDE; fixed in Rust, 7c8b2aa5a),
 UB-148 (KaDE DOTNET groups, same patched-oracle hook; fixed in Rust,
-2026-12-22). Both use the combined patched OCaml KaDE described in
-"Patched KaDE oracle (several fixed UBs)" below.
+60794f253). Both use the combined patched OCaml KaDE described in
+"Patched KaDE oracle (several fixed UBs)" below. UB-18 with UB-8
+(6becdf708) and UB-1 with UB-9 (fixed in Rust 2026-12-22;
+ValMap) are trajectory-changing: strict comparison against the patched
+OCaml KaSim ("Patched KaSim oracle" below).
 
 ## Problem
 
@@ -186,19 +189,24 @@ Build (in a copy of the sources; the working tree is never patched):
 `dev/oracle/known_diffs/build_patched.sh OUT [UB-n ...]` (default: every
 fixed entry with an `oracle_patch`; formerly `build_patched_kade.sh`) writes
 all eight OCaml tools (`OUT/bin/{KaSim,KaStor,KaDE,KaSa,KaSimAgent,KaSaAgent,KaMoHa,KappaSwitchman}`,
-combined patches), `OUT/bin/PATCHES`, and `OUT/bin/only/UB-n/KaDE` for the
+combined patches), the patched Layer-2 oracle `OUT/bin/kappa_oracle`
+(dev/oracle/kappa_oracle.ml; used by `kappa-ds/tests/oracle_collections.rs`
+for `ValMap`, UB-1/UB-9), `OUT/bin/PATCHES`, and `OUT/bin/only/UB-n/KaDE` for the
 UBs with a kade_compare hook, from the copy `OUT/src` (dune builds there
 incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
-UB-18, 2026-12-22): `/data/fengs/kappa-hpc/runs/11/patched18/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched18/bin`
-(the older `runs/11/patched/bin` has KaDE only, UB-142 + UB-148: with it the
-KaSim gates stay on the unpatched KaSim and the UB-18 cases are DIFF).
+UB-18 + UB-1 (with UB-9), 2026-12-22): `/data/fengs/kappa-hpc/runs/11/patched1/bin`; gates
+export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched1/bin`
+(older builds: `runs/11/patched18/bin` has UB-142 + UB-148 + UB-18, without
+UB-1/UB-9, and `runs/11/patched/bin` has KaDE only; with them the UB-1 (and
+UB-18) cases are DIFF). An entry whose OCaml change is part of another
+entry's patch (UB-9, in UB-1.patch) has `"oracle_patch": ""`, so that the
+patch is applied once.
 Rebuild it whenever an entry with an `oracle_patch` is added or the oracle
 sources change. The default directory of the KaDE hooks (no env) is
 `_build-ub/install/default/bin` under the repository root.
 
-### Patched KaSim oracle (UB-18)
+### Patched KaSim oracle (UB-18, UB-1/UB-9)
 
 UB-18 (with the latent UB-8, same file) changes what KaSim simulates: a
 clash between two CCs picked on overlapping roots is now a null event, so
@@ -210,7 +218,10 @@ patched OCaml KaSim**, the OCaml sources + UB-18.patch (+ the other
 compares the Rust KaSim (or anything that simulates: KaSimAgent,
 KappaSwitchman, KaMoHa) with OCaml must run with
 `KNOWN_DIFFS_PATCHED_BIN` set to a build of `build_patched.sh` that has a
-`KaSim` (UB-18 in its `PATCHES`):
+`KaSim` (UB-18 and UB-1 in its `PATCHES`). UB-1 with UB-9 (`ValMap`:
+weights of the double rotations, `create`'s height) changes the draws of
+every model with a unary-rate rule the same way (`UB-1.json`, `UB-9.json`:
+`"rules": []`, patch `UB-1.patch` for both):
 
 - `dev/oracle/known_diffs/patched_bin.sh OCAMLBIN DIR` makes `DIR` = symlinks
   to `OCAMLBIN/*` with KaSim, KaStor, KaSimAgent, KaMoHa and KappaSwitchman
@@ -232,17 +243,21 @@ KappaSwitchman, KaMoHa) with OCaml must run with
   traces must be made with the patched KaSim,
   `lockstep_suite.sh "$KNOWN_DIFFS_PATCHED_BIN/" REF 100`, and the Rust
   traces compared to that REF (the old reference
-  /data/fengs/kappa-hpc/lockstep-ocaml is unpatched; patched reference:
-  /data/fengs/kappa-hpc/runs/11/ub18/lockstep-ocaml-patched).
+  /data/fengs/kappa-hpc/lockstep-ocaml is unpatched; patched reference
+  (UB-18 + UB-1/UB-9): /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched;
+  the earlier runs/11/ub18/lockstep-ocaml-patched has UB-18 only).
 - Cargo test `kasim/tests/fuzz_regressions.rs`: takes the OCaml KaSim and
   KaStor from `$KNOWN_DIFFS_PATCHED_BIN` when it holds a KaSim; a case whose
   `cmd.json` has `"patched_oracle": "UB-n"` (case 11, the UB-30 repro, is a
   UB-18 case) runs only when `PATCHES` lists UB-n, and is skipped otherwise.
   The gate's test part must therefore export `KNOWN_DIFFS_PATCHED_BIN` too.
-- Not wired (they read `_build/install/default/bin` directly): the cargo
-  tests `kasim/tests/{integration_tier_a,lockstep_tier_a,messages_fuzz,non_utf8}.rs`;
-  their inputs do not reach UB-18 (green with the fix against the unpatched
-  OCaml), so they stay on it.
+- Cargo tests `kasim/tests/lockstep_tier_a.rs` (through `patched_bin.sh`,
+  since UB-1) and `integration_tier_a.rs` (through `integration_compare.sh`)
+  use the patched oracle too; `kappa-ds/tests/oracle_collections.rs`
+  compares `ValMap` with `$KNOWN_DIFFS_PATCHED_BIN/kappa_oracle` (without
+  it, with a reference map only). Not wired (they read
+  `_build/install/default/bin` directly): `kasim/tests/{messages_fuzz,non_utf8}.rs`;
+  their inputs do not reach UB-18 or UB-1.
 - Strict mode (`KNOWN_DIFFS=0`) compares with the unpatched OCaml KaSim:
   that is how the reach of the bug is measured (unpatched vs patched OCaml).
 

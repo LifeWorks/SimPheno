@@ -7,6 +7,9 @@
 //!
 //! Needs the OCaml build (`dune build @install` → `_build/install/default/bin`);
 //! skipped with a message otherwise, or when `KAPPA_SKIP_ORACLE` is set.
+//! With `KNOWN_DIFFS_PATCHED_BIN`, the OCaml KaSim comes from the patched
+//! oracle (dev/oracle/known_diffs/patched_bin.sh; KNOWN_DIFFS.md, "Patched
+//! KaSim oracle").
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
@@ -106,6 +109,15 @@ fn tier_a_subset_traces_identical() {
     }
     let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lockstep_tier_a");
     let _ = std::fs::remove_dir_all(&work);
+    // patched OCaml oracle (KNOWN_DIFFS_PATCHED_BIN): its simulating tools
+    let o = Command::new("bash")
+        .arg(root.join("dev/oracle/known_diffs/patched_bin.sh"))
+        .arg(&ocaml_bin)
+        .arg(work.join("ocaml-bin"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "patched_bin.sh: {}", String::from_utf8_lossy(&o.stderr));
+    let ocaml_bin = PathBuf::from(String::from_utf8(o.stdout).unwrap().trim());
     // the OCaml tools, with our KaSim
     let mixed = work.join("bin");
     std::fs::create_dir_all(&mixed).unwrap();

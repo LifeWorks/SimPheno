@@ -1,0 +1,14 @@
+{
+  "ub": "UB-9",
+  "status": "fixed",
+  "commit": "",
+  "summary": "ValMap.create set the height to succ (min hl hr), so trees degenerated (in-order insertion gave a chain). Fixed with UB-1 (same function group, same draws): max. Its OCaml change is part of UB-1.patch (no patch of its own, so that build_patched.sh applies it once); comparison as for UB-1: strict against the patched oracle $KNOWN_DIFFS_PATCHED_BIN.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": ["KaSim", "KaSimAgent", "KaMoHa", "KappaSwitchman"],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-1"
+  },
+  "rules": []
+}

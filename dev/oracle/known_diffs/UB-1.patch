@@ -1,0 +1,78 @@
+--- a/core/dataStructures/valMap.ml
++++ b/core/dataStructures/valMap.ml
+@@ -33,7 +33,11 @@
+ let create l key acc r =
+   let hl = height l in
+   let hr = height r in
+-  Node (l, key, r, succ (min hl hr), acc)
++  Node (l, key, r, succ (max hl hr), acc)
++
++(* UB-1: never derive an accumulator by subtraction; build each rotated node
++   from its own weight. UB-9: [create] uses [max] (was [min]). *)
++let node l k w r = create l k (Int64.add (Int64.add (accval l) w) (accval r)) r
+ 
+ let bal l x w r =
+   let hl = height l in
+@@ -41,50 +45,33 @@
+   if hl > hr + 2 then (
+     match l with
+     | Empty -> invalid_arg "Val_map.bal"
+-    | Node (ll, lv, lr, _, acc_l) ->
+-      let acc_r = accval r in
++    | Node (ll, lv, lr, _, _) ->
++      let wl = weight l in
+       if height ll >= height lr then
+-        create ll lv
+-          (Int64.add (Int64.add acc_l w) acc_r)
+-          (create lr x (Int64.add (Int64.add w (accval lr)) acc_r) r)
++        node ll lv wl (node lr x w r)
+       else (
+         match lr with
+         | Empty -> invalid_arg "Val_map.bal"
+         | Node (lrl, lrv, lrr, _, _) ->
+-          let acc_lrr = accval lrr in
+-          create
+-            (create ll lv (Int64.sub acc_l acc_lrr) lrl)
+-            lrv
+-            (Int64.add (Int64.add acc_l w) acc_r)
+-            (create lrr x (Int64.add (Int64.add acc_lrr w) acc_r) r)
++          let wlr = weight lr in
++          node (node ll lv wl lrl) lrv wlr (node lrr x w r)
+       )
+   ) else if hr > hl + 2 then (
+     match r with
+     | Empty -> invalid_arg "Val_map.bal"
+-    | Node (rl, rv, rr, _, acc_r) ->
+-      let acc_l = accval l in
++    | Node (rl, rv, rr, _, _) ->
++      let wr = weight r in
+       if height rr >= height rl then
+-        create
+-          (create l x (Int64.add (Int64.add acc_l w) (accval rl)) rl)
+-          rv
+-          (Int64.add (Int64.add acc_l w) acc_r)
+-          rr
++        node (node l x w rl) rv wr rr
+       else (
+         match rl with
+         | Empty -> invalid_arg "Val_map.bal"
+         | Node (rll, rlv, rlr, _, _) ->
+-          let acc_rll = accval rll in
+-          create
+-            (create l x (Int64.add (Int64.add acc_l w) acc_rll) rll)
+-            rlv
+-            (Int64.add (Int64.add acc_l w) acc_r)
+-            (create rlr rv (Int64.sub acc_r acc_rll) rr)
++          let wrl = weight rl in
++          node (node l x w rll) rlv wrl (node rlr rv wr rr)
+       )
+-  ) else (
+-    let acc_l = accval l in
+-    let acc_r = accval r in
+-    create l x (Int64.add (Int64.add acc_l w) acc_r) r
+-  )
++  ) else
++    node l x w r
+ 
+ let empty = Empty
+ 

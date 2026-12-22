@@ -1,0 +1,13 @@
+{
+  "ub": "UB-1",
+  "status": "fixed",
+  "commit": "",
+  "summary": "ValMap.bal's double rotations derived the demoted node's accumulator by subtraction (acc_l - acc_lrr, acc_r - acc_rll), which kept the promoted key's weight in it: the promoted key got weight 0 and the demoted one too much, biasing the unary-rule instance draws (ValMap.random) and, after a removal, the unary activity (ValMap.total). Fixed together with UB-9 (ValMap.create's height used min instead of max), in one patch (UB-1.patch): every rotated node is rebuilt from its own weight. Trajectory-changing (tree shapes change with UB-9, hence the draws of every model with a unary-rate rule), so there are no per-artifact rules: KaSim (and every tool that simulates: KaSimAgent, KaMoHa, KappaSwitchman) is compared strictly against the patched OCaml oracle $KNOWN_DIFFS_PATCHED_BIN (dev/oracle/known_diffs/build_patched.sh), which also holds the patched Layer-2 oracle kappa_oracle used by kappa-ds/tests/oracle_collections.rs; lockstep references must be produced with it.",
+  "oracle_patch": "UB-1.patch",
+  "patched_oracle": {
+    "tools": ["KaSim", "KaSimAgent", "KaMoHa", "KappaSwitchman"],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

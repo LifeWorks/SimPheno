@@ -6,6 +6,10 @@
 #                             oracle sources + the patch of every UB given
 #                             (combined; a complete OCAMLBIN-like directory)
 #   OUT/bin/PATCHES           those UB ids, one per line
+#   OUT/bin/kappa_oracle      the Layer-2 data-structure oracle
+#                             (dev/oracle/kappa_oracle.ml) on the patched
+#                             sources, for the differential tests of fixed
+#                             data structures (e.g. ValMap, UB-1/UB-9)
 #   OUT/bin/only/UB-n/KaDE    sources + UB-n.patch alone, for the KaDE hooks'
 #                             attribution (patched_kade.py), when more than
 #                             one UB is given and UB-n has a KaDE hook
@@ -61,6 +65,12 @@ reset_src() {
   cmp -s "$W/dev/get-git-version.ml.new" "$W/dev/get-git-version.ml" 2>/dev/null \
     && rm "$W/dev/get-git-version.ml.new" || mv "$W/dev/get-git-version.ml.new" "$W/dev/get-git-version.ml"
   rsync -a --delete "$R/gui/js_lib" "$W/gui/"
+  # the Layer-2 oracle alone (dev/oracle/dune holds many executables)
+  mkdir -p "$W/dev/oracle"
+  cp "$R/dev/oracle/kappa_oracle.ml" "$R/dev/oracle/kappa_oracle.mli" "$W/dev/oracle/"
+  awk '/^\(executable/{n++} n==1' "$R/dev/oracle/dune" > "$W/dev/oracle/dune.new"
+  cmp -s "$W/dev/oracle/dune.new" "$W/dev/oracle/dune" 2>/dev/null \
+    && rm "$W/dev/oracle/dune.new" || mv "$W/dev/oracle/dune.new" "$W/dev/oracle/dune"
 }
 
 build() { # build() DEST "TOOLS" UB...
@@ -92,6 +102,8 @@ if [ $# -gt 1 ]; then
   done
 fi
 build "$BIN" "$TOOLS" "$@"
+(cd "$W" && dune build dev/oracle/kappa_oracle.exe 2>&1 | tail -30)
+cp -f "$W/_build/default/dev/oracle/kappa_oracle.exe" "$BIN/kappa_oracle"
 printf '%s\n' "$@" > "$BIN/PATCHES"
 reset_src  # leave the copy unpatched
 ls -la "$BIN"; cat "$BIN/PATCHES"
