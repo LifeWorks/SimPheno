@@ -1289,6 +1289,11 @@ fn print_counter(f: &mut Formatter, c: &Counter) {
 }
 
 fn print_ast_agent(f: &mut Formatter, a: &Agent) {
+    print_ast_agent_gen(f, a, &print_counter)
+}
+
+/// `Ast.print_ast_agent ~print_counter`
+fn print_ast_agent_gen<C>(f: &mut Formatter, a: &ParametricAgent<C>, print_counter: &dyn Fn(&mut Formatter, &C)) {
     match a {
         ParametricAgent::Absent(_) => f.print_string("."),
         ParametricAgent::Present((name, _), l, m) => {
@@ -1442,6 +1447,356 @@ pub fn print_ast_rule(f: &mut Formatter, r: &Rule) {
         }
     }
     f.close_box();
+}
+
+// ---------------------------------------------------------------------
+// `Ast.print_parsing_compil_kappa` and the printers it uses (Phase 10:
+// `KaMoHa`'s `ProjectOverwrite` writes the AST back as Kappa text).
+// ---------------------------------------------------------------------
+
+fn fmt(f: &mut Formatter, s: &str, args: &mut [ocaml_compat::format::Arg<'_>]) {
+    // the format strings are constants matching their arguments
+    let _ = f.printf(s, args);
+}
+
+/// `Ast.print_counter_sig`
+fn print_counter_sig(f: &mut Formatter, c: &CounterSig) {
+    f.print_string(&c.counter_sig_name.0);
+    f.print_string("{");
+    if let Some((x, _)) = &c.counter_sig_min {
+        match x {
+            Some(x) => f.print_string(format!("={x}")),
+            None => f.print_string("=-oo"),
+        }
+    }
+    if let Some((x, _)) = &c.counter_sig_max {
+        match x {
+            Some(x) => f.print_string(format!("/{x}")),
+            None => f.print_string("/+oo"),
+        }
+    }
+    f.print_string("}");
+    match &c.counter_sig_min {
+        Some((Some(i), _)) if *i == c.counter_sig_default => {}
+        _ => f.print_string(format!("({})", c.counter_sig_default)),
+    }
+}
+
+/// `Ast.print_ast_agent ~print_counter:print_counter_sig`
+pub fn print_ast_agent_sig(f: &mut Formatter, a: &AgentSig) {
+    print_ast_agent_gen(f, a, &print_counter_sig)
+}
+
+/// `LKappa.print_guard` (the inner, recursive one)
+fn print_guard_rec(f: &mut Formatter, g: &Guard<String>) {
+    use kappa_ds::logical_formulae::Formula;
+    match g {
+        Formula::True => f.print_string("TRUE"),
+        Formula::False => f.print_string("FALSE"),
+        Formula::P((i, _)) => f.print_string(i),
+        Formula::And(a, b) => fmt(
+            f,
+            "@[%a && %a@]",
+            &mut [
+                ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, a)),
+                ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, b)),
+            ],
+        ),
+        Formula::Or(a, b) => fmt(
+            f,
+            "@[(%a || %a)@]",
+            &mut [
+                ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, a)),
+                ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, b)),
+            ],
+        ),
+        Formula::Not(a) => {
+            fmt(f, "@[[not] %a@]", &mut [ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, a))])
+        }
+        Formula::Imply(a, b) => fmt(
+            f,
+            "@[(%a => %a)@]",
+            &mut [
+                ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, a)),
+                ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, b)),
+            ],
+        ),
+    }
+}
+
+/// `Ast.print_guard` (`Pp.option ~with_space:false LKappa.print_guard`)
+fn print_guard_opt(f: &mut Formatter, g: &Option<Guard<String>>) {
+    if let Some(g) = g {
+        fmt(f, "#[ %a ]@ ", &mut [ocaml_compat::format::Arg::A(&mut |f: &mut Formatter| print_guard_rec(f, g))]);
+    }
+}
+
+/// `Ast.print_ast_bool_expr`
+fn print_ast_bool_expr(f: &mut Formatter, b: &BoolExpr<Mixture, String>) {
+    kappa_terms::alg_expr::print_bool(&pr_mix_bars, &pr_tok_plain, &pr_var_quoted, f, b);
+}
+
+/// `Ast.print_print_expr`
+fn print_print_expr(f: &mut Formatter, e: &[PExpr<Mixture, String>]) {
+    use kappa_terms::primitives::PrintExpr;
+    match e {
+        [] => {}
+        [PrintExpr::StrPexpr((s, _))] => fmt(f, " \"%s\"", &mut [ocaml_compat::format::Arg::s(s)]),
+        _ => {
+            let mut pr = |f: &mut Formatter| {
+                for (k, x) in e.iter().enumerate() {
+                    if k > 0 {
+                        f.print_string(".");
+                    }
+                    match x {
+                        PrintExpr::StrPexpr((s, _)) => fmt(f, "\"%s\"", &mut [ocaml_compat::format::Arg::s(s)]),
+                        PrintExpr::AlgPexpr((a, _)) => print_ast_alg_expr(f, a),
+                    }
+                }
+            };
+            fmt(f, "@ (@[%a@])", &mut [ocaml_compat::format::Arg::A(&mut pr)]);
+        }
+    }
+}
+
+/// `Ast.print_modif`
+fn print_modif(f: &mut Formatter, m: &ParsingModif) {
+    use ocaml_compat::format::Arg;
+    match m {
+        ModifExpr::Apply((n, _), (r, _)) => fmt(
+            f,
+            "$APPLY @[%a@] @[%a@];",
+            &mut [
+                Arg::A(&mut |f: &mut Formatter| print_ast_alg_expr(f, n)),
+                Arg::A(&mut |f: &mut Formatter| print_rule_content(f, false, &r.rewrite)),
+            ],
+        ),
+        ModifExpr::Update((s, _), (n, _)) => fmt(
+            f,
+            "$UPDATE '%s@' @[%a@];",
+            &mut [Arg::s(s), Arg::A(&mut |f: &mut Formatter| print_ast_alg_expr(f, n))],
+        ),
+        ModifExpr::Stop(p) => fmt(f, "$STOP%a;", &mut [Arg::A(&mut |f: &mut Formatter| print_print_expr(f, p))]),
+        ModifExpr::Snapshot(raw, p) => fmt(
+            f,
+            "$SNAPSHOT%a%t;",
+            &mut [
+                Arg::A(&mut |f: &mut Formatter| print_print_expr(f, p)),
+                Arg::A(&mut |f: &mut Formatter| {
+                    if *raw {
+                        f.print_string(" [true]")
+                    }
+                }),
+            ],
+        ),
+        ModifExpr::Print(file, x) if file.is_empty() => {
+            fmt(f, "$PRINTF%a", &mut [Arg::A(&mut |f: &mut Formatter| print_print_expr(f, x))])
+        }
+        ModifExpr::Print(file, x) => fmt(
+            f,
+            "$PRINTF%a >%a",
+            &mut [
+                Arg::A(&mut |f: &mut Formatter| print_print_expr(f, x)),
+                Arg::A(&mut |f: &mut Formatter| print_print_expr(f, file)),
+            ],
+        ),
+        ModifExpr::PlotEntry => f.print_string("$PLOTNOW;"),
+        ModifExpr::CflowLabel(on, (s, _)) => fmt(
+            f,
+            "$TRACK '%s' %s;",
+            &mut [Arg::s(s), Arg::s(if *on { "[true]" } else { "[false]" })],
+        ),
+        ModifExpr::CflowMix(on, (p, _)) => fmt(
+            f,
+            "$TRACK @[%a@] %s;",
+            &mut [Arg::A(&mut |f: &mut Formatter| print_ast_mix(f, p)), Arg::s(if *on { "[true]" } else { "[false]" })],
+        ),
+        ModifExpr::Din(k, p) => fmt(
+            f,
+            "$DIN%a %t[true]",
+            &mut [
+                Arg::A(&mut |f: &mut Formatter| print_print_expr(f, p)),
+                Arg::A(&mut |f: &mut Formatter| match k {
+                    DinKind::Absolute => f.print_string("\"absolute\" "),
+                    DinKind::Relative => {}
+                    DinKind::Probability => f.print_string("\"probability\" "),
+                }),
+            ],
+        ),
+        ModifExpr::DinOff(p) => fmt(f, "$DIN%a [false]", &mut [Arg::A(&mut |f: &mut Formatter| print_print_expr(f, p))]),
+        ModifExpr::SpeciesOf(on, p, (m, _)) => fmt(
+            f,
+            "$SPECIES_OF @[%a@] %s >%a;",
+            &mut [
+                Arg::A(&mut |f: &mut Formatter| print_ast_mix(f, m)),
+                Arg::s(if *on { "[true]" } else { "[false]" }),
+                Arg::A(&mut |f: &mut Formatter| print_print_expr(f, p)),
+            ],
+        ),
+    }
+}
+
+/// `Ast.print_perturbation`
+fn print_perturbation(f: &mut Formatter, p: &ParsingPerturbation) {
+    use ocaml_compat::format::Arg;
+    let ((alarm, cond, modif, rep), _) = p;
+    fmt(
+        f,
+        "@[%%mod:%a%a do@ @[%a@]%a@]",
+        &mut [
+            Arg::A(&mut |f: &mut Formatter| {
+                if let Some(i) = alarm {
+                    f.print_space();
+                    fmt(f, "alarm %s", &mut [Arg::s(&i.to_ocaml_string())]);
+                }
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                if let Some((r, _)) = cond {
+                    f.print_space();
+                    fmt(f, "@[%a@]", &mut [Arg::A(&mut |f: &mut Formatter| print_ast_bool_expr(f, r))]);
+                }
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                for (k, m) in modif.iter().enumerate() {
+                    if k > 0 {
+                        f.print_space();
+                    }
+                    print_modif(f, m);
+                }
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                if let Some((r, _)) = rep {
+                    f.print_space();
+                    fmt(f, "repeat @[%a@]", &mut [Arg::A(&mut |f: &mut Formatter| print_ast_bool_expr(f, r))]);
+                }
+            }),
+        ],
+    )
+}
+
+/// `Ast.print_init`
+fn print_init(f: &mut Formatter, i: &ParsingInitStatement) {
+    use ocaml_compat::format::Arg;
+    let (g, (n, _), t) = i;
+    match t {
+        InitT::InitMix((m, _)) => fmt(
+            f,
+            "@[%%init: @[%a@]@ @[%a@]@ @[%a@]@]",
+            &mut [
+                Arg::A(&mut |f: &mut Formatter| print_guard_opt(f, g)),
+                Arg::A(&mut |f: &mut Formatter| print_ast_alg_expr(f, n)),
+                Arg::A(&mut |f: &mut Formatter| print_ast_mix(f, m)),
+            ],
+        ),
+        InitT::InitTok(t) => fmt(
+            f,
+            "@[%%init: @[%a@]@ %a %a@]",
+            &mut [
+                Arg::A(&mut |f: &mut Formatter| print_guard_opt(f, g)),
+                Arg::A(&mut |f: &mut Formatter| print_ast_alg_expr(f, n)),
+                Arg::A(&mut |f: &mut Formatter| {
+                    for (k, (x, _)) in t.iter().enumerate() {
+                        if k > 0 {
+                            f.print_space();
+                        }
+                        f.print_string(x);
+                    }
+                }),
+            ],
+        ),
+    }
+}
+
+/// `Pp.list Pp.space pr`
+fn pp_list_space<T>(f: &mut Formatter, l: &[T], pr: &mut dyn FnMut(&mut Formatter, &T)) {
+    for (k, x) in l.iter().enumerate() {
+        if k > 0 {
+            f.print_space();
+        }
+        pr(f, x);
+    }
+}
+
+/// `Ast.print_parsing_compil_kappa`
+pub fn print_parsing_compil_kappa(f: &mut Formatter, c: &ParsingCompil) {
+    use ocaml_compat::format::Arg;
+    fmt(
+        f,
+        "@[<v>%a@,@,%a@,%a@,@,%a@,@,%a@,%a@,@,%a@,@,%a@,%a@,%a@,%a@,@]@.",
+        &mut [
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.configurations, &mut |f, ((n, _), l)| {
+                    fmt(
+                        f,
+                        "@[%%def: \"%s\" @[%a@]@]",
+                        &mut [
+                            Arg::s(n),
+                            Arg::A(&mut |f: &mut Formatter| {
+                                pp_list_space(f, l, &mut |f, (x, _)| fmt(f, "\"%s\"", &mut [Arg::s(x)]))
+                            }),
+                        ],
+                    )
+                })
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.signatures, &mut |f, a| {
+                    fmt(f, "@[%%agent:@ @[%a@]@]", &mut [Arg::A(&mut |f: &mut Formatter| print_ast_agent_sig(f, a))])
+                })
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.tokens, &mut |f, (s, _)| fmt(f, "%%token: %s", &mut [Arg::s(s)]))
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.variables, &mut |f, ((s, _), (a, _))| {
+                    fmt(
+                        f,
+                        "@[%%var: '%s'@ @[%a@]@]",
+                        &mut [Arg::s(s), Arg::A(&mut |f: &mut Formatter| print_ast_alg_expr(f, a))],
+                    )
+                })
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.observables, &mut |f, (a, _)| {
+                    fmt(f, "@[%%plot:@ @[%a@]@]", &mut [Arg::A(&mut |f: &mut Formatter| print_ast_alg_expr(f, a))])
+                })
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.rules, &mut |f, (s, guard, (r, _))| {
+                    fmt(
+                        f,
+                        "@[@[%a%a%a@]@]",
+                        &mut [
+                            Arg::A(&mut |f: &mut Formatter| {
+                                if let Some((s, _)) = s {
+                                    fmt(f, "'%s'@ ", &mut [Arg::s(s)])
+                                }
+                            }),
+                            Arg::A(&mut |f: &mut Formatter| print_guard_opt(f, guard)),
+                            Arg::A(&mut |f: &mut Formatter| print_ast_rule(f, r)),
+                        ],
+                    )
+                })
+            }),
+            Arg::A(&mut |f: &mut Formatter| pp_list_space(f, &c.perturbations, &mut |f, p| print_perturbation(f, p))),
+            Arg::A(&mut |f: &mut Formatter| pp_list_space(f, &c.init, &mut |f, i| print_init(f, i))),
+            Arg::A(&mut |f: &mut Formatter| {
+                let l: Vec<(&String, &bool)> = c.guard_param_values.iter().collect();
+                pp_list_space(f, &l, &mut |f, (s, b)| {
+                    fmt(f, "%%guard_param: %s -> %b", &mut [Arg::s(*s), Arg::B(**b)])
+                })
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.conflicts, &mut |f, ((a, _), (s1, _), (s2, _))| {
+                    fmt(f, "%%conflict: %s %s %s", &mut [Arg::s(a), Arg::s(s1), Arg::s(s2)])
+                })
+            }),
+            Arg::A(&mut |f: &mut Formatter| {
+                pp_list_space(f, &c.sequential_bonds, &mut |f, ((a, _), (s1, _), (s2, _))| {
+                    fmt(f, "%%sequential_bond: %s %s %s", &mut [Arg::s(a), Arg::s(s1), Arg::s(s2)])
+                })
+            }),
+        ],
+    )
 }
 
 #[cfg(test)]

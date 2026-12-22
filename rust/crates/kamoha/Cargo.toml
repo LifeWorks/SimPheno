@@ -1,0 +1,23 @@
+[package]
+name = "kamoha"
+description = "KaMoHa, the Kappa model handler agent (core/agents/KaMoHa.ml, core/grammar/kamoha_mpi.ml, kfiles.ml): Phase 10"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "KaMoHa"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+kappa-ds = { path = "../kappa-ds" }
+kappa-grammar = { path = "../kappa-grammar" }
+kasim = { path = "../kasim" }
+ocaml-compat = { path = "../ocaml-compat" }
+
+[lints]
+workspace = true

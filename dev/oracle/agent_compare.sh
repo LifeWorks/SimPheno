@@ -21,6 +21,10 @@
 #    2000 with two broken siblings; env JOBS: parallel runs, default 8).
 # env RUST_KASA_AGENT=1 puts the Rust KaSaAgent next to every
 # KappaSwitchman (kappy's static analyses then run on it).
+# env RUST_SWITCHMAN=1 / RUST_KAMOHA=1 (Phase 10) put the Rust
+# KappaSwitchman / KaMoHa in the Rust bin dir only (kbin-rust: with
+# RUST_KASA_AGENT=1 too, the all-Rust stack of step 3 and tests/kappy;
+# kbin-ocaml stays the OCaml stack, except for RUST_KASA_AGENT).
 set -u
 O=$(cd "$1" && pwd); R=$(cd "$2" && pwd); OUT=$3; NFUZZ=${4:-300}
 PY=${PYTHON:-python3}
@@ -28,15 +32,19 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd); A=$ROOT/dev/oracle/agent
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 OEXE=$(readlink -f "$O/KaSimAgent")
 # bin dirs: KappaSwitchman finds its agents next to its own executable
-mk_bin() { # dir agent
+mk_bin() { # dir agent [rust]
   mkdir -p "$1"; cp -f "$(readlink -f "$O/KappaSwitchman")" "$1/KappaSwitchman"
   for x in KaMoHa KaSaAgent KaStor; do ln -sfn "$(readlink -f "$O/$x")" "$1/$x"; done
   # env RUST_KASA_AGENT=1: the Rust KaSaAgent in every bin dir (Phase 8d)
   if [ -n "${RUST_KASA_AGENT:-}" ]; then ln -sfn "$(readlink -f "$R/KaSaAgent")" "$1/KaSaAgent"; fi
+  # Phase 10: the Rust switchman / KaMoHa in the Rust bin dir
+  if [ -n "${3:-}" ] && [ -n "${RUST_SWITCHMAN:-}" ]; then cp -f "$(readlink -f "$R/KappaSwitchman")" "$1/KappaSwitchman"; fi
+  if [ -n "${3:-}" ] && [ -n "${RUST_KAMOHA:-}" ]; then ln -sfn "$(readlink -f "$R/KaMoHa")" "$1/KaMoHa"; fi
+  if [ -n "${3:-}" ] && [ -n "${RUST_SWITCHMAN:-}${RUST_KAMOHA:-}" ]; then ln -sfn "$(readlink -f "$R/KaStor")" "$1/KaStor"; fi
   ln -sfn "$2" "$1/KaSimAgent"
 }
 mk_bin "$OUT/kbin-ocaml/bin" "$OEXE"
-mk_bin "$OUT/kbin-rust/bin" "$(readlink -f "$R/KaSimAgent")"
+mk_bin "$OUT/kbin-rust/bin" "$(readlink -f "$R/KaSimAgent")" rust
 mk_bin "$OUT/kbin-rec/bin" "$OUT/kasimagent-rec"
 cat > "$OUT/kasimagent-rec" <<EOS
 #!/bin/bash
@@ -77,7 +85,7 @@ done > "$OUT/switchman.txt"
 echo "switchman: $(grep -c '^OK' "$OUT/switchman.txt") OK / $(wc -l < "$OUT/switchman.txt")"
 # 4
 (cd tests/kappy && KAPPY_DIR=$OUT/kbin-rust KASIM_DIR=$ROOT PYTHONPATH=$ROOT "$PY" test_std.py > "$OUT/kappy.txt" 2>&1)
-echo "tests/kappy (Rust KaSimAgent): $(grep -E '^(OK|FAILED)' "$OUT/kappy.txt")"
+echo "tests/kappy (Rust KaSimAgent${RUST_SWITCHMAN:+, KappaSwitchman}${RUST_KAMOHA:+, KaMoHa}${RUST_KASA_AGENT:+, KaSaAgent}): $(grep -E '^(OK|FAILED)' "$OUT/kappy.txt")"
 # 5
 L=$(ls "$OUT"/corpus/examples__abc.ka/*.req | head -1)
 python3 "$A/malformed.py" "$OEXE" "$R/KaSimAgent" "$L" "$OUT/malformed" > "$OUT/malformed.txt" 2>&1

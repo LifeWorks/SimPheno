@@ -1068,7 +1068,7 @@ Gates (final tree, i.e. with the case-13 fix below):
   out of memory, as in 6b); 5 runs compared after OCaml's 4x-time
   rerun; no Rust memory retry exists any more.
 
-### Phases 7–10: the remaining tools (user decision 2026-12-14: port them, before fixing upstream bugs)
+### Phases 7–10: the remaining tools (user decision 2026-12-14: port them, before fixing upstream bugs) — done (2026-12-14 to 2026-12-21)
 Same rules as Tier A: byte-exact against the OCaml binaries, upstream bugs
 reproduced and logged, every earlier gate stays green, heavy runs via PBS
 (`dev/hpc/qrun.sh`), the coordinator commits. Order follows the library
@@ -1624,3 +1624,121 @@ UB-142 (L), UB-143 (N, was UB-150).
 - **DV-4 extended to KaDE** (user policy 2026-12-20: emulate): OCaml KaDE overflows on big_1 when it turns the initial state into species (316047, 316049); `kade::odes::species_of_initial_state` runs under the smart_map depth limit, calibrated for KaDE at 174 536 (job 316133); near the boundary OCaml's result depends on the node and environment (gpu014 vs n086/n100, jobs 316233, 316442), documented in DEVIATIONS.md; probe `kade_dv4_probe.sh` in the gates. Even-sized ladders are only slow in OCaml (A = 4000: 416 s vs Rust 22 s, identical output; A = 8000: OCaml > 3000 s, Rust 147 s; job 316442): no divergence on any run OCaml finishes.
 - **Upstream bugs:** UB-142 (`Alg_expr_extra.simplify` rewrites four shapes wrongly, High; `(2*k)/0` → `Division_by_zero` verified, job 315823), UB-143 (unary applications of binary rules reuse a consumed mixture: `edges.ml` assertion; emulated). Issue drafts: `runs/9/issues/UB-142.md`, `UB-143.md`.
 - **Fork runs:** L 315756, 315759, 315768, 315787; N 315767, 315775, 315783, 315785, 315801, 315861, 315862, 315914, 315943, 315952, 316259, 316261; O 315751, 315764, 315766, 315774, 315778, 315799, 315850. Coordinator: builds 316043, 316223, 316330, 316924; gates 316044, 316441 (earlier binaries, green), 316926; post-check 316233; perf 316046 (invalid script), 316234, 316443, 316927; fuzz 316045, 316444, 316928.
+
+#### Phase 10: agents (KaMoHa, KappaSwitchman) — done (2026-12-20 to 2026-12-21)
+Ported the two remaining OCaml agents, so that kappy (`KappaStd`) runs on an
+all-Rust stack (`KappaSwitchman` + `KaMoHa` + `KaSimAgent` + `KaSaAgent`;
+KaStor is not started by the switchman: commented out upstream). The JS/GUI
+front end stays as it is.
+
+- **`KaMoHa`** (new crate `kamoha`, ~0.9k): core/agents/KaMoHa.ml,
+  core/grammar/kamoha_mpi.ml and kfiles.ml (the file catalog: `Hashtbl` +
+  `Mods.DynArray` on `LargeArray`, emulated sparsely with its doubling;
+  `Kfiles.parse` with `Klexer4.model` restarting after syntax errors, the
+  `Lwt.catch` mapping of exceptions to messages, the evaluation order of
+  `fold_righti` (the last slot is parsed before the other `Hashtbl.find`s),
+  one `Parsing.env` for the whole process), `Agent_common.serve`, the
+  `Common_args`/`Agent_args` command line (anonymous arguments refused).
+  `JsonUtil.read_variant`/`read_next_item` on the Yojson lexer of
+  `kasim::agent::yojson` (side effects before a failing trailing `]`).
+  `ProjectOverwrite` needs `Ast.print_parsing_compil_kappa`: added to
+  `kappa-grammar` (`ast.rs`, with `print_ast_agent_sig`, `print_init`,
+  `print_perturbation`, `print_modif`, `print_print_expr`, the guards),
+  written with `Formatter::printf` on OCaml's own format strings. Output
+  goes through the 4096-byte `Lwt_io.stdout` buffer of the Rust
+  `KaSaAgent`, flushed when waiting for input and at the `Lwt.pause` of
+  `ProjectParse` (what OCaml loses when it dies).
+- **`KappaSwitchman`** (new crate `switchman`, ~1.5k): core/agents/
+  KappaSwitchman.ml, kappaswitchman_mpi.ml, kappaswitchman_agents_client.ml
+  and the clients of core/api (`Kamoha_client`, `Kasa_client`,
+  `Kasim_client`, `Api_common`). One `poll` loop: requests on stdin are
+  served one at a time (as `Agent_common.serve`), the agents' answers are
+  dispatched to mailboxes (ids as in OCaml: KaMoHa and KaSa from 0, KaSim
+  from 1), continuations keep running after an answer (the KaSa locator
+  chain of `project_parse` when the load fails first; a `ProjectParse`
+  whose request fails on a trailing token goes on in the background, as
+  its Lwt promise does). Agents are started with `fork`/`execvp` from
+  `/proc/self/exe` with every `KappaSwitchman` replaced; their stderr
+  pipes are never read; their requests are queued and written without
+  blocking; `SIGPIPE` keeps its default action (OCaml's); `at_exit` kills
+  them. Exceptions in the readers of the agents' answers or in the
+  continuations end the switchman as Lwt does (`Fatal error: exception
+  ...`, exit 2). `KaSimAgent` answers are passed on as their JSON text
+  (`Mpi_message_j`'s readers are the inverses of the writers of the
+  answer); `KaSaAgent` answers are decoded and re-encoded with
+  `kappa_kasa::public_data_json` (which is where UB-147 comes from); KaMoHa
+  ASTs go through `compil_of_json`/`compil_to_json`. `Exception_without_
+  parameter.pp_caught`/`pp_uncaught` (KaSa errors) are ported.
+- **Edits to existing crates** (additive): `kasim::agent::yojson`
+  (`read_lbr`, `pos`, `slice`), `kasim::agent::proto` (three readers made
+  `pub`), `kasim::agent::unescaped` made `pub` and fixed: it accepted
+  `\ ` and `\o101` and did not skip `\<newline> spaces`, unlike OCaml 4.14's
+  `Scanf.unescaped`, so the Rust `KaSimAgent`/`KaSaAgent` accepted some
+  `--delimiter` values OCaml refuses (found by the new CLI compare);
+  `kappa-grammar::ast` (the printers above).
+
+Harness (new): `dev/oracle/kamoha_compare.py` (scripted sessions, every
+corpus model created/parsed/overwritten/updated/moved/deleted, random
+request sequences with mutated models, fixed malformed messages and byte
+mutants, KaMoHa input streams recorded behind a switchman; interactive and
+batch mode), `dev/oracle/switchman_compare.py` (OCaml stack vs Rust stack,
+or mixed: per corpus model every KaSa directive with several accuracies,
+nodes, radii and positions, a scripted simulation (start, plot, snapshots,
+DIN, file lines, interventions, continue, trace, outputs zip with its
+timestamps masked, efficiency, parameter, pause, delete), overwrite and
+INIT; scripted errors and dying agents; random sequences; byte mutants;
+kappy streams recorded by `agent_compare.sh`; `--kamoha-rec` records
+KaMoHa's input), `dev/oracle/agents_cli_compare.py` (help, option errors,
+delimiters, missing agents). `agent_compare.sh` gets `RUST_SWITCHMAN=1` /
+`RUST_KAMOHA=1` (the Rust switchman / KaMoHa in the Rust bin dir).
+
+Upstream bugs: UB-144 (negative file positions: unsafe array accesses,
+segfault), UB-145 (refused `FileCreate`/`FileMove` still change the
+catalog), UB-146 (stale `current_id` after an exception), UB-147 (the
+switchman swaps `fwd`/`bwd` of a local influence map).
+
+Not reproducible (OCaml's own behaviour is not deterministic), accepted as
+DV-5 (user, 2026-12-20): negative positions other than `-1` and the
+in-array aliases (UB-144: heap-dependent in OCaml; the Rust KaMoHa
+segfaults); a missing agent binary (OCaml notices the failed `exec` when
+its event loop handles the `SIGCHLD`, racing with the first request:
+refused, answered, `SIGPIPE` or a hang, job 316213; Rust notices it at the
+first wait of its event loop); a model whose syntax-error recovery makes
+no progress (OCaml collects errors until `Fatal error: out of memory`;
+Rust stops at a million errors and never answers; harness `SKIP(oom)`
+under a 6 GB address-space limit); huge positions (excluded); the
+backtrace of `--backtrace`.
+
+Gates on the scratch workspace (`runs/10/ws`, same code): KaMoHa compare
+2335 sessions identical (job 316214); KaMoHa fuzz 6 × 5051 random/malformed
+sessions: 30297 identical, 8 `SKIP(oom)`, 1 batch-mode difference that was
+flush timing before a segfault (harness fixed) (316225); KaMoHa on the
+input recorded behind the switchman: 1893 identical (316215); switchman
+OCaml stack vs Rust stack 1892 identical + 7 timeouts on both sides
+(316214); switchman fuzz 4 × 1800: 7182 identical + 18 timeouts on both
+sides (316225); command lines 82/82 (316214); `agent_compare.sh` on the
+all-Rust stack: direct 453/453, switchman 39/39, `tests/kappy` OK,
+malformed 540/540, AST mutants 2000/2000 × 2 (316205). Performance (job
+316208): the switchman stack is faster (n_phos_sites_10: 3.8 s vs 5.2 s);
+KaMoHa parsing n_phos_sites_10 is 0.98 s / 285 MB vs 0.90 s / 273 MB (the
+parser gap deferred in 8d).
+
+Gates (final tree, `runs/10/gates.sh` = Phase 9 gates + Phase 10's):
+job 317197 (maggard, 48 cores; build and clippy 0 warnings, then
+everything else) all green except the agents CLI step, 80/82. Its two
+differences were the DV-5 missing-agent race: on that node OCaml
+refused the first request in all 60 runs, while Rust died of `SIGPIPE`,
+an outcome OCaml also shows (job 316213). The harness now accepts that
+outcome, and the rerun (job 317711) is 82/82. Earlier gates: cargo test
+green, integration 159/159 and 264/264 with the Rust KaSa/KaDE, KaSa
+CLI 117/117, KaSa frontend/influence/reachability/mvbdu/numerical/
+symmetries/JSON oracles 0 failures, KaSaAgent 4005 identical, kafuzz
+KaSa 28501 and KaDE 18438 identical, KaDE oracles and compare 0 DIFF,
+mixed 45/45, lockstep 57/57, interactive 124/124, agents (OCaml
+switchman) 453/453 + 39/39 + `tests/kappy` + malformed 540/540 + AST
+2000/2000 × 2. Phase 10: KaMoHa 5335 sessions identical, KaMoHa on
+recorded input 2788 identical, switchman OCaml stack vs Rust stack 2783
+identical + 16 timeouts on both sides, Rust switchman with OCaml
+agents 554 identical + 6 timeouts on both sides, `agent_compare.sh` on
+the all-Rust stack 453/453, switchman 39/39, `tests/kappy` OK,
+malformed 540/540, AST 2000/2000 × 2; no stray files.

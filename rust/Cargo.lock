@@ -257,6 +257,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kamoha"
+version = "0.1.0"
+dependencies = [
+ "kappa-ds",
+ "kappa-grammar",
+ "kasim",
+ "libc",
+ "ocaml-compat",
+]
+
+[[package]]
 name = "kappa-cflow"
 version = "0.1.0"
 dependencies = [
@@ -766,6 +777,21 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "switchman"
+version = "0.1.0"
+dependencies = [
+ "kamoha",
+ "kappa-ds",
+ "kappa-grammar",
+ "kappa-kasa",
+ "kappa-params",
+ "kappa-terms",
+ "kasim",
+ "libc",
+ "ocaml-compat",
+]
 
 [[package]]
 name = "syn"

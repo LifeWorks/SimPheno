@@ -493,6 +493,22 @@ impl<'a> Lb<'a> {
         self.char_rule(b',', "Expected ',' but found")
     }
 
+    /// The offset of the next byte to read (Phase 10: the raw text of a
+    /// value read with [`Lb::skip_json`])
+    pub fn pos(&self) -> usize {
+        self.curr
+    }
+
+    /// The input bytes `a..b` (Phase 10)
+    pub fn slice(&self, a: usize, b: usize) -> &'a [u8] {
+        &self.s[a.min(self.s.len())..b.min(self.s.len())]
+    }
+
+    /// `read_lbr` (Phase 10: `JsonUtil.read_variant`)
+    pub fn read_lbr(&mut self) -> R<()> {
+        self.char_rule(b'[', "Expected '[' but found")
+    }
+
     pub fn read_rbr(&mut self) -> R<()> {
         self.char_rule(b']', "Expected ']' but found")
     }

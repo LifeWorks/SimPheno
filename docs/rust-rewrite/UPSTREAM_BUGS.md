@@ -166,6 +166,10 @@ input, a latent bug, or a performance issue.
 | UB-141 | Medium | KaSa `--counters-accuracy` | The documented spelling `octagons` (and `Octagons`) silently selects the `Mi` counters domain, not octagons |
 | UB-142 | High (silently wrong ODEs) | `Alg_expr_extra.simplify` (KaDE) | Four wrong rewrites: `(a*x)/c` with `c` dividing `a` becomes `(c/a)*x`, `x/(b/c)` becomes `x/(b*c)`, `x [mod] 1` becomes `x`, `[sin] 1` and `[tan] 1` become `0` |
 | UB-143 | Medium (crash) | `Odes.compute_reactions`, unary application of binary rules (KaDE) | When a unary rule application has several embeddings, the same `Edges` mixture is reused after `apply` consumed it: KaDE dies with `Assertion failed` (edges.ml line 664) |
+| UB-144 | Medium (crash) | `Kfiles` / `DynamicArray` / `LargeArray`, negative file positions (KaMoHa) | A negative `FileCreate`/`FileMove` position indexes the slot array with `Array.unsafe_get`/`unsafe_set`: `-1` segfaults KaMoHa (the switchman then never answers), other values alias slot `i mod 2^61` or read/write the heap |
+| UB-145 | Low | `Kfiles.put` / `file_move` (KaMoHa) | A refused `FileCreate` (slot taken) still records the file; a refused `FileMove` loses the file's slot and keeps the stale parse cache |
+| UB-146 | Low | `Kamoha_mpi.on_message`, `Kappaswitchman_mpi.on_message` | `current_id` is not reset after an exception: an unreadable message is answered with the id of the previous failed request |
+| UB-147 | Low | `Public_data.local_influence_map_of_json` / `_to_json` (KappaSwitchman) | The switchman's `LOCAL_INFLUENCE_MAP` answer swaps the `fwd` and `bwd` radii (the two functions disagree on the tuple order) |
 
 ---
 
@@ -1402,3 +1406,34 @@ input, a latent bug, or a performance issue.
 - **Fix:** give each embedding its own mixture: call `Edges.copy mix` (or recompute the mixture) before each `add_reaction` of the unary case, or let `compose_embeddings_unary_binary` return one mixture per embedding. Add a regression model with a unary-rate rule whose patterns embed twice in a species.
 - **Rust:** reproduced in `rust/crates/kade/src/odes.rs` (`add_reaction`: when `apply` performed an imperative operation on the copy of the mixture, the caller's mixture is poisoned with `Edges::poison`, so the next `build_snapshot` raises the same `Assert_failure`). Pinned by the kafuzz cases above (`kafuzz.py kade-recheck`).
 
+## UB-144: KaMoHa reads and writes outside its slot array for a negative file position (Medium, crash)
+
+- **OCaml:** `core/grammar/kfiles.ml`, `put` (lines 53–63), `file_move`, `file_delete`: the user's position is passed to `Mods.DynArray.get`/`set`; `core/dataStructures/dynamicArray.ml` checks only `length a > i` (true for every negative `i`); `core/dataStructures/largeArray.ml` uses `Array.unsafe_get`/`Array.unsafe_set`.
+- **Symptom:** `[1,["FileCreate",-1,"a",""]]` kills `KaMoHa` with SIGSEGV (it reads the array header as a `string option`); through `KappaSwitchman` the request is never answered and kappy hangs. Other negative positions read the word `8*i` bytes away from the array: a position `i` with `i mod 2^61` inside the array (e.g. `-2^62`, `-2^61`) aliases that slot (the catalog lists the file there, `FileGet` reports the negative rank); otherwise the answer contains heap bytes (`There is already P\x17...`), the heap is silently corrupted (`Ok`), or the process segfaults, depending on the heap layout.
+- **Cause:** no bounds check for negative indices in `DynArray.get`/`set`, unsafe accessors in `LargeArray`.
+- **Fix:** reject `position < 0` in `Kfiles.file_create`/`file_move` with an error result; make `DynArray.get`/`set` raise `Invalid_argument` for negative indices.
+- **Rust:** `rust/crates/kamoha/src/kfiles.rs` (`DynArr::slot`) reproduces the deterministic cases: the alias `i mod 2^61` when it is inside the array, a segmentation fault otherwise (OCaml's behaviour for `-1`). The other out-of-array accesses are memory-unsafe in OCaml and not reproducible (DV-5); `dev/oracle/kamoha_compare.py` uses only the positions `-1`, `-2^61` and `-2^62`. Issue draft: /data/fengs/kappa-hpc/runs/10/issues/UB-144.md.
+
+## UB-145: KaMoHa records a file even when its slot is taken; a refused FileMove loses the file's slot (Low)
+
+- **OCaml:** `core/grammar/kfiles.ml`, `put` (lines 53–63): `Hashtbl.replace catalog.elements id {rank; content}` before checking the slot; `file_move` (lines 73–79) clears the old slot before calling `put`.
+- **Symptom:** `FileCreate` of `b` at the slot of `a` answers `Slot 0 is not available. There is already a`, but `b` is recorded (`FileGet "b"` works, a new `FileCreate "b"` says it exists) and `FileDelete "b"` clears slot 0, so `a` silently leaves the catalog and the project. `FileMove` to a taken slot answers the same error, but the file has left its slot (gone from `FileCatalog` and `ProjectParse`) and `FileGet` reports the refused position; the parse cache is not reset, so `ProjectParse` keeps answering the old AST until the next change.
+- **Cause:** side effects before the check.
+- **Fix:** check the slot first and leave `catalog.elements` untouched on refusal; in `file_move`, check the target slot before releasing the old one.
+- **Rust:** reproduced in `rust/crates/kamoha/src/kfiles.rs` (`Catalog::put`, `file_move`); pinned by the `dupslot` and `move` sessions of `dev/oracle/kamoha_compare.py`. Issue draft: /data/fengs/kappa-hpc/runs/10/issues/UB-145.md.
+
+## UB-146: KaMoHa and KappaSwitchman answer a malformed message with the id of an earlier failed request (Low)
+
+- **OCaml:** `core/grammar/kamoha_mpi.ml` and `core/agents/kappaswitchman_mpi.ml`, `on_message`: `current_id := Some msg_id` once the id is read, reset to `None` only in the success continuation; the `with e ->` handler uses `!current_id`.
+- **Symptom:** after `[1,["FileCreate",0,"a"]]` (answered `[1,["Error",[... "Exception raised: ..."]]]`), the message `garbage` is answered `[1,["Error",[{"text":"Exception raised: Yojson.Json_error(\"Line 1, bytes 0-7:\\nExpected '[' but found 'garbage'\")"}],400]]` instead of the string `"...\nMessage format must be [ id, [\"Request\", ... ] ]"`.
+- **Cause:** the exception handler never resets `current_id`.
+- **Fix:** reset `current_id := None` at the start of `on_message`.
+- **Rust:** reproduced in `rust/crates/kamoha/src/mpi.rs` and `rust/crates/switchman/src/lib.rs` (`on_message`); pinned by the `stale_id` session of `kamoha_compare.py` and `bad-args` of `switchman_compare.py`. Issue draft: /data/fengs/kappa-hpc/runs/10/issues/UB-146.md.
+
+## UB-147: KappaSwitchman swaps the fwd and bwd radii of a local influence map (Low)
+
+- **OCaml:** `core/KaSa_rep/type_interface/public_data.ml`: `local_influence_map_to_json` (line 659) destructures `(accuracy, total, bwd, fwd, origin, map)`, `local_influence_map_of_json` (line 718) returns `(accuracy, total, fwd, bwd, origin, map)`. KaSa (`export_to_json.ml` line 143) uses the `to_json` order and writes the radii right; `kasa_client.ml` (`get_local_influence_map`) decodes with `of_json` and `kappaswitchman_mpi.ml` (line 428) encodes with `to_json`.
+- **Symptom:** `[3,["LOCAL_INFLUENCE_MAP","low",1,2,1,{"rule":0}]]` through `KappaSwitchman` answers `"fwd":2,"bwd":1` (KaSaAgent alone: `"fwd":1,"bwd":2`).
+- **Cause:** the two functions disagree on the order of the two `int option` components.
+- **Fix:** make `local_influence_map_of_json` return the `to_json` order (or use a record), and test the round trip with `fwd <> bwd`.
+- **Rust:** reproduced in `rust/crates/switchman/src/lib.rs` (the `LOCAL_INFLUENCE_MAP` arm of `Switchman::directive` passes the `of_json` tuple positionally to `local_influence_map_to_json`); covered by the corpus sessions of `dev/oracle/switchman_compare.py` (`fwd` 1, `bwd` 2). Issue draft: /data/fengs/kappa-hpc/runs/10/issues/UB-147.md.

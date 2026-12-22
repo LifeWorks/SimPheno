@@ -271,3 +271,43 @@ other models and of broken ASTs, every request kind with valid and invalid
 arguments, invalid requests, malformed messages) sent to both agents; plus
 command-line cases. `agent_compare.sh` with `RUST_KASA_AGENT=1` puts the
 Rust `KaSaAgent` next to `KappaSwitchman` (kappy scenarios on it).
+
+## `KaMoHa` and `KappaSwitchman` (Phase 10)
+
+With these two, kappy runs on an all-Rust stack: `KappaSwitchman` (crate
+`switchman`) starts `KaMoHa` (crate `kamoha`), `KaSimAgent` and
+`KaSaAgent` from the directory of its own executable (`/proc/self/exe`
+with every `KappaSwitchman` replaced; `fork`/`execvp` as `Lwt_process`).
+
+- `KaMoHa` (core/grammar/kamoha_mpi.ml, kfiles.ml): requests
+  `[id,["Directive",args...]]` read as `JsonUtil.read_variant` reads them
+  (no space before the first `[`, nothing checked after the last `]`, the
+  arguments read while the directive runs, so a bad tail is reported after
+  the effect); the file catalog reproduces `Hashtbl` + `Mods.DynArray`
+  (UB-144: negative positions; UB-145: refused creates/moves still change
+  the catalog); `ProjectParse` parses every slot from the last one with
+  `Klexer4.model` on one `Parsing.env` for the process; `ProjectOverwrite`
+  prints the AST with `Ast.print_parsing_compil_kappa`; `current_id` is
+  kept after an exception (UB-146). Output goes through the `Lwt_io.stdout`
+  model of `KaSaAgent`, also flushed at the `Lwt.pause` of `ProjectParse`.
+- `KappaSwitchman` (core/agents/kappaswitchman_mpi.ml,
+  kappaswitchman_agents_client.ml, core/api clients): one request at a
+  time from stdin; the agents' answers are read in a `poll` loop and wake
+  the waiting request through mailboxes; continuations run as in Lwt (the
+  KaSa locators of `project_parse` go on after a failed load; a
+  `ProjectParse` refused for a bad trailing token still loads the model).
+  `KaSimAgent`'s answers are passed on as written; `KaSaAgent`'s are
+  decoded and re-encoded with `Public_data` (UB-147: `fwd`/`bwd` swapped);
+  KaMoHa's ASTs through `Ast.compil_of_json`/`compil_to_json`. A dead agent
+  makes its pending request wait for ever, as in OCaml. A missing agent
+  binary is a race in OCaml (the failed `exec` is noticed when the event
+  loop handles `SIGCHLD`): Rust notices it at the first wait of its event
+  loop, one of OCaml's outcomes.
+
+Gates: `dev/oracle/kamoha_compare.py`, `dev/oracle/switchman_compare.py`
+(OCaml stack vs Rust stack: every directive on every corpus model,
+scripted errors, dying agents, random sequences, byte mutants, recorded
+kappy streams; `--kamoha-rec` records KaMoHa's input for
+`kamoha_compare.py --recorded`), `dev/oracle/agents_cli_compare.py`, and
+`agent_compare.sh` with `RUST_SWITCHMAN=1 RUST_KAMOHA=1 RUST_KASA_AGENT=1`
+(switchman path and `tests/kappy` on the all-Rust bin dir).

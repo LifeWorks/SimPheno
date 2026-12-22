@@ -1,0 +1,27 @@
+[package]
+name = "switchman"
+description = "KappaSwitchman, the front agent of kappy (core/agents/KappaSwitchman.ml, kappaswitchman_mpi.ml, kappaswitchman_agents_client.ml, core/api clients): Phase 10"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "KappaSwitchman"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+kamoha = { path = "../kamoha" }
+kappa-ds = { path = "../kappa-ds" }
+kappa-grammar = { path = "../kappa-grammar" }
+kappa-terms = { path = "../kappa-terms" }
+kappa-kasa = { path = "../kappa-kasa" }
+kappa-params = { path = "../kappa-params" }
+kasim = { path = "../kasim" }
+ocaml-compat = { path = "../ocaml-compat" }
+
+[lints]
+workspace = true

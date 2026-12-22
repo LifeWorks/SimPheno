@@ -420,13 +420,15 @@ fn usage_of(cli: &AgentCli) -> String {
     s
 }
 
-/// `Scanf.unescaped`
-fn unescaped(s: &[u8]) -> Option<Vec<u8>> {
+/// `Scanf.unescaped` (OCaml 4.14: `sscanf ("\"" ^ s ^ "\"") "%S%!"`);
+/// `None` is `Scan_failure`
+pub fn unescaped(s: &[u8]) -> Option<Vec<u8>> {
     let mut o = Vec::new();
     let mut i = 0;
     while i < s.len() {
         let c = s[i];
         if c == b'"' {
+            // the string ends here: `%!` fails on the rest
             return None;
         }
         if c != b'\\' {
@@ -434,10 +436,30 @@ fn unescaped(s: &[u8]) -> Option<Vec<u8>> {
             i += 1;
             continue;
         }
+        // a backslash at the end escapes the closing quote: no end
         let n = *s.get(i + 1)?;
         i += 2;
         match n {
-            b'\\' | b'"' | b'\'' | b' ' => o.push(n),
+            b'\r' => {
+                if s.get(i) == Some(&b'\n') {
+                    i += 1;
+                    while s.get(i) == Some(&b' ') {
+                        i += 1;
+                    }
+                } else {
+                    // `store_char` stores '\r' and skips the current char
+                    // (the closing quote at the end: no end of string)
+                    s.get(i)?;
+                    o.push(b'\r');
+                    i += 1;
+                }
+            }
+            b'\n' => {
+                while s.get(i) == Some(&b' ') {
+                    i += 1;
+                }
+            }
+            b'\\' | b'"' | b'\'' => o.push(n),
             b'n' => o.push(b'\n'),
             b't' => o.push(b'\t'),
             b'b' => o.push(8),
@@ -452,14 +474,12 @@ fn unescaped(s: &[u8]) -> Option<Vec<u8>> {
                 i += 2;
             }
             b'x' => {
-                let d = std::str::from_utf8(s.get(i..i + 2)?).ok()?;
-                o.push(u8::from_str_radix(d, 16).ok()?);
+                let d = s.get(i..i + 2)?;
+                if !d.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
+                o.push(u8::from_str_radix(std::str::from_utf8(d).ok()?, 16).ok()?);
                 i += 2;
-            }
-            b'o' => {
-                let d = std::str::from_utf8(s.get(i..i + 3)?).ok()?;
-                o.push(u8::try_from(u32::from_str_radix(d, 8).ok()?).ok()?);
-                i += 3;
             }
             _ => return None,
         }

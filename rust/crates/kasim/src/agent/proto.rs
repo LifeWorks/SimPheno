@@ -199,7 +199,7 @@ fn request_arg_known(name: &[u8]) -> bool {
 }
 
 /// `Api_types_j.read_plot_limit`
-fn read_plot_limit(lb: &mut Lb) -> R<Request> {
+pub fn read_plot_limit(lb: &mut Lb) -> R<Request> {
     let mut offset = None;
     let mut points = None;
     lb.read_record(|lb, k| {
@@ -216,7 +216,7 @@ fn read_plot_limit(lb: &mut Lb) -> R<Request> {
 }
 
 /// `Api_types_j.read_simulation_parameter`
-fn read_simulation_parameter(lb: &mut Lb) -> R<SimParam> {
+pub fn read_simulation_parameter(lb: &mut Lb) -> R<SimParam> {
     let mut period = None;
     let mut pause = None;
     let mut seed = None;
@@ -245,7 +245,7 @@ fn read_simulation_parameter(lb: &mut Lb) -> R<SimParam> {
 }
 
 /// `Api_types_j.read_project_parse`
-fn read_project_parse(lb: &mut Lb) -> R<Request> {
+pub fn read_project_parse(lb: &mut Lb) -> R<Request> {
     let mut sharing = None;
     let mut ast = None;
     let mut ov = None;

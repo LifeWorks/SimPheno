@@ -11,6 +11,7 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 | DV-2 | `--version` and version strings (KaSim, KaSimAgent; extended to every ported tool: KaSa, KaStor, KaDE, agents) | prints the Rust build's version string, not the OCaml build's | user, 2026-12-10; extended to all tools 2026-12-16 |
 | DV-3 | mvbdu stack overflow depth (KaSa; UB-116) | Rust raises `Stack_overflow` at a fixed recursion depth of 100 000 (`MAX_DEPTH`, 1 GiB main stack), not at OCaml's stack limit | user, 2026-12-18 |
 | DV-4 | `List_util.smart_map` stack overflow on huge species (KaSa `--compute-symmetries`, KaDE; UB-140) | Rust raises `Stack_overflow` when the depth of the tests map passes OCaml's measured limit at `ulimit -s 8192` (KaSa 174 534, KaDE 174 536), not at the real stack limit | user, 2026-12-18; KaDE 2026-12-20 |
+| DV-5 | Agents whose OCaml behaviour is not deterministic (KaMoHa, KappaSwitchman; UB-144) | Rust picks one OCaml outcome: negative positions outside the slot array segfault; a missing agent binary is noticed at the first event-loop wait; a non-progressing syntax-error recovery stops at a million errors and never answers; huge positions and `--backtrace` output not reproduced | user, 2026-12-20 |
 
 ## DV-1: simulation blobs (`-make-sim` / `-load-sim`)
 
@@ -90,3 +91,45 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 
 **Decision.** User, 2026-12-18: emulate with a calibrated limit. Revisit when UB-140 is fixed after the rewrite; the fix removes the overflow and this deviation.
 
+## DV-5: agents whose OCaml behaviour is not deterministic (KaMoHa, KappaSwitchman)
+
+In these cases what OCaml does depends on the heap layout, on timing, or
+on the machine's memory, so no single output exists to reproduce. The
+Rust port picks one outcome that OCaml also shows, and the harnesses
+classify the cases explicitly (user decision 2026-12-20).
+
+1. **Negative file positions (UB-144).** OCaml indexes the slot array
+   with `Array.unsafe_get`/`unsafe_set`. Rust reproduces the
+   deterministic cases: slot `i mod 2^61` when it is inside the array
+   (e.g. `-2^62`, `-2^61`), and a segmentation fault for `-1` (OCaml reads
+   the array header). Every other negative position reads or writes
+   outside the array in OCaml (heap bytes in the answer, silent heap
+   corruption, or SIGSEGV); Rust segfaults
+   (`rust/crates/kamoha/src/kfiles.rs`, `DynArr::slot`).
+   `dev/oracle/kamoha_compare.py` uses only `-1`, `-2^61` and `-2^62`.
+2. **Missing agent binary (`KappaSwitchman`).** OCaml forks, the exec
+   fails, and the exit is noticed when Lwt's event loop handles the
+   `SIGCHLD`, racing with the first request. Across 40 runs per
+   directory (job 316213), OCaml showed four outcomes: the request
+   refused (`kamoha agent has died`), the request answered, death by
+   `SIGPIPE`, or a hang. Rust notices the failed exec at the first wait
+   of its event loop, which is one of these outcomes. `dev/oracle/
+   agents_cli_compare.py` runs OCaml up to 60 times and accepts any
+   outcome it shows, plus Rust's `SIGPIPE` outcome when KaMoHa is the
+   missing agent. That outcome is one of OCaml's own (job 316213), but a
+   loaded node may not show it in 60 runs (job 317197 saw only refusals).
+3. **Syntax-error recovery that makes no progress (KaMoHa).** On some
+   models (e.g. one ending inside an agent after an unterminated quoted
+   label), `Klexer4.model` collects errors for ever. OCaml dies with
+   `Fatal error: out of memory` (rc -6) after about 20 s at 6 GB, or is
+   killed by the OOM killer without a limit. The Rust `KaMoHa` stops at a
+   million errors and never answers (as `kappa-grammar`'s `model4` does
+   for KaSim). Through the switchman, the request is never answered in
+   either case. `kamoha_compare.py` runs both agents under a 6 GB
+   address-space limit and classifies these sessions as `SKIP(oom)`;
+   `switchman_compare.py` limits each process of a stack to 12 GB.
+4. **Not reproduced.** Huge positions are excluded from the harness:
+   OCaml allocates the whole slot array, and depending on time and
+   memory it answers, raises `Out_of_memory`, or is killed. The
+   backtrace that `--backtrace` adds to a fatal error is not reproduced
+   either (it holds OCaml source locations).
