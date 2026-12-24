@@ -20,6 +20,7 @@ use kappa_grammar::pipeline::{compile, Options};
 use kappa_terms::model::Model;
 use oracle_client::{fbits, skip_requested, Oracle};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 fn rand_nbr(g: &mut SplitMix) -> Value {
     match g.below(4) {
@@ -191,6 +192,18 @@ fn run_model(o: &mut Oracle, f: &str, m: &Model, g: &mut SplitMix, seed: i64, st
     rec.ops.len()
 }
 
+/// A model without `%agent` (and `%token`) lines that uses counters (UB-11).
+fn implicit_counters(f: &str) -> bool {
+    use kappa_grammar::ast::{ParametricAgent, Site};
+    let Ok(c) = kappa_grammar::driver::parse_files_compil(Syntax::V4, &[f.to_string()]) else { return false };
+    if !c.signatures.is_empty() || !c.tokens.is_empty() {
+        return false;
+    }
+    kappa_grammar::ast::infer_agent_signatures(c).signatures.iter().any(|a| {
+        matches!(a, ParametricAgent::Present(_, sites, _) if sites.iter().any(|s| matches!(s, Site::Counter(_))))
+    })
+}
+
 #[test]
 fn matching_instances_expr_match_ocaml_on_corpus() {
     if skip_requested() {
@@ -198,7 +211,23 @@ fn matching_instances_expr_match_ocaml_on_corpus() {
     }
     let graphs: usize = std::env::var("KAPPA_MATCHING_GRAPHS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
     let max_files: usize = std::env::var("KAPPA_MATCHING_FILES").ok().and_then(|s| s.parse().ok()).unwrap_or(usize::MAX);
-    let mut o = Oracle::spawn().unwrap();
+    // UB-11 (counters compiler): the patched kappa_oracle of
+    // $KNOWN_DIFFS_PATCHED_BIN when it holds the fix; without it, the models
+    // whose counter signature is inferred (no %agent line) are skipped: the
+    // unpatched OCaml crashes on some that Rust compiles (KaSim's own
+    // snapshots of counter models)
+    let ub11 = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
+        .map(PathBuf::from)
+        .filter(|d| {
+            d.join("kappa_oracle").exists()
+                && std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-11"))
+        })
+        .map(|d| d.join("kappa_oracle"));
+    let mut o = match &ub11 {
+        Some(p) => Oracle::spawn_path(p.clone()).unwrap(),
+        None => Oracle::spawn().unwrap(),
+    };
+    let mut n_ub11 = 0;
     let mut g = SplitMix(0x4b);
     let (mut nfiles, mut nruns, mut nops) = (0, 0, 0);
     let mut stats = Default::default();
@@ -215,11 +244,17 @@ fn matching_instances_expr_match_ocaml_on_corpus() {
         if st.error.is_some() {
             continue;
         }
+        if ub11.is_none() && implicit_counters(&f) {
+            n_ub11 += 1;
+            continue;
+        }
         nfiles += 1;
         for k in 0..graphs {
             nops += run_model(&mut o, &f, &m, &mut g, (nfiles * 10 + k) as i64, &mut stats);
             nruns += 1;
         }
     }
-    eprintln!("matching: {nfiles} models, {nruns} graphs, {nops} ops; (ops, non-trivial results): {stats:?}");
+    eprintln!(
+        "matching: {nfiles} models, {nruns} graphs, {nops} ops ({n_ub11} implicit counter models skipped: no patched oracle with UB-11); (ops, non-trivial results): {stats:?}"
+    );
 }

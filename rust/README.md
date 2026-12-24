@@ -137,6 +137,7 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-1, UB-9 | KaSim and agents | `ValMap` double rotations lost weights, so rule instances of unary-rate rules were drawn with the wrong probabilities. Trajectories of models with unary-rate rules change. |
 | UB-18 (and the latent UB-8) | KaSim and agents | Two connected components picked on overlapping roots were applied as an event, instead of a null (clashing) event. Trajectories of rules with two or more multi-agent connected components that can overlap change. |
 | UB-61, UB-62 | KaStor and KaSim stories | The story table merged stories that are not isomorphic, and dropped stories. Story files, `*_Summary.dat` and occurrence counts change. |
+| UB-11, UB-12 | KaSim, KaDE and agents (compiler) | Counter values, tests or maxima below the counter minimum crashed (`Stack overflow`, or an internal error). Models without `%agent` lines now take the smallest counter value as the minimum, so KaSim's own snapshots of counter models compile and run; the other cases are located errors. |
 | UB-142 | KaDE | `Alg_expr_extra.simplify` rewrote four expression shapes wrongly, for example `6*'k'/3` printed as `0`. ODE files of every backend change on such expressions. |
 | UB-148 | KaDE | DOTNET observable groups lost a division by an integer constant. |
 
@@ -266,7 +267,7 @@ silently. Set `KAPPA_SKIP_ORACLE=1` to skip them, or `KAPPA_ORACLE` to
 point at `kappa_oracle.exe`. Some tests compare with OCaml binaries
 patched for the fixed upstream bugs. They take them from
 `KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md; the gates currently use
-`/data/fengs/kappa-hpc/runs/11/patched-ub7/bin`, see TESTING.md).
+`/data/fengs/kappa-hpc/runs/11/patched-ub11/bin`, see TESTING.md).
 
 ### Comparison scripts
 

@@ -1,0 +1,94 @@
+diff -ru a/core/grammar/ast.ml b/core/grammar/ast.ml
+--- a/core/grammar/ast.ml
++++ b/core/grammar/ast.ml
+@@ -1496,10 +1496,19 @@
+ 
+ let rec merge_sites_counter c = function
+   | [] -> [ Counter c ]
+-  | Counter c' :: _ as l
++  | Counter c' :: t
+     when fst c.Counters_info.counter_sig_name
+          = fst c'.Counters_info.counter_sig_name ->
+-    l
++    (* UB-11/UB-12: the inferred minimum is the smallest CEQ value seen *)
++    let c' =
++      match
++        c.Counters_info.counter_sig_min, c'.Counters_info.counter_sig_min
++      with
++      | Some (Some i, _), Some (Some i', _) when i < i' ->
++        { c' with Counters_info.counter_sig_min = c.Counters_info.counter_sig_min }
++      | (None | Some _), (None | Some _) -> c'
++    in
++    Counter c' :: t
+   | ((Port _ | Counter _) as h) :: t -> h :: merge_sites_counter c t
+ 
+ let rec merge_sites_port p = function
+diff -ru a/core/grammar/counters_compiler.ml b/core/grammar/counters_compiler.ml
+--- a/core/grammar/counters_compiler.ml
++++ b/core/grammar/counters_compiler.ml
+@@ -693,6 +693,14 @@
+               "PORT : <= should have been removed, not implemented"))
+     (* TODO now *)
+   in
++  (* UB-11/UB-12: a test below the minimum made a chain of negative length *)
++  if test < min_value then
++    raise
++      (ExceptionDefn.Malformed_Decl
++         ( "Counter "
++           ^ Loc.v counter.Ast.counter_name
++           ^ " is tested below its minimal value " ^ string_of_int min_value,
++           Loc.get_annot counter_test ));
+   let start_link_for_created : int = start_link_nb + (test - min_value + 1) in
+   let link_for_erased : int = start_link_nb + abs delta (*+ min_value*) in
+   let ag_info : (int * int) * bool =
+@@ -808,7 +816,7 @@
+           in
+           LKappa.raise_not_enough_specified ~status:"counter" ~side:"left"
+             agent_name c.Ast.counter_name
+-        | Some (test, _) ->
++        | Some (test, test_loc) ->
+           let agent_name =
+             Format.asprintf "@[%a@]"
+               (Signature.print_agent sigs)
+@@ -822,8 +830,6 @@
+             LKappa.raise_not_enough_specified ~status:"counter" ~side:"left"
+               agent_name c.Ast.counter_name
+           | Ast.CEQ j ->
+-            let p = Raw_mixture.VAL lnk_nb in
+-            let () = ports.(port_id) <- p in
+             let counter_sig =
+               Counters_info.get_counter_sig sigs counters_info
+                 raw_agent.Raw_mixture.a_type port_id
+@@ -839,6 +845,17 @@
+                            counter_name agent_name)))
+               | Some (Some min_value, _) -> min_value
+             in
++            (* UB-11/UB-12: a value below the minimum made a chain of
++               negative length; checked before the port is written *)
++            if j < min_value then
++              raise
++                (ExceptionDefn.Malformed_Decl
++                   ( "Counter " ^ Loc.v c.Ast.counter_name ^ " of agent "
++                     ^ agent_name ^ " is less than its minimal value "
++                     ^ string_of_int min_value,
++                     test_loc ));
++            let p = Raw_mixture.VAL lnk_nb in
++            let () = ports.(port_id) <- p in
+             let corrected_j = j - min_value in
+             let final_lnk_nb = lnk_nb + corrected_j in
+             let incrs =
+@@ -954,6 +971,14 @@
+              ^ " should have a lower bound",
+              loc_ag ))
+   in
++  (* UB-11: a maximum below the minimum made a chain of negative length *)
++  if max_val < min_value then
++    raise
++      (ExceptionDefn.Malformed_Decl
++         ( "Counter " ^ fst c_na ^ " of agent " ^ agent_name
++           ^ " has a maximal value " ^ string_of_int max_val
++           ^ " less than its minimal value " ^ string_of_int min_value,
++           loc ));
+   let incrs =
+     link_incr sigs 0
+       (max_val' + 1 - min_value)

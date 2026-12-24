@@ -5,13 +5,16 @@
 //! function arguments, tuples and constructor arguments right to left; the
 //! port keeps that order wherever an error or a warning can be raised.
 //!
-//! **Stack overflow (UB-11):** `add_incr` and `link_incr` recurse from 0
-//! until they reach their bound; with a negative bound OCaml recurses
-//! forever and dies with `Stack_overflow`. The port runs the first step
-//! (whose errors OCaml would raise first) and returns [`stack_overflow`].
-//! Very long but finite chains also overflow OCaml's stack (the depth
-//! depends on the process stack size); the port computes them, up to
-//! [`MAX_CHAIN`] agents, beyond which it reports [`stack_overflow`] too.
+//! **Stack overflow:** `add_incr` and `link_incr` recurse from 0 until they
+//! reach their bound; with a negative bound OCaml recurses forever and dies
+//! with `Stack_overflow`. Since the UB-11 fix (values and tests below the
+//! counter minimum, maximum below the minimum: located errors) a negative
+//! bound is unreachable; the port keeps the emulation (it runs the first
+//! step, whose errors OCaml would raise first, and returns
+//! [`stack_overflow`]). Very long but finite chains still overflow OCaml's
+//! stack (non-tail recursion; the depth depends on the process stack size);
+//! the port computes them, up to [`MAX_CHAIN`] agents, beyond which it
+//! reports [`stack_overflow`] too.
 
 use crate::ast::{
     Agent, AgentSig, ArrowNotation, Counter, CounterTest, EditNotation, MixExpr, ParametricAgent, ParsingCompil,
@@ -741,6 +744,14 @@ fn counter_becomes_port(
             return Err(KappaError::internal("PORT : <= should have been removed, not implemented", &Loc::dummy()))
         }
     };
+    // UB-11/UB-12: a test below the minimum made a chain of negative length
+    // (Stack overflow) or of length 0 (a dangling link)
+    if test < min_value {
+        return Err(KappaError::malformed(
+            format!("Counter {} is tested below its minimal value {min_value}", counter.counter_name.0),
+            &counter_test.1,
+        ));
+    }
     let start_link_for_created = int63::add(start_link_nb, int63::add(int63::sub(test, min_value), 1));
     let link_for_erased = int63::add(start_link_nb, int63::wrap(delta.wrapping_abs()));
     let ag_info = ((port_id, ra.ra_type), ra.ra_erased);
@@ -823,7 +834,7 @@ fn compile_counter_in_raw_agent(
             None => {
                 return Err(raise_not_enough_specified("counter", "left", &agent_name, &c.counter_name.0, &c.counter_name.1))
             }
-            Some((test, _)) => match test {
+            Some((test, test_loc)) => match test {
                 CounterTest::Cgte(_) | CounterTest::Clte(_) | CounterTest::Cvar(_) => {
                     return Err(raise_not_enough_specified(
                         "counter",
@@ -834,8 +845,6 @@ fn compile_counter_in_raw_agent(
                     ))
                 }
                 CounterTest::Ceq(j) => {
-                    *raw_.agent.a_ports.get_mut(port_id).ok_or_else(KappaError::index_out_of_bounds)? =
-                        raw_mixture::Link::Val(lnk_nb);
                     let cs = get_counter_sig(None, sigs, counters_info, raw_.agent.a_type, port_id)?;
                     let min_value = match &cs.counter_sig_min {
                         None | Some((None, _)) => {
@@ -849,6 +858,20 @@ fn compile_counter_in_raw_agent(
                         }
                         Some((Some(m), _)) => *m,
                     };
+                    // UB-11/UB-12: a value below the minimum made a chain of
+                    // negative length (Stack overflow) or of length 0 (a
+                    // dangling link); checked before the port is written
+                    if *j < min_value {
+                        return Err(KappaError::malformed(
+                            format!(
+                                "Counter {} of agent {} is less than its minimal value {min_value}",
+                                c.counter_name.0, agent_name
+                            ),
+                            test_loc,
+                        ));
+                    }
+                    *raw_.agent.a_ports.get_mut(port_id).ok_or_else(KappaError::index_out_of_bounds)? =
+                        raw_mixture::Link::Val(lnk_nb);
                     let corrected_j = int63::sub(*j, min_value);
                     let final_lnk_nb = int63::add(lnk_nb, corrected_j);
                     let incrs = add_incr(lnk_nb, final_lnk_nb, int63::add(corrected_j, 1), true, sigs)?;
@@ -939,6 +962,17 @@ fn rule_agent_with_max_counter(sigs: &Signatures, c: &CounterSig, agent_type: &A
             ))
         }
     };
+    // UB-11: a maximum below the minimum (`c{=5/+=2}`) made a chain of
+    // negative length (Stack overflow) or of length 0 (a dangling link)
+    if max_val < min_value {
+        return Err(KappaError::malformed(
+            format!(
+                "Counter {} of agent {agent_name} has a maximal value {max_val} less than its minimal value {min_value}",
+                c_na.0
+            ),
+            &loc,
+        ));
+    }
     let incrs =
         link_incr(sigs, int63::sub(int63::add(max_val2, 1), min_value), ((c_id, ag_id), false), false, 1, &loc, -1)?;
     let info = sigs.get_counter_agent_info()?;

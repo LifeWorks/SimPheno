@@ -70,7 +70,8 @@ impl Checker {
         Checker { oracle: Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}")), stats: BTreeMap::new() }
     }
 
-    /// Compare one case; `None` when OCaml stopped before `compil_of_ast`.
+    /// Compare one case; `None` when OCaml stopped before `compil_of_ast`, or
+    /// when the case was skipped (UB-11 without an oracle holding it).
     fn check(&mut self, syntax: Syntax, files: &[String], overwrite: &[(String, Nbr)], what: &str) -> Option<&'static str> {
         let s = if syntax == Syntax::V4 { 4 } else { 3 };
         let ow: Vec<_> = overwrite.iter().map(|(n, v)| json!([n, v.to_ocaml_string()])).collect();
@@ -83,40 +84,58 @@ impl Checker {
             let (got, warnings) = rust_result(syntax, files, overwrite)
                 .unwrap_or_else(|| panic!("{what}: OCaml parsed it, Rust did not"));
             let err = member("error", &resp).unwrap();
-            let tag = match got {
-                Ok(j) => {
-                    assert_eq!(err, &Json::Null, "{what}: OCaml raised, Rust compiled");
-                    let exp = member("ast_compiled", &resp).unwrap().to_compact_string();
-                    let got = j.to_compact_string();
-                    if exp != got {
-                        let at = exp.bytes().zip(got.bytes()).take_while(|(a, b)| a == b).count();
-                        let lo = at.saturating_sub(150);
-                        panic!(
-                            "{what}: ast_compiled differs at byte {at}\n ocaml: {}\n rust:  {}",
-                            exp.get(lo..(at + 150).min(exp.len())).unwrap_or("?"),
-                            got.get(lo..(at + 150).min(got.len())).unwrap_or("?")
-                        );
-                    }
-                    "ok"
-                }
-                Err(e) => {
-                    assert_eq!(err.to_compact_string(), e.to_compact_string(), "{what}: error");
-                    "error"
-                }
+            let exp_r = member("ast_compiled", &resp).unwrap().to_compact_string();
+            let (got_r, got_e) = match &got {
+                Ok(j) => (j.to_compact_string(), String::new()),
+                Err(e) => (String::new(), e.to_compact_string()),
             };
-            assert_eq!(
-                member("warnings", &resp).unwrap().to_compact_string(),
-                warnings.to_compact_string(),
-                "{what}: warnings"
-            );
-            tag
+            let same = err.to_compact_string() == (if got.is_ok() { "null".to_string() } else { got_e.clone() })
+                && (got.is_err() || exp_r == got_r)
+                && member("warnings", &resp).unwrap().to_compact_string() == warnings.to_compact_string();
+            if !same
+                && !common::oracle_has("UB-11")
+                && (common::ub11_ocaml_crash(&err.to_compact_string())
+                    || common::ub11_rust_error(&got_e)
+                    || common::ub11_implicit_counters(syntax, files))
+            {
+                // UB-11/UB-12: needs an oracle holding the fix
+                "UB-11 affected, skipped (no patched oracle with UB-11)"
+            } else {
+                let tag = match got {
+                    Ok(j) => {
+                        assert_eq!(err, &Json::Null, "{what}: OCaml raised, Rust compiled");
+                        let exp = member("ast_compiled", &resp).unwrap().to_compact_string();
+                        let got = j.to_compact_string();
+                        if exp != got {
+                            let at = exp.bytes().zip(got.bytes()).take_while(|(a, b)| a == b).count();
+                            let lo = at.saturating_sub(150);
+                            panic!(
+                                "{what}: ast_compiled differs at byte {at}\n ocaml: {}\n rust:  {}",
+                                exp.get(lo..(at + 150).min(exp.len())).unwrap_or("?"),
+                                got.get(lo..(at + 150).min(got.len())).unwrap_or("?")
+                            );
+                        }
+                        "ok"
+                    }
+                    Err(e) => {
+                        assert_eq!(err.to_compact_string(), e.to_compact_string(), "{what}: error");
+                        "error"
+                    }
+                };
+                assert_eq!(
+                    member("warnings", &resp).unwrap().to_compact_string(),
+                    warnings.to_compact_string(),
+                    "{what}: warnings"
+                );
+                tag
+            }
         };
         if member("error", &resp).unwrap() != &Json::Null {
             // an escaped exception can leave state behind: restart
             self.oracle = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
         }
         *self.stats.entry(format!("{syntax:?} {tag}")).or_insert(0) += 1;
-        (tag != "not configured").then_some(tag)
+        (tag != "not configured" && !tag.starts_with("UB-11")).then_some(tag)
     }
 }
 

@@ -132,6 +132,34 @@ impl Checker {
         let resp = parse(&line).unwrap_or_else(|e| panic!("{what}: {e}"));
         let Json::Assoc(exp) = resp else { panic!("{what}: not an object") };
         let mut got = rust_answer(&st);
+        if !common::oracle_has("UB-11") {
+            // UB-11/UB-12 (counters below their minimum, implicit counter
+            // signatures): without an oracle holding the fix, skip the
+            // cases where OCaml crashes or Rust answers differently for
+            // that reason
+            let text = |a: &[(String, Json)]| {
+                a.iter().find(|(k, _)| k == "error").map(|(_, v)| v.to_compact_string()).unwrap_or_default()
+            };
+            let all = |a: &[(String, Json)]| {
+                a.iter().map(|(k, v)| format!("{k}:{}", v.to_compact_string())).collect::<Vec<_>>()
+            };
+            // OCaml's UB-11 stack overflows happen in compil_of_ast, before
+            // ast_compiled (later ones: the dump overflow below)
+            let e = text(&exp);
+            let exp_crash = common::ub11_ocaml_crash(&e)
+                && (!e.contains("Stack overflow") || !exp.iter().any(|(k, _)| k == "ast_compiled"));
+            if all(&exp) != all(&got)
+                && (exp_crash
+                    || common::ub11_rust_error(&text(&got))
+                    || common::ub11_implicit_counters(opts.syntax, files))
+            {
+                self.bump("UB-11 affected, skipped (no patched oracle with UB-11)".into());
+                if exp.iter().any(|(k, _)| k == "error") {
+                    self.respawn();
+                }
+                return None;
+            }
+        }
         let overflow = Json::List(vec![Json::String("exn".into()), Json::String("Stack overflow".into())]);
         if exp.iter().any(|(k, v)| k == "error" && *v == overflow) && st.error.is_none() {
             // OCaml's non-tail-recursive `List.map` in a JSON writer of the

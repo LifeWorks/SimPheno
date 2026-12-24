@@ -1,0 +1,23 @@
+{
+  "ub": "UB-12",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Counters compiler: a counter value one below the (inferred) minimum gave a chain of length 0 and a dangling link (Internal Error 'Link N is problematic! LKappa is either broken or unused!'). Same root cause and fix as UB-11 (smallest '=' value as inferred minimum; located errors for values, tests and maxima below the minimum); its OCaml change is part of UB-11.patch; comparison strict against $KNOWN_DIFFS_PATCHED_BIN.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSa",
+      "KaDE",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-11"
+  },
+  "rules": []
+}

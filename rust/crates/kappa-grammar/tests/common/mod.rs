@@ -198,3 +198,34 @@ pub fn lexer_fix_affected(src: &[u8]) -> bool {
     }
     src.windows(2).any(|w| w == b"/*")
 }
+
+/// UB-11/UB-12 (counter values, tests or maxima below the counter minimum,
+/// dev/oracle/known_diffs/UB-11.patch): the unpatched OCaml crashes with
+/// `Stack overflow` or with the internal error of a dangling link
+/// (`Link N is problematic! LKappa ...`). True when `text` (an OCaml error
+/// or output) shows one of these crashes.
+pub fn ub11_ocaml_crash(text: &str) -> bool {
+    text.contains("Stack overflow") || (text.contains(" is problematic! ") && text.contains("LKappa"))
+}
+
+/// True when `text` (a Rust error or output) holds one of the located
+/// errors of the UB-11 fix.
+pub fn ub11_rust_error(text: &str) -> bool {
+    text.contains("less than its minimal value") || text.contains("is tested below its minimal value")
+}
+
+/// True when `files` are a model without `%agent` (and `%token`) lines that
+/// uses counters: its signature is inferred, and UB-11 changed the
+/// inferred counter minimum (the smallest `=` value, was the first one),
+/// so its compiled signature may differ from the unpatched OCaml's even
+/// where OCaml does not crash at that stage.
+pub fn ub11_implicit_counters(syntax: kappa_grammar::driver::Syntax, files: &[String]) -> bool {
+    use kappa_grammar::ast::{ParametricAgent, Site};
+    let Ok(c) = kappa_grammar::driver::parse_files_compil(syntax, files) else { return false };
+    if !c.signatures.is_empty() || !c.tokens.is_empty() {
+        return false;
+    }
+    kappa_grammar::ast::infer_agent_signatures(c).signatures.iter().any(|a| {
+        matches!(a, ParametricAgent::Present(_, sites, _) if sites.iter().any(|s| matches!(s, Site::Counter(_))))
+    })
+}

@@ -1,4 +1,4 @@
-"""Shared helper of the KaDE patched-oracle hooks (UB-142.py, UB-148.py).
+"""Shared helper of the KaDE patched-oracle hooks (UB-142.py, UB-148.py, UB-11.py).
 
 The expected Rust artifact of a case is the one written by the *combined*
 patched OCaml KaDE: the oracle sources with the patch of every fixed KaDE UB

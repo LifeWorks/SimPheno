@@ -1180,12 +1180,22 @@ fn merge_internals(mut acc: Internal, l: &Internal) -> Internal {
 }
 
 fn merge_sites_counter(c: CounterSig, mut l: Vec<Site<CounterSig>>) -> Vec<Site<CounterSig>> {
-    for s in &l {
-        if let Site::Counter(c2) = s {
-            if c2.counter_sig_name.0 == c.counter_sig_name.0 {
-                return l;
+    let same = l.iter().position(|s| matches!(s, Site::Counter(c2) if c2.counter_sig_name.0 == c.counter_sig_name.0));
+    if let Some(k) = same {
+        // UB-11/UB-12: the inferred minimum is the smallest CEQ value seen
+        // (OCaml kept the first one, so a smaller later value made a chain
+        // of negative length); the default (first value) and the maximum
+        // are kept
+        if let Site::Counter(c2) = &mut l[k] {
+            let smaller = matches!(
+                (&c.counter_sig_min, &c2.counter_sig_min),
+                (Some((Some(i), _)), Some((Some(i2), _))) if i < i2
+            );
+            if smaller {
+                c2.counter_sig_min = c.counter_sig_min;
             }
         }
+        return l;
     }
     // OCaml stops at the first counter of the same name; a port of the same
     // name does not stop the search

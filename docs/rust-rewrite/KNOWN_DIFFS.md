@@ -206,15 +206,18 @@ UBs with a kade_compare hook, from the copy `OUT/src` (dune builds there
 incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
 UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62) + UB-3 (with UB-4, UB-5,
-UB-6) + UB-7, 2026-12-22): `/data/fengs/kappa-hpc/runs/11/patched-ub7/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub7/bin`
-(older builds: `runs/11/patched-lex/bin` has everything but the parser fix
+UB-6) + UB-7 + UB-11 (with UB-12), 2026-12-24):
+`/data/fengs/kappa-hpc/runs/11/patched-ub11/bin`; gates
+export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub11/bin`
+(older builds: `runs/11/patched-ub7/bin` has everything but the counters
+fix UB-11, `runs/11/patched-lex/bin` has everything but UB-11 and the parser fix
 UB-7, `runs/11/patched61/bin` has everything but the lexer and parser fixes,
 `runs/11/patched1/bin` has everything but UB-61/UB-62 and the lexer fix
 and no `oracle_causal`, `runs/11/patched18/bin` has UB-142 + UB-148 + UB-18, and
 `runs/11/patched/bin` has KaDE only; with them the cases of the later fixes
 are DIFF). An entry whose OCaml change is part of another entry's patch
-(UB-9 in UB-1.patch, UB-62 in UB-61.patch, UB-4/UB-5/UB-6 in UB-3.patch)
+(UB-9 in UB-1.patch, UB-62 in UB-61.patch, UB-4/UB-5/UB-6 in UB-3.patch,
+UB-12 in UB-11.patch)
 has `"oracle_patch": ""`, so
 that the patch is applied once.
 Rebuild it whenever an entry with an `oracle_patch` is added or the oracle
@@ -361,6 +364,44 @@ the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-7 in its `PATCHES`).
 - `oracle_compile`, `oracle_compiled_json`, `oracle_lkappa_compiler` and
   `oracle_printers` have no UB-7 skip: they need the patched oracle with
   UB-7 if their fuzz inputs reach this error.
+
+### Patched counters compiler (UB-11/UB-12)
+
+**Status: Fixed in Rust (2026-12-24).** UB-11 with UB-12: a
+counter value, test or maximum below the counter minimum made a chain of
+counter agents of negative length (OCaml `Stack overflow`) or of length 0
+(`Internal Error ... Link N is problematic`). The inferred minimum of an
+implicit counter signature is now the smallest `=` value (KaSim's own
+snapshots of counter models compile and run); the other cases are located
+`Malformed_Decl` errors. Patch `UB-11.patch` (ast.ml, counters_compiler.ml);
+`UB-11.json` has `"oracle_patch": "UB-11.patch"`, `UB-12.json` is its
+`patch_of`: compared **strictly against the patched OCaml** of
+`$KNOWN_DIFFS_PATCHED_BIN` (UB-11 in its `PATCHES`).
+
+- `kappa-grammar/tests/oracle_compile.rs` and `oracle_lkappa_compiler.rs`:
+  when the oracle does not hold UB-11 (`common::oracle_has("UB-11")`), they
+  skip the differing cases where OCaml shows the crash
+  (`common::ub11_ocaml_crash`), Rust gives a UB-11 error
+  (`common::ub11_rust_error`) or the model is an implicit counter model
+  (`common::ub11_implicit_counters`), tagged "UB-11 affected, skipped".
+- `kasim/tests/messages_fuzz.rs`: when its OCaml KaSim does not hold UB-11,
+  a differing run with the OCaml crash or a Rust UB-11 error is skipped.
+- `kappa-sim/tests/oracle_matching.rs` (compiled corpus models sent to the
+  oracle's `sitegraph` command): the patched `kappa_oracle` of
+  `$KNOWN_DIFFS_PATCHED_BIN` when its `PATCHES` lists UB-11, otherwise the
+  unpatched one and the implicit counter models are skipped (the three
+  snapshot files, on which the unpatched OCaml overflows).
+- KaDE gates run the **unpatched** KaDE (`patched_bin.sh` keeps it), so
+  `UB-11.json` has one rule: hook `UB-11.py` for kade_compare and kafuzz's
+  KaDE mode, i.e. the expected artifact is the patched KaDE's
+  (`patched_kade.py`; `build_patched.sh` builds `only/UB-11/KaDE` for the
+  attribution). No KaDE gate input reaches the fix today (the hook explained
+  nothing in the gate of 2026-12-24; kafuzz writes only in-range counters);
+  integration_compare.sh has no UB-11 rule (no integration input feeds a
+  snapshot back).
+- KaSim trajectories are unchanged (integration patched-ub7 vs patched-ub11
+  0/159, kafuzz 0/3144 runs): the lockstep reference stays
+  /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
 
 ## Option alias substitution (UB-141)
 

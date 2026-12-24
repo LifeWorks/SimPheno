@@ -101,6 +101,8 @@ struct Worker {
     rust: PathBuf,
     /// the OCaml KaSim holds the parser fix UB-7
     ub7: bool,
+    /// the OCaml KaSim holds the counters fix UB-11 (with UB-12)
+    ub11: bool,
 }
 
 impl Worker {
@@ -108,7 +110,7 @@ impl Worker {
         let dir = base.join(format!("w{i}"));
         std::fs::create_dir_all(&dir).unwrap();
         let rust = base.join("rust-bin");
-        Worker { dir, ocaml: ocaml.to_path_buf(), rust, ub7: common::patches_have(ocaml, "UB-7") }
+        Worker { dir, ocaml: ocaml.to_path_buf(), rust, ub7: common::patches_have(ocaml, "UB-7"), ub11: common::patches_have(ocaml, "UB-11") }
     }
 
     fn link(&self, to: &Path) {
@@ -142,6 +144,15 @@ impl Worker {
             None => Ok(true),
             // UB-7: without the fix, OCaml locates this error at a stale slot
             Some(_) if !self.ub7 && ub7_loc() => Ok(false),
+            // UB-11/UB-12: without the fix, OCaml crashes on counters below
+            // their minimum (Rust: a located error, or the model runs)
+            Some(_)
+                if !self.ub11
+                    && ([&o.1, &o.2].iter().any(|b| common::ub11_ocaml_crash(&String::from_utf8_lossy(b)))
+                        || [&r.1, &r.2].iter().any(|b| common::ub11_rust_error(&String::from_utf8_lossy(b)))) =>
+            {
+                Ok(false)
+            }
             Some(w) => Err(format!(
                 "{w} differs ({args:?})\n--- ocaml stdout\n{}\n--- rust stdout\n{}\n--- ocaml stderr\n{}\n--- rust stderr\n{}",
                 String::from_utf8_lossy(&o.1),
@@ -222,7 +233,7 @@ fn kasim_messages_match_ocaml() {
     });
     let (ok, skipped, fails) = results.into_inner().unwrap();
     eprintln!(
-        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout, or UB-7 error location without a patched oracle with UB-7), {n_lexfix} mutants skipped (no patched oracle with UB-3), {} differ",
+        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout, or UB-7 error location / UB-11 counter crash without a patched oracle holding the fix), {n_lexfix} mutants skipped (no patched oracle with UB-3), {} differ",
         cases.len(),
         files.len(),
         fails.len()
