@@ -2,12 +2,13 @@
   "ub": "UB-148",
   "status": "fixed",
   "commit": "",
-  "summary": "KaDE Lin_comb.of_expr: an observable divided by an integer constant c (|c| >= 2) was scaled by the integer reciprocal 1/c = 0, so its DOTNET `begin groups` line was empty (`1 half_A ` for |A()|/2); now each coefficient is divided (Nbr.of_bin_alg_op DIV: integer when exact, float otherwise; `1 half_A 0.5*2,0.5*3`). DOTNET output only. Expected artifact = the one of the combined patched OCaml KaDE (every fixed KaDE UB's patch, UB-148.patch included; dev/oracle/known_diffs/build_patched.sh, directory KNOWN_DIFFS_PATCHED_BIN), attributed to UB-148 iff UB-148.patch alone changes the artifact (patched_kade.py). Hook UB-148.py; only kade_compare.py passes the ctx['rerun'] it needs.",
+  "summary": "KaDE Lin_comb.of_expr: an observable divided by an integer constant c (|c| >= 2) was scaled by the integer reciprocal 1/c = 0, so its DOTNET `begin groups` line was empty (`1 half_A ` for |A()|/2); now each coefficient is divided (Nbr.of_bin_alg_op DIV: integer when exact, float otherwise; `1 half_A 0.5*2,0.5*3`). DOTNET output only. Expected artifact = the one of the combined patched OCaml KaDE (every fixed KaDE UB's patch, UB-148.patch included; dev/oracle/known_diffs/build_patched.sh, directory KNOWN_DIFFS_PATCHED_BIN), attributed to UB-148 iff UB-148.patch alone changes the artifact (patched_kade.py). Hook UB-148.py; kade_compare.py and kafuzz's KaDE mode pass the ctx['rerun'] it needs.",
   "oracle_patch": "UB-148.patch",
   "rules": [
     {
       "gates": [
-        "kade_compare"
+        "kade_compare",
+        "kafuzz-kade"
       ],
       "artifacts": [
         "file *",

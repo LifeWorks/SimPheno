@@ -81,8 +81,8 @@ hooks) live next to the entry, in `known_diffs/UB-<n>/` or as
     (`"@missing"`: the Rust side must not have the artifact; `None`: the
     hook cannot tell, not explained). `ctx` has `gate`, `case`,
     `artifact`, and what the gate passes (`mask`, `args`/`opts`,
-    `workdir` for kafuzz; kade_compare also passes `rerun(binary)`, which
-    runs another KaDE on the case in the same setup and returns its masked
+    `workdir` for kafuzz; kade_compare and kafuzz's KaDE mode also pass
+    `rerun(binary)`, which runs another KaDE on the case in the same setup and returns its masked
     artifacts by name, so that a hook can take the expected output from an
     OCaml oracle patched with the same fix, as UB-142.py and UB-148.py do,
     see "Patched KaDE oracle" below). For content-dependent fixes that must also work
@@ -119,7 +119,7 @@ masked bytes.
 | `agents_cli_compare.py` | yes | line `KNOWN(UB-n) BINARY ARGS`; final line `, k known diffs` |
 | `integration_compare.sh` | yes | lines `KNOWN(UB-n) DIFF/RAWDIFF/STATUS/MISSING ...`; test line `KNOWN    KIND/TEST`; the REFFAIL check is skipped for a known file; final line `, KNOWN: k` |
 | `kasa_cli_compare.sh` | yes | line `KNOWN(UB-n,...) NAME: UB-n:artifact ...`; final line `, KNOWN: k` |
-| `dev/fuzz/kafuzz.py` (KaSim, kasa, kade) | yes | run verdict `known` (with `known`), `runs:` line gets `, k known (fixed UBs)`; not a divergence |
+| `dev/fuzz/kafuzz.py` (KaSim, kasa, kade) | yes | run verdict `known` (with `known`), `runs:` line gets `, k known (fixed UBs)`; not a divergence; KaDE mode hooks get `rerun(binary)` (the run's options on ../model.ka in a fresh `RUNDIR/rerunN`, kade_compare's masks) |
 | `agent_compare.sh` (agent/diff.py, diff_sw.py, malformed.py, astfuzz.py) | no | per-request diffs live in five helper scripts; wire with `seq_items` when a KaSimAgent-visible UB is fixed (UB-25, UB-26) |
 | `lockstep_*.sh`, `examples_compare.sh`, `interactive_compare.sh`, the `kasa_*_oracle.sh` stage oracles | no | trajectories and internal dumps: see "Patched oracle" below (`lockstep_examples.sh`, `examples_compare.sh`, `integration_compare.sh`, `agent_compare.sh` and kafuzz's KaSim mode take the OCaml simulation tools from the patched oracle: "Patched KaSim oracle") |
 
@@ -165,7 +165,8 @@ printers, JSON fields, KaDE expressions, KaMoHa answers).
 The KaDE fixes UB-142 and UB-148 are output-only, but the buggy OCaml
 output loses information (`6*'k'/3` printed as `0`, an empty DOTNET group),
 so their hooks take the expected artifact from an OCaml KaDE built with the
-fix, rerun on the case by kade_compare.py (`ctx["rerun"]`). With more than
+fix, rerun on the case by kade_compare.py or kafuzz's KaDE mode
+(`ctx["rerun"]`). With more than
 one such fix a single patched binary must contain **all** of them, or a case
 reaching two of the bugs could not be explained. Rule (shared by the hooks,
 `dev/oracle/known_diffs/patched_kade.py`):
@@ -186,9 +187,11 @@ reaching two of the bugs could not be explained. Rule (shared by the hooks,
   (strict). A directory without `PATCHES` (an old single-fix build such as
   /data/fengs/kappa-hpc/runs/11/ub142/bin) is taken as the binary of
   whichever hook asks: use it only for that one UB.
-- Without the binary, or in a gate that passes no `rerun` (only
-  kade_compare.py does; not kafuzz's KaDE mode nor integration_compare.sh
-  yet), the hooks explain nothing.
+- Without the binary, or in a gate that passes no `rerun` (kade_compare.py
+  and kafuzz's KaDE mode do; integration_compare.sh does not: its KaDE
+  commands run inside each test's README with other tools, so a rerun would
+  have to replay the whole README with KaDE switched; its UB-142/UB-148
+  differences stay strict there), the hooks explain nothing.
 
 Build (in a copy of the sources; the working tree is never patched):
 `dev/oracle/known_diffs/build_patched.sh OUT [UB-n ...]` (default: every

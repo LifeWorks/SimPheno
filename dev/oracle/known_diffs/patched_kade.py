@@ -21,8 +21,8 @@ PATCHES lists UB-n alone, the combined binary is UB-n's own and no only/
 binary is needed. When PATCHES lists several UBs and only/UB-n/KaDE is
 missing the hook explains nothing (strict), and without PATCHES at all (a
 legacy single-fix directory) the combined binary is taken as UB-n's own.
-In a gate that passes no ctx["rerun"] (only kade_compare.py does), or
-without the combined binary, the hooks explain nothing.
+In a gate that passes no ctx["rerun"] (kade_compare.py and kafuzz's KaDE
+mode do), or without the combined binary, the hooks explain nothing.
 """
 import os
 import sys

@@ -4,7 +4,7 @@ one written by an OCaml KaDE with the same fix (UB-142.patch).
 The unfixed OCaml rewrites lose the original expression (`6*'k'/3` is
 printed as `0`, `'k'/(1/3)` as `var(1)/3`), so the corrected output cannot
 be recomputed from the OCaml bytes; instead the gate reruns the case with
-the patched OCaml KaDE (ctx["rerun"], kade_compare.py) and the Rust
+the patched OCaml KaDE (ctx["rerun"], kade_compare.py or kafuzz kade) and the Rust
 artifact must equal its artifact byte for byte (after the gate's mask).
 
 The patched oracle is the combined one of every fixed KaDE UB (UB-142.patch,

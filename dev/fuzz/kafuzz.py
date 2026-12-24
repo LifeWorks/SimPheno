@@ -2066,16 +2066,18 @@ class KasaEnv:
         self.work = tempfile.mkdtemp(prefix="kafuzz-kasa.", dir=base)
 
 
-def kasa_run_side(env, w, side, opts):
+def kasa_run_side(env, w, side, opts, binary=None):
     """Runs one KaSa in w/side on ../model.ka; returns (status, stdout,
-    stderr): status is the exit code, "timeout" or "oom"."""
+    stderr): status is the exit code, "timeout" or "oom". binary: run it
+    instead of env.bins[side] (KaDE mode's ctx["rerun"])."""
     cwd = os.path.join(w, side)
     shutil.rmtree(cwd, ignore_errors=True)
     os.makedirs(cwd)
     hard = "%d" % (int(env.timeout) + 15)
-    if side == "ocaml" and os.path.basename(env.bins[side]).startswith(".bin-kasa-"):
+    if binary is None and side == "ocaml" and os.path.basename(env.bins[side]).startswith(".bin-kasa-"):
         opts = known_diffs.ocaml_argv(opts)  # e.g. UB-141 (KNOWN_DIFFS.md, option alias substitution)
-    cmd = ["prlimit", "--as=%d" % MEM_CAP, "timeout", "-s", "KILL", hard, env.bins[side], "../model.ka"] + opts
+    cmd = ["prlimit", "--as=%d" % MEM_CAP, "timeout", "-s", "KILL", hard, binary or env.bins[side],
+           "../model.ka"] + opts
     so_p, se_p = os.path.join(w, side + ".stdout"), os.path.join(w, side + ".stderr")
     with open(so_p, "wb") as so, open(se_p, "wb") as se:
         p = subprocess.Popen(cmd, cwd=cwd, stdout=so, stderr=se, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -2493,8 +2495,24 @@ def kade_compare_run(env, w, opts):
     kinds = [x[0] for x in items]
     res["verdict"] = "DIFF" if kinds else "identical"
     res["kinds"] = kinds
+    reruns = {}
+
+    def rerun(binary):
+        """the masked artifacts of a run of another KaDE (a patched OCaml
+        oracle, for known_diffs hooks such as UB-142) on this run, in the
+        same setup (w/rerunN, ../model.ka, the same options), as
+        kade_compare.py's: {"exit": .., "stdout": .., "stderr": .., "file P": ..}"""
+        if binary not in reruns:
+            side = "rerun%d" % len(reruns)
+            st, out, err = kasa_run_side(env, w, side, opts, binary)
+            arts = {"exit": str(st).encode(), "stdout": kc.mask(out), "stderr": kc.mask(err)}
+            for p, b in kc.produced(os.path.join(w, side)).items():
+                arts["file " + p] = kc.mask(b)
+            reruns[binary] = arts
+        return reruns[binary]
+
     return explain_known(res, "kafuzz-kade", os.path.basename(w), items, {"opts": opts, "workdir": w,
-                                                                          "mask": kc.mask})
+                                                                          "mask": kc.mask, "rerun": rerun})
 
 
 def kade_ocaml_syntax(env, w):
