@@ -1,0 +1,12 @@
+{
+  "ub": "UB-141",
+  "status": "fixed",
+  "commit": "",
+  "summary": "KaSa --counters-accuracy octagons (the documented key, also Octagons) fell through to the `_ -> Mi` case of Remanent_parameters.counter_domain, so the octagons domain ran only under the aliases oct/octo/octagon. Fixed by adding \"octagons\" to the Octagons case (OCaml UB-141.patch, line-neutral; Rust remanent_parameters.rs). The fixed behaviour of `octagons` is exactly the unpatched behaviour of `octo`, so the KaSa gates keep the unpatched OCaml and rewrite the option on its argv (ocaml_argv_subst, applied by known_diffs.ocaml_argv in kasa_compare.py and kafuzz's KaSa mode).",
+  "oracle_patch": "UB-141.patch",
+  "ocaml_argv_subst": [
+    ["--counters-accuracy", "octagons", "octo"],
+    ["--counters-accuracy", "Octagons", "octo"]
+  ],
+  "rules": []
+}

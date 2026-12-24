@@ -1,0 +1,11 @@
+--- a/core/parameters/remanent_parameters.ml
++++ b/core/parameters/remanent_parameters.ml
+@@ -297,7 +297,7 @@
+     Remanent_parameters_sig.counter_domain =
+       (match Tools.lowercase !Config.counter_analysis_domain with
+       | "mi" -> Remanent_parameters_sig.Mi
+-      | "octagon" | "oct" | "octo" -> Remanent_parameters_sig.Octagons
++      | "octagon" | "octagons" | "oct" | "octo" -> Remanent_parameters_sig.Octagons
+       | "abstract-multiset" | "am" | "abstract_multiset" ->
+         Remanent_parameters_sig.Abstract_multiset
+       | "non-relational" | "nr" | "non-rel" | "non_rel" | "non_relational" ->
