@@ -1812,9 +1812,12 @@ malformed 540/540, AST 2000/2000 × 2; no stray files.
 
 ## 12. Dropping OCaml (user decision 2026-12-25)
 
-The user decided to add these phases, and to keep emulating the remaining
-non-reproducible OCaml behaviour (DV-3, DV-4, DV-5) after the probes of
-groups 13, 17 and 18 have narrowed them. Order: finish the upstream fixes
+The user decided to add these phases, and NOT to keep emulating the
+non-reproducible OCaml behaviour of DV-3, DV-4 and DV-5 (stack-depth
+limits, emulated overflows, the agents' non-reproducible outcomes): the
+Rust tools give the correct result, the gates report the OCaml side's
+failures as KNOWN through registry rules, and DEVIATIONS.md says where
+OCaml differs. Done with groups 13 (DV-3), 17 (DV-5) and 18 (DV-4). Order: finish the upstream fixes
 first (fix order in UPSTREAM_BUGS.md), then phases 11–16. **No OCaml file
 is deleted without asking the user** (phase 16).
 
