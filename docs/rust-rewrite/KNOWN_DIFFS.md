@@ -17,7 +17,7 @@ UB-22, UB-24; fixed in Rust 2026-12-25, 0b9f0660c): strict comparison
 against the patched OCaml ("Patched KaSim fixes of batch b1" below).
 Batch b2 (UB-33, UB-34, UB-38, UB-39, UB-63, UB-64, UB-65, UB-68, UB-72,
 UB-75, UB-77, UB-78, UB-79; KaStor, story compression, the agents' CLI
-texts; fixed in Rust 2026-12-25, uncommitted): strict comparison against
+texts; fixed in Rust 2026-12-25, 21b04e4a2): strict comparison against
 the patched OCaml ("Patched KaStor fixes of batch b2" below).
 Current combined patched oracle: runs/11/patched-b2/bin.
 
@@ -945,7 +945,7 @@ UB-150), examples 0 of 202 runs, interactive sessions 63 of 124 (62 UB-21,
 
 ### Patched KaStor fixes of batch b2 (UB-33, UB-34, UB-38, UB-39, UB-63, UB-64, UB-65, UB-68, UB-72, UB-75, UB-77, UB-78, UB-79)
 
-**Status: Fixed in Rust (uncommitted, 2026-12-25).** One patch per bug,
+**Status: Fixed in Rust (2026-12-25, 21b04e4a2).** One patch per bug,
 each entry with `"oracle_patch"` and `"rules": []`, compared **strictly
 against the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN`:
 

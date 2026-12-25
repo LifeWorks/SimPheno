@@ -166,14 +166,14 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-21 | KaSim and agents | The "activity has become negative" error named the wrong rule, or died with `index out of bounds`, and read "ctivity". It now names the rule ("Activity of rule r1 has become negative"). |
 | UB-22 | KaSim | Three warnings printed at the end of the run (`... does not apply (anymore)`, a `$DIN` already on, the deadlock warning) showed the time and event of the end of the run. They now show those of the moment they happened. |
 | UB-24 | KaSim interactive mode and agents | An intervention whose mixture holds a bond (`$ADD 2 A(x[1]), B(y[1])`) was refused as "Creating new link type is forbidden" even when the model has that link. It is now applied; a link the model does not have is still refused. |
-| UB-33 | KaStor (and the KaStor agent) | A trace whose top-level fields were in another order than KaSim writes them (key-sorted by a pretty-printer, extra fields, `trace` before `model`) was refused (`trace lacks the field "dict" (at the right place)`). The fields are now read in any order. Fixed, uncommitted. |
-| UB-34, UB-64, UB-65 | KaStor and KaSim stories | `profiling.html` showed a nested "Build configuration" task for every story, a task left open on an empty causal grid, and an interrupted task's cell on stdout. The table now has one row pair per task. Fixed, uncommitted. |
-| UB-63 | KaStor and KaSim stories | The depth of a story in `*_Summary.dat` was the depth of its last event, not the largest one. Fixed, uncommitted (no corpus story was affected). |
-| UB-68 | KaStor | A trace (not written by KaSim) whose initial step creates agents and binds them failed with "Problematic initial event". It is now read. Fixed, uncommitted. |
-| UB-75 | KaStor and KaSim stories | Story compression printed (and ran) an `alpha-conversion` step after stages that cannot make a trace ambiguous. Fewer `- alpha-conversion` lines on stdout; stories unchanged. Fixed, uncommitted. |
-| UB-77, UB-78 | KaStor; the agents' `--delimiter` | A bad `-format` value crashed (`Malformed_Decl`); a second trace file gave "Deals only with 1 file" without a newline. Both are now usage errors (`-format: value X should be dot, html or json`, `only one trace file is accepted, 'F' is a second one`). "delimeter" is spelled "delimiter" in every agent. Fixed, uncommitted. |
-| UB-79 | KaStor agent mode | A `CONFIG` message that gave only some levels reset the others to the command line. They now keep their current values; a non-boolean value is the error `CONFIG: <key> must be a boolean`. Fixed, uncommitted. |
-| UB-38, UB-39, UB-72 | KaSa, KaStor (error texts) | Garbled error texts (`Scanf.Scan.failure(`, "Not a correct headkind" for a line style, "Compression mode has not been selected"). Fixed, uncommitted. |
+| UB-33 | KaStor (and the KaStor agent) | A trace whose top-level fields were in another order than KaSim writes them (key-sorted by a pretty-printer, extra fields, `trace` before `model`) was refused (`trace lacks the field "dict" (at the right place)`). The fields are now read in any order. Fixed in 21b04e4a2. |
+| UB-34, UB-64, UB-65 | KaStor and KaSim stories | `profiling.html` showed a nested "Build configuration" task for every story, a task left open on an empty causal grid, and an interrupted task's cell on stdout. The table now has one row pair per task. Fixed in 21b04e4a2. |
+| UB-63 | KaStor and KaSim stories | The depth of a story in `*_Summary.dat` was the depth of its last event, not the largest one. Fixed in 21b04e4a2 (no corpus story was affected). |
+| UB-68 | KaStor | A trace (not written by KaSim) whose initial step creates agents and binds them failed with "Problematic initial event". It is now read. Fixed in 21b04e4a2. |
+| UB-75 | KaStor and KaSim stories | Story compression printed (and ran) an `alpha-conversion` step after stages that cannot make a trace ambiguous. Fewer `- alpha-conversion` lines on stdout; stories unchanged. Fixed in 21b04e4a2. |
+| UB-77, UB-78 | KaStor; the agents' `--delimiter` | A bad `-format` value crashed (`Malformed_Decl`); a second trace file gave "Deals only with 1 file" without a newline. Both are now usage errors (`-format: value X should be dot, html or json`, `only one trace file is accepted, 'F' is a second one`). "delimeter" is spelled "delimiter" in every agent. Fixed in 21b04e4a2. |
+| UB-79 | KaStor agent mode | A `CONFIG` message that gave only some levels reset the others to the command line. They now keep their current values; a non-boolean value is the error `CONFIG: <key> must be a boolean`. Fixed in 21b04e4a2. |
+| UB-38, UB-39, UB-72 | KaSa, KaStor (error texts) | Garbled error texts (`Scanf.Scan.failure(`, "Not a correct headkind" for a line style, "Compression mode has not been selected"). Fixed in 21b04e4a2. |
 
 Because UB-1 is fixed, three upstream integration tests no longer match
 their `.ref` files when you run them with the Rust KaSim:
@@ -187,7 +187,7 @@ warning) and the `counter_perturbation.ka.ref` snapshots of
 (counter values) hold the outputs of the unfixed OCaml. Because of UB-75,
 the `LOG.ref` files of `tests/integration/cflows/*` hold one or two
 `- alpha-conversion` lines that the fixed KaStor no longer prints
-(uncommitted).
+(21b04e4a2).
 
 [`docs/rust-rewrite/KNOWN_DIFFS.md`](../docs/rust-rewrite/KNOWN_DIFFS.md)
 explains how the test gates still check the fixed tools strictly. The
