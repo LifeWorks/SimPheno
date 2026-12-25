@@ -1894,7 +1894,7 @@ known diff).
 - **OCaml:** `core/KaSa_rep/reachability_analysis/stochastic_classes.ml`: `get_nsites` (lines 112-127) returns `next_site_name (last_entry ...)`, the number of sites; `scan_rule_set` (lines 157-172) passes it to `Site_union_find.create`, which is `Storage.init parameters error n` (`core/KaSa_rep/more_datastructures/union_find.ml` line 64-65), and `Int_storage.init n` makes the keys `0 .. n`: one key too many. `print_stochastic_class` / `sprintf_array` (lines 195-264) then translate the extra key with `Handler.string_of_site`, which logs the two errors.
 - **Rust:** `rust/crates/kappa-kasa/src/reachability_analysis/stochastic_classes.rs` (`get_nsites`: `nsites + 1`; `SiteUnionFind::create(parameters, error, nsites)`), the same, as ported. Pinned by `oracle_influence.rs` (`ctmc_flow` stage) and `kasa_compare.py` (`dbgflow`).
 - **Fix:** create the union-find with the last site id (`last_entry`, i.e. `get_nsites - 1`), or make `get_nsites` return the last entry; the classes are unchanged, the dump loses the phantom entry and the two errors per agent. Rust: same. Gate impact: the `dbgflow` stdout of `kasa_compare.py`, `cli-049` of `kasa_cli_compare.sh`, the `ctmc_flow` trace stage.
-- **Status:** open (found in batch b4, (b4, 18b3c5336)); not fixed: filed for the maintainers.
+- **Status:** open (found in batch b4, 18b3c5336); not fixed: filed for the maintainers.
 - **Fix size:** S. **Depends on / group:** UB-110 (makes it visible).
 
 ## UB-154: `Parallel_bonds.apply_gen` derives "always parallel" for a pair whose second bond a rule creates without knowing the first partner (Medium, latent)
@@ -1905,7 +1905,7 @@ known diff).
 - **OCaml:** `core/KaSa_rep/reachability_analysis/parallel_bonds.ml`, `apply_gen` (from line 823): when the pre-states of the other sites match (`pre_state_other = state_unspecified && pre_state_other' = state_unspecified'`, lines 1004-1007), the rule's contribution is `Val true` if some closure tuple is `necessarily_double` and its stored value is missing or `can_only_be_parallel_bond` (lines 1016-1112). Suspect: `| error, None -> error, true, dynamic` (lines 1089-1090) takes a tuple with no value yet as "only parallel", and nothing re-applies the rule when that value later grows; in the repro `r3` creates `B.t` while the state of `B.z` is only known to be "bound to `A.z`", not to the same `A`.
 - **Rust:** `rust/crates/kappa-reachability/src/parallel_bonds.rs` (`ParallelBondsDomain::apply_gen`, the branch after the UB-130 match), the same code.
 - **Fix:** not designed. Find why the branch returns `Val true` here (treat a missing value as unknown, `Any`, or re-apply the rule when the closure tuple's value changes), check the `Fst` side on the corpus, then fix UB-130. Test: the repro must print only the A line.
-- **Status:** open (found in batch b4, (b4, 18b3c5336)); filed for the maintainers.
+- **Status:** open (found in batch b4, 18b3c5336); filed for the maintainers.
 - **Fix size:** M. **Depends on / group:** UB-130 (its fix exposes this), Parallel_bonds group UB-130/UB-131/UB-132.
 
 ## Not bugs (recorded so they are not "fixed" by mistake)
