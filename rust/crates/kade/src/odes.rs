@@ -887,17 +887,12 @@ fn add_reaction(
     debug(dm, "REACTANTS\n", &mut []);
     let reactants = network.petrify_mixture(parameters, compil, mixture, to_be_visited)?;
     debug(dm, "PRODUCT\n", &mut []);
+    // UB-143 (fixed in Rust): the rule is applied to a copy, so the unary
+    // case, which passes the same mixture for every embedding, reads the
+    // original graph each time (OCaml applied it to `mixture` itself and the
+    // next `build_snapshot` failed on the outdated `Edges.t`, edges.ml l.664).
     let mut products = mixture.clone();
-    let w = products.writes();
-    let r = i_::apply(compil, rule, embedding_forest, &mut products);
-    // OCaml's `Edges.t` is semi-persistent: the first imperative operation
-    // of `apply` marks `mixture` outdated (`tables <- None`). The unary case
-    // reuses the same mixture for every embedding (UB-143): its next
-    // `build_snapshot` raises `Assert_failure` (edges.ml, line 664).
-    if products.writes() != w {
-        mixture.poison();
-    }
-    r?;
+    i_::apply(compil, rule, embedding_forest, &mut products)?;
     let ok = i_::valid_mixture(compil, &mut network.cache, max_size, &mut products)?;
     if ok {
         let products = network.petrify_mixture(parameters, compil, &mut products, to_be_visited)?;
@@ -1433,22 +1428,12 @@ fn convert_obs(parameters: &Parameters, compil: &Compil, network: &mut Network) 
     Ok(())
 }
 
-/// DV-4 (UB-140): the depth of `smart_map (smart_map f) tests` past which
-/// OCaml KaDE dies with `Stack_overflow` while it turns the initial state
-/// into species (`Instantiation.subst_map_agent_in_event`), both in
-/// `network_from_compil` ("-initial states") and, with
-/// `--with-symmetries`, in `compute_symmetries_from_model`. Calibrated for
-/// KaDE (DNA ladders A = 9973, job 316133: NB = 5 passes this step, NB = 6
-/// overflows in it, with and without symmetries; KaSa's limit is 174 534);
-/// see DEVIATIONS.md. big_1: depth 875 003.
-const DV4_SMART_MAP_DEPTH: usize = 174_536;
-
 /// `species_of_initial_state compil network list`
 fn species_of_initial_state(compil: &Compil, network: &mut Network) -> KResult<Vec<Rc<Cc>>> {
     let init = compil.init.clone();
-    kappa_terms::instantiation::with_smart_map_depth_limit(DV4_SMART_MAP_DEPTH, || {
-        i_::species_of_initial_state(compil, &mut network.cache, &init)
-    })
+    // UB-140 (fixed in Rust): no depth limit (OCaml's `List_util.smart_map`
+    // overflowed its stack here on huge species; DV-4 no longer emulated)
+    i_::species_of_initial_state(compil, &mut network.cache, &init)
 }
 
 fn check_time_homogeneity(ignore_obs: bool, network: &mut Network) {

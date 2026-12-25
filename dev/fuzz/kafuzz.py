@@ -2529,8 +2529,19 @@ def kade_compare_run(env, w, opts):
             reruns[binary] = arts
         return reruns[binary]
 
-    return explain_known(res, "kafuzz-kade", os.path.basename(w), items, {"opts": opts, "workdir": w,
-                                                                          "mask": kc.mask, "rerun": rerun})
+    ctx = {"opts": opts, "workdir": w, "mask": kc.mask, "rerun": rerun,
+           "ocaml_run": so[1] + b"\n" + so[2], "rust_run": sr[1] + b"\n" + sr[2]}
+    if KD and kinds:
+        known, bad = KD.explain_all("kafuzz-kade", os.path.basename(w), items, ctx)
+        if bad and any(a.get("exit") == b"timeout" for a in reruns.values()):
+            # as kade_compare.py: the expected artifacts are a patched OCaml
+            # KaDE's (a known_diffs hook, e.g. UB-143: the unpatched OCaml
+            # crashed at once) and that run timed out, so they are unknown
+            res.update(verdict="skip", reason="patched OCaml timeout (%s)" % ", ".join(sorted({u for _, u in known}) or ["hook"]))
+        elif known and not bad:
+            res.update(verdict="known", known=known)
+        return res
+    return explain_known(res, "kafuzz-kade", os.path.basename(w), items, ctx)
 
 
 def kade_ocaml_syntax(env, w):

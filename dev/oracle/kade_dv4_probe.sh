@@ -1,17 +1,19 @@
 #!/bin/bash
-# DV-4 regression probe for KaDE (Phase 9): OCaml vs Rust KaDE on big_1-shaped
-# DNA ladders (dev/oracle/dv4_ladder.py) around the calibrated depth limit,
-# with and without --with-symmetries Forward. Compares exit code, stdout,
-# stderr and the output files. Run it in PBS (each case takes 1-4 min).
+# DV-4 / UB-140 regression probe for KaDE: OCaml vs Rust KaDE on big_1-shaped
+# DNA ladders (dev/oracle/dv4_ladder.py) on both sides of OCaml's former
+# smart_map depth limit, with and without --with-symmetries Forward.
+# Compares exit code, stdout, stderr and the output files. Run it in PBS
+# (each case takes about 1 min).
 #
 #   dev/oracle/kade_dv4_probe.sh OCAMLBIN RUSTBIN OUTDIR [CASES...]
 #
-# CASES are "A:NB:MODE" (MODE def | fwd); default: cases far from the
-# boundary on both sides: 2001:0 (finishes) and 9973:6, 9973:7, 9975:0
-# (overflow in the initial-states step), in both modes. Near the boundary
-# (9973:0..5) OCaml's result depends on the environment and the node (it
-# can overflow at later stages, or earlier than the calibration says), so
-# those cases are informative only (DEVIATIONS.md, DV-4).
+# CASES are "A:NB:MODE" (MODE def | fwd); default: 2001:0, 9973:6, 9973:7,
+# 9975:0 in both modes. Since UB-140 is fixed (2026-12-25) the Rust KaDE has
+# no depth limit (DV-4 is no longer emulated): with an OCaml KaDE holding
+# UB-140.patch (KNOWN_DIFFS_PATCHED_BIN, runs/11/patched-ub140/bin) every
+# case must be SAME; with the unpatched OCaml the ladders above the limit end
+# in "Stack overflow" in OCaml only, which is reported as KNOWN(DV-4)
+# (DEVIATIONS.md, DV-4), not DIFF. Any other difference is DIFF.
 set -u
 [ $# -ge 3 ] || { echo "usage: $0 OCAMLBIN RUSTBIN OUTDIR [A:NB:MODE ...]" >&2; exit 2; }
 OB=$(cd "$1" && pwd); RB=$(cd "$2" && pwd); mkdir -p "$3"; OUT=$(cd "$3" && pwd); shift 3
@@ -27,7 +29,10 @@ one() {
     mkdir -p "$d/$side"
     ( cd "$d/$side" && ulimit -s 8192 && timeout 3600 "$bin" ../m.ka -syntax 3 $F -d o > stdout 2> stderr; echo $? > rc )
   done
-  if diff -r -q "$d/ocaml" "$d/rust" > /dev/null; then echo "SAME $1 rc=$(cat "$d/ocaml/rc")"; else echo "DIFF $1 ocaml rc=$(cat "$d/ocaml/rc") rust rc=$(cat "$d/rust/rc")"; fi
+  if diff -r -q "$d/ocaml" "$d/rust" > /dev/null; then echo "SAME $1 rc=$(cat "$d/ocaml/rc")"
+  elif [ "$(cat "$d/ocaml/rc")" = 2 ] && grep -q "exception Stack.overflow" "$d/ocaml/stderr" && ! grep -q "Stack.overflow" "$d/rust/stderr"; then
+    echo "KNOWN(DV-4) $1 ocaml rc=2 (Stack overflow) rust rc=$(cat "$d/rust/rc")"
+  else echo "DIFF $1 ocaml rc=$(cat "$d/ocaml/rc") rust rc=$(cat "$d/rust/rc")"; fi
 }
 export -f one; export OB RB OUT ROOT
 printf '%s\n' "$@" | xargs -P "${JOBS:-8}" -I{} bash -c 'one {}' | sort | tee "$OUT/summary.txt"

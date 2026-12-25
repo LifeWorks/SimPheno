@@ -124,12 +124,6 @@ pub fn get_contact_map_int(state: State) -> Result<(State, Option<Rc<ContactMap>
     )
 }
 
-/// DV-4: the depth of `smart_map (smart_map f) tests` (see
-/// `kappa_terms::instantiation::with_smart_map_depth_limit`) past which
-/// OCaml KaSa 4.14 (ulimit -s 8192) dies with `Stack_overflow` in
-/// `species_of_initial_state_env`; calibrated on the cluster (DEVIATIONS.md).
-const DV4_SMART_MAP_DEPTH: usize = 174_534;
-
 /// `compute_symmetries ~accuracy_level _show_title state`
 fn compute_symmetries(level: AccuracyLevel, state: State) -> Result<(State, Option<Rc<SymmetriesT>>), Fatal> {
     let (state, env) = get_env(state)?;
@@ -143,12 +137,11 @@ fn compute_symmetries(level: AccuracyLevel, state: State) -> Result<(State, Opti
     let parameters = state.parameters.clone();
     let mut cache = kappa_symmetries::lkappa_auto::init_cache();
     let cc_cache = PreEnv::of_env(env.domain());
-    // DV-4 (UB-140): OCaml's non-tail `List_util.smart_map` over the tests
-    // of a big species overflows its 8 MB stack here
-    let (_, chemical_species) = kappa_terms::instantiation::with_smart_map_depth_limit(DV4_SMART_MAP_DEPTH, || {
+    // UB-140 (fixed in Rust): OCaml's non-tail `List_util.smart_map` over the
+    // tests of a big species overflowed its stack here; no limit (DV-4)
+    let (_, chemical_species) =
         kappa_symmetries::symmetry_interface::species_of_initial_state_env(false, &env, &contact_map_int, cc_cache, &init)
-    })
-    .map_err(kexn)?;
+            .map_err(kexn)?;
     let (state, contact_map) = export_api::get_contact_map(level, state)?;
     let rate_convention = parameters.marshalisable_parameters.rate_convention;
     let sym = symmetries::detect_symmetries(&parameters, &env, &mut cache, rate_convention, &chemical_species, &rules, &contact_map)

@@ -36,9 +36,10 @@ sets i, i+7, i+13 (mod the number of sets) each with a rotating backend.
 
 A run that exceeds --timeout (default 120 s), or that the OCaml side
 ends with "Out of memory", skips the case (SKIP) when it is the OCaml run;
-a Rust timeout or OOM is a difference, except when a known_diffs hook
-takes the expected artifacts from a patched OCaml KaDE whose run times out
-too (SKIP, "patched OCaml timeout"). Processes are run in their own
+a Rust timeout or OOM is a difference. When a known_diffs hook takes the
+expected artifacts from a patched OCaml KaDE whose run times out, a case
+with unexplained differences is skipped (SKIP, "patched OCaml timeout"),
+whether the Rust run timed out too or finished. Processes are run in their own
 session under `prlimit --as` (--mem-gb, default 16) and killed by process
 group on timeout.
 
@@ -226,6 +227,10 @@ CLI_MODELS = {
                 "A(x{u}) -> A(x{p}) @ 'k' - 'o'\nA(y{u}) -> A(y{p}) @ 'k' + 'o'\n%init: 1 A()\n",
     "ub137.ka": "%agent: A(x)\n%agent: B(a, b, c, y)\nA(x[y.B]) -> A(x[.]) @ 1\n%init: 10 A(x[1]), B(y[1])\n",
     "ub137b.ka": "%agent: A(x)\n%agent: B(y, z)\nA(x[y.B]) -> A(x[.]) @ 1\n%init: 10 A(x[1]), B(y[1])\n",
+    # UB-143: two unary embeddings of one rule into one species (unpatched OCaml: edges.ml assertion);
+    # ub143b: kafuzz KaDE round 2 case5020 (kade_models/ub143_case5020.ka), crashes with --truncate 3
+    "ub143.ka": "%agent: A(x, y)\n%init: 10 A(x[.], y[1]), A(x[.], y[1])\n'ring' A(x[./1]), A(x[./1]) @ 1 {2}\n",
+    "ub143b.ka": open(os.path.join(REPO, "dev", "oracle", "kade_models", "ub143_case5020.ka")).read(),
 }
 
 
@@ -280,6 +285,9 @@ def cli_cases(scratch):
         [m["ub135"], "--with-symmetries", "Forward", "--show-symmetries"],
         [m["ub135"], "--with-symmetries", "Backward", "--show-symmetries", "--debug"],
         [m["ub137"]], [m["ub137b"]], [m["ub137b"], "--ode-backend", "SBML"],
+        [m["ub143"], "--truncate", "3"], [m["ub143"], "--truncate", "3", "--ode-backend", "DOTNET"],
+        [m["ub143b"], "-syntax", "V4", "--rule-rate-convention", "Biochemist", "--no-site-across-bonds-domain",
+         "--truncate", "3"],
     ]
     cases = [{"id": "cli-%03d" % i, "src": "cli", "args": a, "cwd": None} for i, a in enumerate(l)]
     # an existing output file: no batch mode -> question on stderr, the
@@ -442,12 +450,15 @@ def compare_case(job):
         return reruns[binary]
 
     known, bad = KD.explain_all("kade_compare", case["id"], items,
-                                {"mask": mask, "args": case["args"], "rerun": rerun})
-    if (sides["rust"][1] == "timeout" and bad == ["Rust timeout"]
-            and any(l.startswith("exit ") and l.endswith(" vs timeout") for l, _ in known)):
+                                {"mask": mask, "args": case["args"], "rerun": rerun,
+                                 # whole runs, for when_ocaml_run / unless_rust_run rules (UB-140: OCaml-only stack overflow)
+                                 "ocaml_run": sides["ocaml"][2] + b"\n" + sides["ocaml"][3],
+                                 "rust_run": sides["rust"][2] + b"\n" + sides["rust"][3]})
+    if bad and any(a.get("exit") == b"timeout" for a in reruns.values()):
         # the expected artifacts are a patched OCaml KaDE's (a known_diffs
-        # hook) and that run times out too (e.g. UB-15: the unpatched OCaml
-        # stopped at once with an internal error): as for an OCaml timeout
+        # hook) and that run timed out (e.g. UB-15, UB-143: the unpatched
+        # OCaml stopped at once; the Rust run timed out too, or finished in
+        # less time than the patched OCaml): as for an OCaml timeout
         res["verdict"] = "SKIP"
         res["why"] = "patched OCaml timeout (%s)" % ", ".join(sorted({u for _, u in known}))
         shutil.rmtree(base, ignore_errors=True)

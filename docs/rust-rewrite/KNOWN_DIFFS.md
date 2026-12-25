@@ -66,7 +66,8 @@ hooks) live next to the entry, in `known_diffs/UB-<n>/` or as
   regexes must all match the OCaml run's stdout + stderr, and no
   `unless_rust_run` regex may match the Rust run's stdout + stderr. The
   bytes come from the gate (`ctx["ocaml_run"]`, `ctx["rust_run"]`); only
-  `kasa_compare.py` and kafuzz kasa pass them, so elsewhere a rule with
+  `kasa_compare.py`, kafuzz kasa, `kade_compare.py` and kafuzz kade (the
+  last two since UB-140, 2026-12-25) pass them, so elsewhere a rule with
   `when_ocaml_run` explains nothing. For a crash signature that changes
   every artifact of a case (UB-116: the OCaml KaSa's `Stack_overflow` in a
   deep mvbdu recursion, which Rust computes). An `accept` rule may use
@@ -787,6 +788,77 @@ cases of 6 kafuzz models out of 300 whose unnamed rules print a binding type
 with the wrong agent; UB-136 explained nothing: no KaDE trace case with
 symmetries), kasa agent SAME 2010, lockstep 57 OK, kamoha 3835 SAME, agents
 cli 82/82, agent stack OK, switchman 1499 SAME (4 after a timeout).
+
+Group 16 (**Fixed in Rust (2026-12-25)**): `UB-143.patch`
+(symmetry_interface.ml l.486, line-neutral: `Symmetry_interface.apply`
+applies the rule to `Edges.copy mix`). KaDE only: `UB-143.json` has one
+hook rule (`UB-143.py` via `patched_kade.py`, kade_compare and kafuzz's
+KaDE mode); combined patched oracle `runs/11/patched-ub143/bin` (PATCHES
+... UB-137 UB-143, `only/UB-143/KaDE`; KASA_PATCHES unchanged). The
+unpatched OCaml KaDE dies with the edges.ml line 664 assertion (exit 2, no
+ODE file) where a unary-rate rule embeds twice into one species; per the
+2026-12-25 policy the Rust KaDE writes the ODE file and the hook explains
+the OCaml crash with the patched KaDE's artifacts. Harness: when the
+hook's patched OCaml run times out, a case with unexplained differences is
+skipped as "patched OCaml timeout" in kade_compare.py and, new, in kafuzz's
+KaDE mode (with the fix some crashing runs build big networks: of the 34
+round-2 runs, 9 time out at 60 s in the patched OCaml; on a loaded node the
+Rust KaDE finished 2 of them, case5310 runs 0 and 2, before the patched
+OCaml did). Checks (runs/11/ub143): kafuzz `kade-recheck` of the 34
+round-2 divergences (runs/9/O/round2/kfz): vs the unpatched OCaml with the
+hook 25 KNOWN(UB-143), 9 SKIP (patched OCaml timeout; on the first run, before the skip rule covered a finished Rust run, case5310 runs 0 and 2 were DIFF); strict (KNOWN_DIFFS=0) 34 DIFF; vs the patched OCaml 25
+identical, 9 SKIP (OCaml timeout); `kade_compare.py --sources cli` vs the
+unpatched OCaml: SAME 112, KNOWN 8 (UB-135 2, UB-137 3, UB-143 3: the new
+`ub143.ka` / `ub143b.ka` cases); `cargo test -p kade` 5 passed, clippy 0.
+Reach (unpatched OCaml vs `only/UB-143/KaDE`, kafuzz KaDE seeds
+5000.. = round 2, 1093 models, strict): 34 runs differ, exactly the round-2
+divergences (17 models, all the assertion), 3139 identical, 106 OCaml
+timeouts. Gate all green (runs/11/ub143 build.sh / tests.sh / rest.sh,
+parts under 1 h): release build and clippy 0 warnings, 102 test binaries 0
+failures (246 tests), fuzz_regressions 20/20 under load, integration 159
+and with Rust KaSim/KaStor/KaSa/KaDE 264 OK, kasa cli 124 OK, kade compare
+OK (2887 cases: integration SAME 67, cli SAME 112 KNOWN 8, fuzz SAME 2369
+KNOWN 92 SKIP 239; KNOWN UB-15 1, UB-135 2, UB-137 37, UB-142 47, UB-143 13
+= 3 cli cases and 10 cases of one kafuzz model out of 300, fuzz-00167),
+kasa agent SAME 2010, lockstep 57 OK, kamoha 3835 SAME, agents cli 82/82,
+agent stack OK, switchman 1499 SAME (4 after a timeout). The gate's
+kade_compare ran before the skip rule was widened (that change only turns
+DIFF into SKIP; it found no DIFF). Stray: the tests part left an empty
+`rust/crates/kappa-mvbdu/output/profiling.html` (a test of that binary
+running in the package directory; seen once, removed).
+
+Group 18 (**Fixed in Rust (2026-12-25)**): `UB-140.patch`
+(`list_util.ml`: tail-recursive `smart_map`, `smart_filter`,
+`fold_right_map`; not line-neutral, no `__POS__` in the file). Every tool
+links it, so every binary of `runs/11/patched-ub140/bin` holds it
+(patched-ub143 set + UB-140; `"patched_kasa": true`, KASA_PATCHES ... UB-136
+UB-140); the gates comparing Rust with these patched binaries (KaSim,
+KaStor, the agents, KaSa and its stage oracles, the KaDE hooks' reruns)
+staying identical checks that the patch changes no result. The DV-4
+emulation is removed from Rust (DEVIATIONS.md, DV-4). Registry: one
+`accept` rule for the OCaml-only stack overflow (gates kasa_compare,
+kafuzz-kasa, kade_compare, kafuzz-kade; `when_ocaml_run: exception
+Stack.overflow`, `unless_rust_run: Stack.overflow`) -> KNOWN(UB-140);
+kade_compare.py and kafuzz's KaDE mode now give the hooks `ocaml_run` and
+`rust_run` (stdout + stderr of each side), as the KaSa gates do.
+`dev/oracle/kade_dv4_probe.sh` reports an OCaml-only `Stack overflow` as
+KNOWN(DV-4) and anything else that differs as DIFF. Checks (runs/11/ub140):
+OCaml-side check of the three functions (ocheck: old vs new
+`list_util`, order, sharing, 10^6 elements) 0 failures; probe P18 (KaSa and
+KaDE on big_1 and DNA ladders: patched OCaml = Rust everywhere it finishes,
+DEVIATIONS.md DV-4); `kade_dv4_probe.sh` vs the patched OCaml 8/8 SAME, vs
+the unpatched OCaml 2 SAME + 6 KNOWN(DV-4); `kasa_reachability_oracle.sh`
+sets 0-25 on integration + examples 0 DIFF (set 22: 2 SKIP as before);
+`kasa_compare.py` default sources 2484 SAME / 0 DIFF (4 SKIP); kafuzz KaSa
+seed 9940000 21200 runs identical, 0 DIFF (178 OCaml timeouts). Gate all
+green (runs/11/ub140 build.sh / tests.sh / rest.sh, parts under 1 h, every
+OCaml tool from patched-ub140): release build and clippy 0 warnings, 104
+test binaries 0 failures (248 tests, incl. `ub140_smart_map` 9 s and
+`kade` `ub140` 17 s), fuzz_regressions 20/20 under load, integration 159
+and with Rust KaSim/KaStor/KaSa/KaDE 264 OK, kasa cli 124 OK, kade compare
+OK (2887 cases, the same verdicts as group 16; UB-140 explained nothing),
+kasa agent SAME 2010, lockstep 57 OK, kamoha 3835 SAME, agents cli 82/82,
+agent stack OK, switchman 1499 SAME (4 after a timeout), no stray files.
 
 ## Option alias substitution (UB-141)
 

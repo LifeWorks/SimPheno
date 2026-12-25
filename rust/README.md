@@ -117,9 +117,10 @@ The ones a user may notice:
 - **DV-3 and DV-4, stack overflows.** On some pathological inputs, OCaml
   KaSa or KaDE dies with `Stack overflow`. One example is the
   50 000-agent species of `examples/large/big/big_1.ka` with
-  `--compute-symmetries`. Rust raises the same error at a depth calibrated
-  on OCaml with an 8 MB stack. Near that boundary, OCaml's own result
-  depends on its stack limit and environment.
+  `--compute-symmetries` (UB-140). Rust does not copy these crashes: it
+  computes the result, which is what OCaml gives once the bug behind the
+  overflow is fixed (UB-116, UB-140). The comparison gates report such
+  OCaml-only overflows as known differences.
 - **DV-5, agent behaviour that is not deterministic in OCaml.** For
   example, negative file positions in KaMoHa, or a missing agent binary.
   In these cases Rust picks one of the outcomes OCaml shows.

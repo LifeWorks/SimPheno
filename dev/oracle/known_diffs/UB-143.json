@@ -1,0 +1,24 @@
+{
+  "ub": "UB-143",
+  "status": "fixed",
+  "commit": "",
+  "summary": "KaDE's unary case (Rule_modes.Unary in Odes.compute_reactions) calls add_reaction for every embedding of compose_embeddings_unary_binary on the same mixture; Symmetry_interface.apply mutates it (semi-persistent Edges.t: tables <- None), so the second embedding's petrify_mixture dies with Assertion failed (edges.ml, line 664), exit 2, no ODE file (kafuzz KaDE round 2, e.g. runs/9/O/round2/kfz/divergences/case5020). Fixed: the rule is applied to Edges.copy mix. OCaml UB-143.patch (symmetry_interface.ml l.486, line-neutral, no __POS__); Rust kade odes.rs add_reaction no longer poisons the mixture (it already applied to a clone). KaDE only: hook UB-143.py (combined patched KaDE, kade_compare / kafuzz KaDE mode).",
+  "oracle_patch": "UB-143.patch",
+  "rules": [
+    {
+      "gates": [
+        "kade_compare",
+        "kafuzz-kade"
+      ],
+      "artifacts": [
+        "file *",
+        "stdout",
+        "stderr",
+        "exit"
+      ],
+      "expect": {
+        "hook": "UB-143.py"
+      }
+    }
+  ]
+}

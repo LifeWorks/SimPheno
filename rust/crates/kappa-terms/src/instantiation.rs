@@ -111,55 +111,12 @@ fn map_action<A: Copy>(f: &mut impl FnMut(A) -> KResult<A>, a: &Action<A>) -> KR
     })
 }
 
-thread_local! {
-    /// DV-4 (UB-140): when set, the `List_util.smart_map` recursion of
-    /// `subst_map_agent_in_event` over the tests raises `Stack_overflow`
-    /// past this depth, as OCaml does on its 8 MB stack.
-    static SMART_MAP_DEPTH_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// Runs `f` with the DV-4 depth limit of `subst_map_agent_in_event` set to
-/// `limit` (the calibration of one OCaml call context: see DEVIATIONS.md).
-pub fn with_smart_map_depth_limit<R>(limit: usize, f: impl FnOnce() -> R) -> R {
-    let old = SMART_MAP_DEPTH_LIMIT.with(|c| c.replace(Some(limit)));
-    let r = f();
-    SMART_MAP_DEPTH_LIMIT.with(|c| c.set(old));
-    r
-}
-
-/// The deepest nesting of OCaml's `smart_map (smart_map f) tests`: the
-/// outer recursion reaches the end of the list before applying the inner
-/// map, so the element at index i (from the head) is mapped below i + 1
-/// outer frames, and its own recursion adds its length.
-fn smart_map_depth<T>(tests: &[Vec<T>]) -> usize {
-    tests.iter().enumerate().map(|(i, l)| i + 1 + l.len()).max().unwrap_or(0)
-}
-
-/// `subst_map_agent_in_event f e` (fallible `f`)
+/// `subst_map_agent_in_event f e` (fallible `f`). OCaml's non-tail
+/// `List_util.smart_map` over the tests overflowed the stack on huge
+/// species (UB-140, fixed in Rust; DV-4 no longer emulated): the maps here
+/// are iterative and work at any size.
 pub fn subst_map_agent_in_event<A: Copy>(mut f: impl FnMut(A) -> KResult<A>, e: &Event<A>) -> KResult<Event<A>> {
     let f = &mut f;
-    if let Some(limit) = SMART_MAP_DEPTH_LIMIT.with(|c| c.get()) {
-        if smart_map_depth(&e.tests) > limit {
-            // the other fields are evaluated first (right to left), then
-            // the tests overflow before `f` is applied to any of them
-            for t in &e.connectivity_tests {
-                map_test(f, t)?;
-            }
-            for s in &e.side_effects_dst {
-                site(f, *s)?;
-            }
-            for (s, b) in &e.side_effects_src {
-                if let BindingState::BoundTo(x) = *b {
-                    site(f, x)?;
-                }
-                site(f, *s)?;
-            }
-            for a in &e.actions {
-                map_action(f, a)?;
-            }
-            return Err(kappa_ds::error::KappaError::Exn("Stack overflow".into()));
-        }
-    }
     // OCaml evaluates the record fields right to left; `f` is pure here
     // except for the exception raised, whose kind does not depend on order.
     Ok(Event {

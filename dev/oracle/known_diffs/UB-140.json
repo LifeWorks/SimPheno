@@ -1,0 +1,47 @@
+{
+  "ub": "UB-140",
+  "status": "fixed",
+  "commit": "",
+  "summary": "List_util.smart_map, smart_filter and fold_right_map recursed once per list element (not tail recursive): Instantiation.subst_map_agent_in_event (smart_map (smart_map ...) over the tests) overflowed the 8 MB native stack on the tests of a huge species (examples/large/big/big_1.ka: KaSa --compute-symmetries and KaDE die with Stack overflow, exit 2). Fixed: the three functions fold over the list of suffixes (heap instead of stack) with the same results, the same physical sharing and the same order of the calls to f. OCaml UB-140.patch (list_util.ml, not line-neutral, no __POS__ in the file; every tool links it, so it is in every patched binary and the patched-vs-Rust gates check that it changes nothing). Rust: already iterative; DV-4's calibrated-depth emulation (with_smart_map_depth_limit, DV4_SMART_MAP_DEPTH in kasa/kade) is removed (user policy 2026-12-25: no emulation of OCaml's stack limits). The rule below reports a run where the OCaml tool (unpatched, or patched: KaDE has later deep recursions) overflows its native stack and the Rust tool does not as KNOWN(UB-140) (DV-4). Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-140.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaStor",
+      "KaSa",
+      "KaDE",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [
+    {
+      "gates": [
+        "kasa_compare",
+        "kafuzz-kasa",
+        "kade_compare",
+        "kafuzz-kade"
+      ],
+      "cases": [
+        "*"
+      ],
+      "artifacts": [
+        "*"
+      ],
+      "when_ocaml_run": [
+        "exception Stack.overflow"
+      ],
+      "unless_rust_run": [
+        "Stack.overflow"
+      ],
+      "expect": {
+        "accept": "DV-4: the OCaml tool's native stack overflowed (List_util.smart_map before UB-140, or a later deep recursion of KaDE); the Rust tool has no depth limit and computes the result"
+      }
+    }
+  ]
+}

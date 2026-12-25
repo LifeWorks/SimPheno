@@ -169,8 +169,8 @@ dev/hpc/qrun.sh [-n NCPUS] [-t WALLTIME] [-m MEM] [-N NAME] [-q QUEUE] [-H HOST]
 The job runs in the current directory. It has the `kappa-oracle` opam
 switch and `~/.cargo/bin` on `PATH`, `JOBS` and `CARGO_BUILD_JOBS` set to
 `NCPUS`, `TMPDIR` on the node's local disk, and `ulimit -s 8192`. This
-stack limit matters: the DV-4 calibration and OCaml's `Stack_overflow`
-behaviour depend on it.
+stack limit matters: OCaml's `Stack_overflow` behaviour depends on it
+(DV-3, DV-4 in DEVIATIONS.md; the Rust tools no longer emulate it).
 
 The log is written to `/data/fengs/kappa-hpc/logs/NAME.JOBID.log`;
 `QRUN_LOGDIR` changes the directory. Every path you pass must be on

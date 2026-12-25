@@ -1,0 +1,7 @@
+--- a/core/symmetries/symmetry_interface.ml
++++ b/core/symmetries/symmetry_interface.ml
+@@ -484,3 +484,3 @@
+ let apply compil rule inj_nodes mix =
+-  apply_sigs ~debug_mode:compil.debug_mode compil.environment rule inj_nodes mix
++  apply_sigs ~debug_mode:compil.debug_mode compil.environment rule inj_nodes (Edges.copy mix)
+ 

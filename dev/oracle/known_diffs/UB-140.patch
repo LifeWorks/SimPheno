@@ -1,0 +1,87 @@
+--- a/core/dataStructures/list_util.ml
++++ b/core/dataStructures/list_util.ml
+@@ -35,27 +35,43 @@
+   | Some x -> x :: t
+   | None -> t
+ 
+-let rec smart_filter f = function
+-  | t :: q as l ->
+-    let q' = smart_filter f q in
+-    if f t then
+-      if q == q' then
+-        l
+-      else
+-        t :: q'
+-    else
+-      q'
+-  | l -> l
+-
+-let rec smart_map f = function
+-  | t :: q as l ->
+-    let q' = smart_map f q in
+-    let t' = f t in
+-    if t' == t && q' == q then
+-      l
+-    else
+-      t' :: q'
+-  | l -> l
++(* UB-140: tail recursive (heap instead of stack); same results, sharing
++   and order of the calls to f (last element first) as the former
++   recursive versions *)
++let suffixes l =
++  let rec aux acc = function
++    | [] -> acc
++    | _ :: q as l -> aux (l :: acc) q
++  in
++  aux [] l
++
++let smart_filter f l =
++  List.fold_left
++    (fun res l ->
++      match l with
++      | t :: q ->
++        if f t then
++          if q == res then
++            l
++          else
++            t :: res
++        else
++          res
++      | [] -> assert false)
++    [] (suffixes l)
++
++let smart_map f l =
++  List.fold_left
++    (fun res l ->
++      match l with
++      | t :: q ->
++        let t' = f t in
++        if t' == t && res == q then
++          l
++        else
++          t' :: res
++      | [] -> assert false)
++    [] (suffixes l)
+ 
+ let rev_mapi f l =
+   let rec aux_mapi i acc = function
+@@ -135,13 +151,12 @@
+   | [] -> []
+   | h :: q -> aux h q [ h ]
+ 
+-let rec fold_right_map f l x =
+-  match l with
+-  | [] -> [], x
+-  | h :: t ->
+-    let t', x' = fold_right_map f t x in
+-    let h', x'' = f h x' in
+-    h' :: t', x''
++let fold_right_map f l x =
++  List.fold_left
++    (fun (acc, x) h ->
++      let h', x' = f h x in
++      h' :: acc, x')
++    ([], x) (List.rev l)
+ 
+ let rec fold_left2 f x l1 l2 =
+   match l1, l2 with

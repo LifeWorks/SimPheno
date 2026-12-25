@@ -16,7 +16,8 @@ Remaining wrap-up items:
 - **S4:** a clean memory and time measurement of all tools against OCaml,
   on an idle node. Record the final numbers here and in the README.
 - **Upstream fixes:** the Medium, Low and Cosmetic bugs. When UB-116,
-  UB-140 and UB-144 are fixed, remove or reword DV-3, DV-4 and DV-5.
+  UB-140 and UB-144 are fixed, remove or reword DV-3, DV-4 and DV-5
+  (DV-3 and DV-4 reworded 2026-12-25: emulation removed).
 - **Harness gaps** (TESTING.md, "Harness gaps"):
   - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
     `integration_compare.sh`;
