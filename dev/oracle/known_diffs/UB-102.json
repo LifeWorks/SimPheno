@@ -1,0 +1,20 @@
+{
+  "ub": "UB-102",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Print_cckappa.print_removed_counters printed a missing upper bound of a removed counter test as the minus-infinity symbol ([2 .. -oo[ for c{>=2} removed). Fixed: the plus-infinity symbol. --debugging-mode compiled-rule dump only. OCaml UB-102.patch (print_cckappa.ml l.759, line-neutral); Rust kappa-kasa frontend/print_cckappa.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-102.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_frontend",
+      "oracle_kasa_influence",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

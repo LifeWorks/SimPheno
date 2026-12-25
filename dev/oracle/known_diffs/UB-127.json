@@ -1,0 +1,18 @@
+{
+  "ub": "UB-127",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Export.translate_scc_decomposition folded from [ [] ] by consing: one extra empty component (last) and the components and their pairs in reverse order, in KaSaAgent/KappaSwitchman POLYMERS replies and Export_to_json.get_scc_decomposition (not the KaSa binary, which uses the internal decomposition). Fixed: fold from [], List.rev each component and the outer list. OCaml UB-127.patch (export.ml l.1472-1476, line-neutral); Rust kasa export_api.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-127.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

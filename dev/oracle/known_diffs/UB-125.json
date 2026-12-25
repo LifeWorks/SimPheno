@@ -1,0 +1,18 @@
+{
+  "ub": "UB-125",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Export.compute_high_res_internal_influence_map read the error log before get_reachability_analysis and wrote it back after the High filter, dropping every error/warning of the reachability analysis it triggered (High/Full influence map computed before the reachability output). Fixed: the log is read after the analysis. OCaml UB-125.patch (export.ml l.975-976 swapped, line-neutral); Rust kasa export.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-125.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

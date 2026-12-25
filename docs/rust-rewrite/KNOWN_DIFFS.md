@@ -23,8 +23,12 @@ Batch b3 (UB-53, UB-54, UB-55, UB-56, UB-57, UB-58, UB-59, UB-67, UB-70,
 UB-71; story compression: strong pre-blackboard, event levels, the
 pseudo-inverse cut, the solver's counters (b3, 8773dd929)): strict
 comparison against the patched OCaml ("Patched KaStor fixes of batch b3"
-below). Current combined patched oracle: runs/11/patched-b3/bin (b3,
-8773dd929; before: runs/11/patched-b2/bin).
+below).
+Batch b4 (UB-83, UB-100, UB-102, UB-105, UB-106, UB-107, UB-108, UB-109,
+UB-110, UB-118, UB-123, UB-125, UB-127, UB-129, UB-149; KaSa (b4,
+uncommitted)): strict comparison against the patched OCaml KaSa ("Patched
+KaSa fixes of batch b4" below). Current combined patched oracle:
+runs/11/patched-b4/bin (b4, uncommitted; before: runs/11/patched-b3/bin).
 
 ## Problem
 
@@ -1065,6 +1069,49 @@ mode 3185 identical, 1 time-dependent difference (above), Layer-2 0
 failures.
 Split gate runs/11/b3: green (numbers in UPSTREAM_BUGS.md, "Batch b3
 checks").
+
+### Patched KaSa fixes of batch b4 (UB-83, UB-100, UB-102, UB-105, UB-106, UB-107, UB-108, UB-109, UB-110, UB-118, UB-123, UB-125, UB-127, UB-129, UB-149)
+
+**Status: Fixed in Rust (b4, uncommitted).** One patch per bug, each entry
+with `"patched_kasa": true` and `"rules": []`: the KaSa side of every gate
+(kasa_compare, kasa_cli_compare, kasa_agent_compare, integration, the
+reachability oracle, kafuzz kasa, the `oracle_kasa_*` stage tests) runs
+the patched OCaml KaSa of `$KNOWN_DIFFS_PATCHED_BIN` (its `KASA_PATCHES`
+lists them) and compares **strictly**. Applied in this order, all
+line-neutral except `UB-118.patch` (octo.ml has no `__POS__`):
+
+- `UB-83.patch` (prepreprocess.ml): the prefix of an edit rule is the
+  longest common prefix of its flattened sides.
+- `UB-100.patch` (preprocess.ml): `translate_view` tests the dead states
+  too.
+- `UB-102.patch` (print_cckappa.ml): `+oo` for a removed counter's bound.
+- `UB-105.patch` (quark.ml, algebraic_construction.ml; UB-105 + UB-106):
+  `mixtures_of_alg_expr` (polarity walk), `scan_var` over the positive and
+  negative instances; the Medium and High maps check each instance of a
+  composite variable (agent type guard; negative instances against the
+  other side of the rule); `get_var error v`. `UB-106.json`: `patch_of`
+  UB-105.
+- `UB-107.patch`, `UB-108.patch` (algebraic_construction.ml): no `False`
+  escapes `check_interface`; the dead/dead case returns `deal_with`.
+- `UB-109.patch` (local_influence_map.ml): `distance_prev` for `neg_bwd`.
+- `UB-110.patch` (ode_fragmentation.ml, stochastic_classes.ml): the
+  printers' error logs are kept.
+- `UB-118.patch` (octo.ml): the matrices on the logger.
+- `UB-123.patch` (agent_trace.ml): no `DISTRIB` dump.
+- `UB-125.patch`, `UB-127.patch` (export.ml): the High map's analysis log;
+  the SCC decomposition without the extra empty component.
+- `UB-129.patch` (side_effects_domain.ml), `UB-149.patch`
+  (parallel_bonds.ml): the side-effect trace; no pair of bonds on one site.
+
+UB-130 is not in the set: its proposed fix makes the pairs-of-bonds
+analysis unsound (UB-154); the withdrawn patch is in runs/11/b4/withdrawn.
+The step oracles runs/11/patched-b4a (= patched-b3 + UB-83, UB-100,
+UB-102), patched-b4b (+ UB-105, UB-107, UB-108, UB-109, UB-110) and
+patched-b4c (+ UB-118, UB-123, UB-125, UB-127), then patched-b4 (+ UB-129,
+UB-149) attribute each difference; gate scripts
+runs/11/b4/{build,testsA,testsB,rest1,rest2}.sh (the tests part split in
+two: `oracle_influence` alone takes about 38 min). Reach and gate numbers:
+UPSTREAM_BUGS.md, "Batch b4 checks".
 
 ## Option alias substitution (UB-141)
 

@@ -1,0 +1,20 @@
+--- a/core/KaSa_rep/flow/ode_fragmentation.ml
++++ b/core/KaSa_rep/flow/ode_fragmentation.ml
+@@ -1158,7 +1158,7 @@
+       (fun parameters error rule_id rule store_result ->
+         (*----------------------------------------------------------------------*)
+         (*PRINT*)
+-        let _ =
++        let error = (* UB-110: was let _ = *)
+           if
+             Remanent_parameters.get_do_ODE_flow_of_information parameters
+             && Remanent_parameters.get_trace parameters
+--- a/core/KaSa_rep/reachability_analysis/stochastic_classes.ml
++++ b/core/KaSa_rep/reachability_analysis/stochastic_classes.ml
+@@ -270,5 +270,5 @@
+   let error, result =
+     scan_rule_set parameters error handler cc_compil.Cckappa_sig.rules
+   in
+-  let _ = print_stochastic_class parameters error handler result in
++  let error = print_stochastic_class parameters error handler result in (* UB-110: was let _ = *)
+   error, result

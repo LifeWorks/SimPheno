@@ -574,8 +574,9 @@ fn print_removed_counters(p: &Parameters, (sa, condition): &(SiteAddress, Interv
         sy.open_int_interval_inclusive
     };
     let min = bound(p, condition.min, sy.minus_infinity);
-    // upstream: the missing upper bound is printed as minus infinity
-    let max = bound(p, condition.max, sy.minus_infinity);
+    // a missing upper bound is plus infinity (UB-102: upstream printed minus
+    // infinity)
+    let max = bound(p, condition.max, sy.plus_infinity);
     let close = if condition.max.is_none() {
         sy.open_int_interval_inclusive
     } else {

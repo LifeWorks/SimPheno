@@ -117,12 +117,13 @@ impl Domain for SideEffectsDomain {
                     (error, None) => warn(parameter, error, (FILE, 171), "", Exn::Exit, empty_side_effects()),
                     (error, Some(side_effects)) => (error, side_effects),
                 };
+                let already_seen = wset::mem(&target, &side_effects_r_id.seen);
                 let (error, seen) = wset::add_when_not_in(parameter, error, target, &side_effects_r_id.seen);
-                // OCaml tests `seen == side_effects_r_id.seen` (physical
-                // equality): `add_when_not_in` rebuilds the path to an
-                // element that is already there, so this only holds when the
-                // target is the root of the set (UB-129)
-                if seen.ptr_eq(&side_effects_r_id.seen) {
+                // "already seen" is a membership test (UB-129: upstream
+                // tested `seen == side_effects_r_id.seen`, physical equality,
+                // which `add_when_not_in` only keeps when the target is the
+                // root of the set)
+                if already_seen {
                     (error, (precondition, Vec::new()))
                 } else {
                     let (error, not_seen_yet) =

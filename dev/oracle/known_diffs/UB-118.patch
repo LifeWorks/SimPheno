@@ -1,0 +1,32 @@
+--- a/core/KaSa_rep/abstract_domains/numerical_domains/octo.ml
++++ b/core/KaSa_rep/abstract_domains/numerical_domains/octo.ml
+@@ -137,19 +137,25 @@
+     (*print_string (string_of_pro m x);print_string (print (get_cons m (Plus(x)) (Moins(x))));*)
+     error, m
+ 
++  (* on the logger, one variable per line, as Intertab.affiche (UB-118:
++     upstream printed on stdout, between <HR> and <BR>) *)
+   let affiche parameters error prod =
+-    print_string "<HR>";
+     let error' =
+       List.fold_left
+         (fun error x ->
+           let error, s = string_of_pro parameters error prod x in
+-          let () = print_string s in
++          let () =
++            Loggers.print_newline (Remanent_parameters.get_logger parameters)
++          in
++          let () = Occu1.print_trans parameters x in
++          let () =
++            Loggers.fprintf (Remanent_parameters.get_logger parameters) ": %s" s
++          in
+           error)
+         error
+         (Working_list_imperative.list prod.var)
+     in
+-    print_newline ();
+-    print_string "<BR>";
++    let () = Loggers.print_newline (Remanent_parameters.get_logger parameters) in
+     error'
+   (*List.iter
+        (fun x->

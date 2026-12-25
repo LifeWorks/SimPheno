@@ -529,8 +529,9 @@ pub fn get_internal_influence_map(level: AccuracyLevel, state: State) -> Result<
 }
 
 /// `compute_high_res_internal_influence_map`. The error log is read
-/// before the reachability analysis runs, so what the analysis logs is
-/// dropped (as in OCaml). `convert_influence_map` is not run (see
+/// after the reachability analysis runs, so what the analysis logs is
+/// kept (UB-125: upstream read it before and dropped those entries).
+/// `convert_influence_map` is not run (see
 /// [`compute_intermediary_internal_influence_map`]).
 fn compute_high_res_internal_influence_map(
     show: Show<'_>,
@@ -540,8 +541,8 @@ fn compute_high_res_internal_influence_map(
     let (state, compil) = get_c_compilation(state)?;
     let (state, medium) = get_intermediary_internal_influence_map(state)?;
     let parameters = state.parameters.clone();
-    let error = state.errors.clone();
     let (state, analyzer) = get_reachability_analysis(state)?;
+    let error = state.errors.clone();
     show(&state);
     let mut maybe_reachable = |error, pattern: &kappa_kasa::frontend::cckappa_sig::Mixture| {
         analyzer.borrow_mut().maybe_reachable(error, kappa_reachability::analyzer_headers::PatternMatchingFlag::Morphisms, pattern)

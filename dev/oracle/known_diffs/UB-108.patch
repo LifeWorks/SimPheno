@@ -1,0 +1,22 @@
+--- a/core/KaSa_rep/influence_map/algebraic_construction.ml
++++ b/core/KaSa_rep/influence_map/algebraic_construction.ml
+@@ -182,7 +182,7 @@
+               let error, ag2 =
+                 complete_interface parameters error handler ag2
+               in
+-              let error, (_bool, (to_do, already_done)) =
++              let error, (bool, (to_do, already_done)) =
+                 deal_with error
+                   (fun parameter error ->
+                     Ckappa_sig.Site_map_and_set.Map.iter2 parameter error
+@@ -204,8 +204,8 @@
+                           error))
+                   ag1 ag2 bonds1 bonds2 (to_do, already_done)
+               in
+-              (* to do check consistency of dead sites *)
+-              error, (true, (to_do, already_done))
++              (* the result of deal_with is returned (UB-108: was true) *)
++              error, (bool, (to_do, already_done))
+             | Cckappa_sig.Agent ag2 ->
+               let error, ag2 =
+                 complete_interface parameters error handler ag2

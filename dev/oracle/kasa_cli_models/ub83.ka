@@ -1,0 +1,5 @@
+%agent: A(x{u p})
+%agent: B(y{u p})
+'r1' A(x{u/p}), B(y{#/p}) @ 1
+'r2' B(y{p/u}) @ 1
+%init: 10 A(x{u}), B(y{u})

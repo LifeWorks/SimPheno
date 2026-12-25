@@ -494,8 +494,9 @@ fn translate_scc_decomposition(state: State, internal: &rs::InternalSccDecomposi
     let mut error = state.errors.clone();
     let parameters = state.parameters.clone();
     let (state, handler) = export::get_handler(state)?;
-    // fold_left consing, from `[ [] ]`
-    let mut scc: kappa_kasa::public_data::Scc = vec![Vec::new()];
+    // the components and their pairs in order, no extra empty component
+    // (UB-127: upstream consed from `[ [] ]`)
+    let mut scc: kappa_kasa::public_data::Scc = Vec::new();
     for list in internal {
         let mut store_list = Vec::new();
         for &((ag, st), (ag2, st2)) in list {
@@ -506,9 +507,9 @@ fn translate_scc_decomposition(state: State, internal: &rs::InternalSccDecomposi
             let (e, site2) = handler::translate_site(&parameters, e, &handler, ag2, st2);
             let site2 = simplify_site(&site2);
             error = e;
-            store_list.insert(0, ((agent, site), (agent2, site2)));
+            store_list.push(((agent, site), (agent2, site2)));
         }
-        scc.insert(0, store_list);
+        scc.push(store_list);
     }
     Ok((State { errors: error, ..state }, scc))
 }

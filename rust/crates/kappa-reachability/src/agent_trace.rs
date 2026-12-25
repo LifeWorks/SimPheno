@@ -19,7 +19,6 @@ use kappa_kasa::frontend::ckappa_sig::{
 };
 use kappa_kasa::frontend::handler::{self, InfoFlags};
 use kappa_kasa::ok;
-use kappa_logging::channel::OutChannel;
 use kappa_logging::graph_loggers;
 use kappa_logging::graph_loggers_sig::{self as gls, Linestyle, Options, Shape};
 use kappa_logging::loggers::{self, Encoding};
@@ -597,7 +596,8 @@ fn compute_var_set(ts: &TransitionSystem) -> (IntMap<HconsedVariablesList>, IntM
     })
 }
 
-/// `distrib_list` (the debugging version, which prints on stdout)
+/// `distrib_list` (UB-123: upstream used a debugging redefinition that
+/// printed the five lists on stdout after a `DISTRIB` line)
 fn distrib_list(list1: &[CSiteName], list2: &[CSiteName]) -> (Vec<CSiteName>, Vec<CSiteName>, Vec<CSiteName>) {
     let mut l12 = Vec::new();
     let mut l1wo2 = Vec::new();
@@ -625,20 +625,6 @@ fn distrib_list(list1: &[CSiteName], list2: &[CSiteName]) -> (Vec<CSiteName>, Ve
             j += 1;
         }
     }
-    let out = OutChannel::stdout();
-    let f = |list: &[CSiteName]| {
-        for s in list {
-            out.output_string(format!("{s};"));
-        }
-        out.output_string("\n");
-    };
-    out.output_string("DISTRIB\n");
-    f(list1);
-    f(list2);
-    f(&l12);
-    f(&l1wo2);
-    f(&l2wo1);
-    out.output_string("\n");
     (l12, l1wo2, l2wo1)
 }
 

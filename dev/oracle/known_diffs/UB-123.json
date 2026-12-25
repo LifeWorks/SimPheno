@@ -1,0 +1,18 @@
+{
+  "ub": "UB-123",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Agent_trace redefined distrib_list as a debugging wrapper that printed DISTRIB and the five site lists on stdout (local traces / separating transitions with --add-singular-macrostates/-microstates). Fixed: the wrapper is removed (OCaml: replaced by a comment and blank lines, line-neutral); Rust kappa-reachability agent_trace.rs distrib_list prints nothing. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-123.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

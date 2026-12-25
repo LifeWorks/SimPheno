@@ -666,8 +666,83 @@ fn scan_mixture_in_var(
     (error, quarks)
 }
 
-/// `scan_var parameter error handler var_id var quarks` (only a
-/// `KAPPA_INSTANCE` at the root is scanned, positively)
+/// `mixtures_of_alg_expr pol acc var` (UB-105): the Kappa instances of
+/// an algebraic expression, pushed onto (positive, negative) lists in
+/// traversal order (the reverse of the OCaml lists, which are consed).
+/// `pol`: `Some(true)` positive, `Some(false)` negative, `None` both. `SUM`
+/// keeps the polarity, `MINUS` flips its right operand, `UMINUS` flips,
+/// the branches of `IF` keep it; the other operators, the condition of
+/// `IF` and the derivatives give both; constants, tokens, state and
+/// variable references add nothing.
+pub fn mixtures_of_alg_expr<'a>(
+    pol: Option<bool>,
+    acc: &mut (Vec<&'a Mixture>, Vec<&'a Mixture>),
+    var: &'a AlgExpr<Mixture, String>,
+) {
+    use kappa_ds::operator::{BinAlgOp, UnAlgOp};
+    let add = |m: &'a Mixture, acc: &mut (Vec<&'a Mixture>, Vec<&'a Mixture>)| match pol {
+        Some(true) => acc.0.push(m),
+        Some(false) => acc.1.push(m),
+        None => {
+            acc.0.push(m);
+            acc.1.push(m);
+        }
+    };
+    let flip = pol.map(|b| !b);
+    match var {
+        AlgExpr::KappaInstance(m) => add(m, acc),
+        AlgExpr::BinAlgOp(BinAlgOp::Sum, a, b) => {
+            mixtures_of_alg_expr(pol, acc, &a.0);
+            mixtures_of_alg_expr(pol, acc, &b.0);
+        }
+        AlgExpr::BinAlgOp(BinAlgOp::Minus, a, b) => {
+            mixtures_of_alg_expr(pol, acc, &a.0);
+            mixtures_of_alg_expr(flip, acc, &b.0);
+        }
+        AlgExpr::UnAlgOp(UnAlgOp::UMinus, a) => mixtures_of_alg_expr(flip, acc, &a.0),
+        AlgExpr::BinAlgOp(_, a, b) => {
+            mixtures_of_alg_expr(None, acc, &a.0);
+            mixtures_of_alg_expr(None, acc, &b.0);
+        }
+        AlgExpr::UnAlgOp(_, a) | AlgExpr::DiffToken(a, _) => mixtures_of_alg_expr(None, acc, &a.0),
+        AlgExpr::DiffKappaInstance(a, m) => {
+            mixtures_of_alg_expr(None, acc, &a.0);
+            acc.0.push(m);
+            acc.1.push(m);
+        }
+        AlgExpr::If(c, a, b) => {
+            mixtures_of_bool(acc, &c.0);
+            mixtures_of_alg_expr(pol, acc, &a.0);
+            mixtures_of_alg_expr(pol, acc, &b.0);
+        }
+        AlgExpr::Const(_) | AlgExpr::TokenId(_) | AlgExpr::StateAlgOp(_) | AlgExpr::AlgVar(_) => {}
+    }
+}
+
+/// `mixtures_of_bool acc b`: the instances of a condition, with both
+/// polarities
+fn mixtures_of_bool<'a>(
+    acc: &mut (Vec<&'a Mixture>, Vec<&'a Mixture>),
+    b: &'a kappa_terms::alg_expr::BoolExpr<Mixture, String>,
+) {
+    use kappa_terms::alg_expr::BoolExpr;
+    match b {
+        BoolExpr::True | BoolExpr::False => {}
+        BoolExpr::BinBoolOp(_, x, y) => {
+            mixtures_of_bool(acc, &x.0);
+            mixtures_of_bool(acc, &y.0);
+        }
+        BoolExpr::UnBoolOp(_, x) => mixtures_of_bool(acc, &x.0),
+        BoolExpr::CompareOp(_, x, y) => {
+            mixtures_of_alg_expr(None, acc, &x.0);
+            mixtures_of_alg_expr(None, acc, &y.0);
+        }
+    }
+}
+
+/// `scan_var parameter error handler var_id var quarks`: every Kappa
+/// instance of the expression is scanned, positively and/or negatively
+/// (UB-105: upstream scanned only a bare instance at the root, positively)
 fn scan_var(
     parameter: &Parameters,
     error: Errors,
@@ -676,10 +751,19 @@ fn scan_var(
     var: &AlgExpr<Mixture, String>,
     quarks: Quarks,
 ) -> (Errors, Quarks) {
-    match var {
-        AlgExpr::KappaInstance(mixture) => scan_mixture_in_var(true, parameter, error, handler, var_id, mixture, quarks),
-        _ => (error, quarks),
+    let mut acc = (Vec::new(), Vec::new());
+    mixtures_of_alg_expr(Some(true), &mut acc, var);
+    let (list_pos, list_neg) = acc;
+    // the OCaml lists are consed: their order is the reverse
+    let mut error = error;
+    let mut quarks = quarks;
+    for mixture in list_pos.into_iter().rev() {
+        (error, quarks) = scan_mixture_in_var(true, parameter, error, handler, var_id, mixture, quarks);
     }
+    for mixture in list_neg.into_iter().rev() {
+        (error, quarks) = scan_mixture_in_var(false, parameter, error, handler, var_id, mixture, quarks);
+    }
+    (error, quarks)
 }
 
 /// `is_tested_and_not_question_mark parameter error agent_id site views`

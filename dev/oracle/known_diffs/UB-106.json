@@ -1,0 +1,19 @@
+{
+  "ub": "UB-106",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Algebraic_construction.filter_influence and filter_influence_high: get_var closed over the error log the function was called with, so every influence towards a variable reset the fold's log (and the 'Composite observable' path raised Pass with the initial log). Fixed: get_var takes the current error log. Latent (nothing is logged in the fold on valid models). Its OCaml change is part of UB-105.patch (get_var rewritten there); Rust kappa-kasa algebraic_construction.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-105"
+  },
+  "rules": []
+}

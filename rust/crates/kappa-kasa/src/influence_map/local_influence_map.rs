@@ -5,9 +5,9 @@
 //! The blackboard arrays are mutated in place (and cleaned at the end) as
 //! in OCaml; the Rust version owns them and hands them back.
 //!
-//! Upstream quirk reproduced: the backward negative influences are
-//! explored with the forward distance (`distance_next`) where the backward
-//! positive ones use `distance_prev` (UB-109).
+//! The backward influences, positive and negative, are explored with the
+//! backward distance `distance_prev` (UB-109: upstream used the forward
+//! distance `distance_next` for the negative ones).
 
 use crate::frontend::ckappa_sig::CRuleId;
 use crate::frontend::quark_type::InfluenceMap;
@@ -255,7 +255,8 @@ fn visit(
         distance_prev,
         &b.positive_influence_bwd[n],
     );
-    // `distance_next` (UB-109)
+    // the backward budget, `distance_prev` (UB-109: upstream used
+    // `distance_next`)
     let error = explore_one_map(
         good_distance,
         Which::Neg,
@@ -265,7 +266,7 @@ fn visit(
         s,
         node,
         is_done,
-        distance_next,
+        distance_prev,
         &b.negative_influence_bwd[n],
     );
     let error = set(parameters, error, (FILE, 208), node, true, &mut s.is_done);

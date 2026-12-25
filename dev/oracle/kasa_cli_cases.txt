@@ -131,3 +131,21 @@ c15-ub135|ub135.ka --compute-symmetries
 c15-ub135-dbg|ub135.ka --compute-symmetries --debugging-mode
 c15-ub135sym|ub135sym.ka --compute-symmetries
 c15-ub135sym-dbg|ub135sym.ka --compute-symmetries --debugging-mode
+# group b4 (UB-83, UB-100, UB-102, UB-105..UB-109, UB-118, UB-125, UB-129, UB-149): edit notation vs arrow, dead states,
+# removed counters, composite variables, unknown agent in a variable, octagon log, High-map error log, side effects trace, parallel bonds
+b4-ub83|ub83.ka
+b4-ub83-low|ub83.ka --influence-map-accuracy-level Low
+b4-ub100|ub100.ka --no-compute-influence-map --contact-map-accuracy-level High
+b4-ub102-dbg|ub102.ka --debugging-mode
+b4-ub105|ub105.ka
+b4-ub105-low|ub105.ka --influence-map-accuracy-level Low
+b4-ub105-high|ub105.ka --influence-map-accuracy-level High
+b4-ub105-dbg|ub105.ka --debugging-mode --no-compute-reachability-analysis
+b4-ub105-bd|ub105.ka --backdoor-dump-nbr-influences
+b4-ub107|ub107c.ka
+b4-ub107-high|ub107c.ka --influence-map-accuracy-level High
+b4-ub118|ub118.ka --counters-accuracy octo --verbosity-level-for-reachability-analysis High
+b4-ub125|ub149a.ka --influence-map-accuracy-level High
+b4-ub129-dbg|ub149a.ka --debugging-mode
+b4-ub149|ub149a.ka
+b4-ub149b|ub149b.ka --no-views-domain

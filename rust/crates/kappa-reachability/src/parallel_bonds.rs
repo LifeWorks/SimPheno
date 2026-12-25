@@ -116,7 +116,10 @@ fn apply_closure_to_tuples_of_interest(
                 for (p1b, p2b) in &list[i + 1..] {
                     let (_, site1b, site1_b, _, state1_b) = *p1b;
                     let (agent2b, site2b, site2_b, _, state2_b) = *p2b;
-                    if agent2 == agent2b && site1 == site1b && site2 == site2b {
+                    // only pairs that describe two bonds: distinct sites on
+                    // each side (UB-149: upstream also built pairs that use
+                    // one site twice, whose prints logged Map.add errors)
+                    if agent2 == agent2b && site1 == site1b && site2 == site2b && site1_ != site1_b && site2_ != site2_b {
                         let (error, (t, m)) = acc;
                         acc = add(
                             parameter,
@@ -380,7 +383,9 @@ impl ParallelBondsDomain {
                     for (x2, y2) in &potential_list {
                         let (pre_state_other, pre_state_other2) = match pos {
                             pbs::Pos::Fst => (x2.5, y2.5),
-                            // UB-130: OCaml reads both states from x'
+                            // UB-130: OCaml reads both states from x'; not
+                            // fixed: reading y' makes the analysis unsound
+                            // (UB-154, the compatible-states branch below)
                             pbs::Pos::Snd => (x2.4, x2.4),
                         };
                         if !(pre_state_other == state_unspecified && pre_state_other2 == state_unspecified2) {

@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/reachability_analysis/parallel_bonds.ml
++++ b/core/KaSa_rep/reachability_analysis/parallel_bonds.ml
+@@ -375,7 +375,7 @@
+                   (fun (error, (tuples_of_interest, map)) (p1', p2') ->
+                     let _, site1', site1_', _, state1_' = p1' in
+                     let agent2', site2', site2_', _, state2_' = p2' in
+-                    if agent2 = agent2' && site1 = site1' && site2 = site2' then
++                    if agent2 = agent2' && site1 = site1' && site2 = site2' && site1_ <> site1_' && site2_ <> site2_' (* UB-149 *) then
+                       add parameter error
+                         (site1, site2, state1, state2, h, (p1', p2'))
+                         (agent, site1_, site1_', state1_, state1_')

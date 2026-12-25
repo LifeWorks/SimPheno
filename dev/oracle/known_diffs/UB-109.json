@@ -1,0 +1,19 @@
+{
+  "ub": "UB-109",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Local_influence_map.visit explored the backward negative influences with distance_next (the forward budget). Fixed: distance_prev, as the backward positive ones. Local influence map API only (KaSaAgent/KappaSwitchman get_local_influence_map, the oracle_influence local stage). OCaml UB-109.patch (local_influence_map.ml l.205, line-neutral); Rust kappa-kasa influence_map/local_influence_map.rs visit. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-109.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "KappaSwitchman",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -1,0 +1,12 @@
+--- a/core/KaSa_rep/export/export.ml
++++ b/core/KaSa_rep/export/export.ml
+@@ -972,8 +972,8 @@
+         get_intermediary_internal_influence_map state
+       in
+       let parameters = Remanent_state.get_parameters state in
+-      let error = Remanent_state.get_errors state in
+       let state, (static, dynamic) = get_reachability_analysis state in
++      let error = Remanent_state.get_errors state in (* UB-125: read after the analysis *)
+       let () = show_title state in
+       let maybe_reachable static dynamic error =
+         Reachability.maybe_reachable static dynamic error

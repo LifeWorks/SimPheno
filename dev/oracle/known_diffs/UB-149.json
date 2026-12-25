@@ -1,0 +1,18 @@
+{
+  "ub": "UB-149",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Parallel_bonds.apply_closure_to_tuples_of_interest added, for two tuples of one agent type with the same first sites, the pair of their second sites without checking that the sites differ, so the double-bonds domain tracked tuples that use one site twice; printing or exporting them logged Failure(Set_and_Map.Map.add) errors (Site_graphs add_bond_to). Fixed: the pair is added only when site1_ <> site1_' and site2_ <> site2_'. OCaml UB-149.patch (parallel_bonds.ml l.378, line-neutral); Rust kappa-reachability parallel_bonds.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-149.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -5,8 +5,8 @@
 //! `do_stochastic_flow_of_information`).
 //!
 //! Faithfulness points:
-//! * `stochastic_classes` drops the error log of the trace print
-//!   (`let _ = print_stochastic_class ...`) (UB-110).
+//! * `stochastic_classes` keeps the error log of the trace print (UB-110:
+//!   upstream dropped it, `let _ = print_stochastic_class ...`).
 //! * `scan_rule_set` creates (and drops) an unused store of `nagents`
 //!   entries, as OCaml does.
 //! * Printf / print_string on stdout go through the stdout channel, to
@@ -234,7 +234,7 @@ pub fn stochastic_classes(
     compil: &Compil,
 ) -> (Errors, Flow) {
     let (error, result) = ok(scan_rule_set(parameters, error, handler, compil));
-    // the error log of the print is dropped (UB-110)
-    let _ = ok(print_stochastic_class(parameters, error.clone(), handler, &result));
+    // the error log of the print is kept (UB-110)
+    let error = ok(print_stochastic_class(parameters, error, handler, &result));
     (error, result)
 }

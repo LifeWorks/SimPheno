@@ -1,0 +1,18 @@
+{
+  "ub": "UB-105",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Quark.scan_var only scanned a variable that is a bare Kappa instance, positively, so composite variables (|A()| + |B()|, 2 * |A()|, [log] ..., [if] ...) got no influence-map arcs; Algebraic_construction.filter_influence/filter_influence_high warned 'Composite observable' (unreachable since no labels existed). Fixed (decision recorded in UPSTREAM_BUGS.md): Quark.mixtures_of_alg_expr walks the expression with a polarity: SUM keeps it, MINUS flips its right operand, UMINUS flips, the branches of IF keep it; every other operator, the condition of IF and the derivatives give both; constants, tokens, state and variable references add nothing (ALG_VAR is not followed). Positive instances go through scan_pos_mixture, negative ones through scan_neg_mixture (the existing *_var_minus quarks: inhibition arcs from rules that add, activation arcs from rules that remove). Medium/High: a composite variable is checked against each of its instances in expression order, only those whose agent at the label's position has the type of the rule's agent; the label is kept if one check (High: one reachable pushout) succeeds. A bare instance is handled exactly as before. OCaml UB-105.patch (quark.ml scan_var, algebraic_construction.ml get_var/check_influence_rule_mixts/agent_type_of; both line-neutral; also holds UB-106); Rust kappa-kasa influence_map/quark.rs mixtures_of_alg_expr/scan_var, algebraic_construction.rs target_mixtures/check_mixts. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-105.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

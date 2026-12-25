@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/influence_map/local_influence_map.ml
++++ b/core/KaSa_rep/influence_map/local_influence_map.ml
+@@ -202,7 +202,7 @@
+   let error, remanent_state =
+     explore_one_map good_distance
+       (add_rev add_negative_influence)
+-      parameters error remanent_state node is_done distance_next neg_bwd
++      parameters error remanent_state node is_done distance_prev neg_bwd
+   in
+   let error, is_done =
+     set parameters error ~pos:__POS__ node true remanent_state.is_done

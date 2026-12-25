@@ -1,0 +1,38 @@
+--- a/core/KaSa_rep/influence_map/algebraic_construction.ml
++++ b/core/KaSa_rep/influence_map/algebraic_construction.ml
+@@ -166,14 +166,14 @@
+           Exception.warn parameters error __POS__
+             ~message:"Should not scan ghost agents..." Exit
+             (true, (to_do, already_done))
+-        | Cckappa_sig.Unknown_agent _ -> raise (False error)
++        | Cckappa_sig.Unknown_agent _ -> error, (false, (to_do, already_done)) (* UB-107: was raise (False error) *)
+         | Cckappa_sig.Dead_agent (ag1, _, l11, l12) ->
+           if not allow_dead_agent then
+-            raise (False error)
++            error, (false, (to_do, already_done)) (* UB-107: was raise (False error) *)
+           else (
+             let error, ag1 = complete_interface parameters error handler ag1 in
+             match ag2 with
+-            | Cckappa_sig.Unknown_agent _ -> raise (False error)
++            | Cckappa_sig.Unknown_agent _ -> error, (false, (to_do, already_done)) (* UB-107: was raise (False error) *)
+             | Cckappa_sig.Ghost ->
+               Exception.warn parameters error __POS__
+                 ~message:"Should not scan ghost agents..." Exit
+@@ -227,7 +227,7 @@
+         | Cckappa_sig.Agent ag1 ->
+           let error, ag1 = complete_interface parameters error handler ag1 in
+           (match ag2 with
+-          | Cckappa_sig.Unknown_agent _ -> raise (False error)
++          | Cckappa_sig.Unknown_agent _ -> error, (false, (to_do, already_done)) (* UB-107: was raise (False error) *)
+           | Cckappa_sig.Ghost ->
+             Exception.warn parameters error __POS__
+               ~message:"Should not scan ghost agents..." Exit
+@@ -235,7 +235,7 @@
+           | Cckappa_sig.Dead_agent (ag2, _, l21, l22) ->
+             let error, ag2 = complete_interface parameters error handler ag2 in
+             if not allow_dead_agent then
+-              raise (False error)
++              error, (false, (to_do, already_done)) (* UB-107: was raise (False error) *)
+             else
+               deal_with error
+                 (fun parameter error ->

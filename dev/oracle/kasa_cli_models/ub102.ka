@@ -1,0 +1,8 @@
+%agent: A(c{=0 / += 5})
+'tick' . -> A(c{=0}) @ 1
+'inc' A(c{<=4}) -> A(c{+=1}) @ 1
+'r' A(c{>=2}) -> . @ 1
+%init: 1 A(c{=0})
+// E (no site): keeps this model out of the pattern fuzz bases of rust/crates/kappa-terms/tests/oracle_pattern.rs
+%agent: E()
+%init: 1 E()

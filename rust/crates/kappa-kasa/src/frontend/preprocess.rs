@@ -6,9 +6,9 @@
 //! compiled model (`Cckappa_sig.actions`, `mixture.plus`/`dot`, ...).
 //!
 //! Faithfulness points (upstream behaviour reproduced):
-//! * `translate_view` never records the dead internal states of a site
-//!   (`dead_state_sites` is computed and dropped): an agent is dead only
-//!   because of undefined sites or dead links;
+//! * `translate_view` records the dead internal states of a site in
+//!   `dead_state_sites` (UB-100: upstream computed and dropped them, so an
+//!   agent was dead only because of undefined sites or dead links);
 //! * `translate_rule` marks the pair (Ghost, Ghost) as "dead" like a
 //!   removed unknown agent (the flag is unused);
 //! * `set_released_sites` returns the initial set (not the accumulator)
@@ -671,7 +671,7 @@ pub fn translate_view(
     let mut bond_list = bond_list;
     let mut question_marks = question_marks;
     let mut dead_sites: KaSimSiteSet = Set::empty();
-    let dead_state_sites: DeadStates = Map::empty();
+    let mut dead_state_sites: DeadStates = Map::empty();
     let mut dead_link_sites: DeadLinks = Map::empty();
     let mut delta = delta;
     let agent_str = &agent.agent_name;
@@ -833,13 +833,15 @@ pub fn translate_view(
                                 );
                                 match (b, output) {
                                     (_, None) | (true, _) => {
-                                        let (e2, _dead_state_sites) = map::add(
+                                        // the undefined state is recorded (UB-100)
+                                        let (e2, ds) = map::add(
                                             p,
                                             e.clone(),
                                             site_name,
                                             SiteType::Internal(Some(state.clone())),
                                             &dead_state_sites,
                                         );
+                                        dead_state_sites = ds;
                                         error = check_point(
                                             p,
                                             e,
@@ -1288,8 +1290,8 @@ pub fn translate_view(
         is_created: creation,
     };
     // the physical equalities with the empty sets/maps: an `add` always
-    // makes a new tree, and `dead_state_sites` is never updated
-    let ag = if dead_link_sites.is_empty() && dead_sites.is_empty() {
+    // makes a new tree (UB-100: the dead states count too)
+    let ag = if dead_link_sites.is_empty() && dead_sites.is_empty() && dead_state_sites.is_empty() {
         cc::Agent::Agent(proper)
     } else {
         cc::Agent::DeadAgent(proper, dead_sites, dead_state_sites, dead_link_sites)

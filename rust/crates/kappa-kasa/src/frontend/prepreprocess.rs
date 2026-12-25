@@ -1440,7 +1440,11 @@ fn translate_rule(
             let (l, r) = split_mixture(&e.mix);
             let l: Vec<AstAgent> = l.into_iter().flatten().collect();
             let r: Vec<AstAgent> = r.into_iter().flatten().collect();
-            ((l, r), (e.mix.len() as i64, 0, 0))
+            // the prefix is the longest compatible prefix in agents, as for
+            // the arrow form (UB-83: upstream used the number of lines of
+            // the edit mixture); the tails stay 0 (the mixtures are aligned)
+            let (prefix, _, _) = longuest_prefix(&l, &r);
+            ((l, r), (prefix, 0, 0))
         }
         RuleContent::Arrow(a) => {
             let l: Vec<AstAgent> = a.lhs.iter().flatten().cloned().collect();

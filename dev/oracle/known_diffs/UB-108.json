@@ -1,0 +1,18 @@
+{
+  "ub": "UB-108",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Algebraic_construction.check_interface ignored the result of deal_with for two dead agents and returned true, so incompatible dead agents never cut a Medium influence. Fixed: the bool of deal_with is returned. OCaml UB-108.patch (algebraic_construction.ml l.185/207, line-neutral); Rust kappa-kasa algebraic_construction.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-108.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

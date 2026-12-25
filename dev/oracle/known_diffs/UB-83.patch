@@ -1,0 +1,13 @@
+--- a/core/KaSa_rep/frontend/prepreprocess.ml
++++ b/core/KaSa_rep/frontend/prepreprocess.ml
+@@ -948,8 +948,8 @@
+     let (ast_lhs, ast_rhs), (prefix, tail_lhs, tail_rhs) =
+       match rule.Ast.rewrite with
+       | Ast.Edit e ->
+-        let l, r = Ast.split_mixture e.Ast.mix in
+-        (List.flatten l, List.flatten r), (List.length e.Ast.mix, 0, 0)
++        let l, r = Ast.split_mixture e.Ast.mix in let l = List.flatten l and r = List.flatten r in
++        (l, r), (let prefix, _, _ = longuest_prefix l r in prefix, 0, 0)
+       | Ast.Arrow a ->
+         let l = List.flatten a.Ast.lhs in
+         let r = List.flatten a.Ast.rhs in

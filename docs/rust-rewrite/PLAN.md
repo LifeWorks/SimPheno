@@ -35,6 +35,14 @@ Remaining wrap-up items:
   cut, solver counters and debug texts); patched oracle runs/11/patched-b3
   (UB-60, UB-73, UB-74, UB-76: Rust only, output-neutral). UB-58 raised to
   Medium (weak compression of `nasty` did not finish).
+  Batch b4 (b4, uncommitted): UB-83, UB-100, UB-102, UB-105, UB-106,
+  UB-107, UB-108, UB-109, UB-110, UB-118, UB-123, UB-125, UB-127, UB-129,
+  UB-149 fixed in Rust (KaSa: edit-rule prefix, dead states, composite
+  variables in the influence map, Medium-map checks, local map radius,
+  dropped error logs, octagon/debug printers, pairs of bonds); patched
+  oracle runs/11/patched-b4 (KaSa patches; UB-106 shares UB-105's patch).
+  UB-130 not fixed: its proposed fix makes the pairs-of-bonds analysis
+  unsound (UB-154, filed). UB-153 filed (stochastic classes: phantom site).
 - **Harness gaps** (TESTING.md, "Harness gaps"):
   - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
     `integration_compare.sh`;

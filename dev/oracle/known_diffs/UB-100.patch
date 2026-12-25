@@ -1,0 +1,29 @@
+--- a/core/KaSa_rep/frontend/preprocess.ml
++++ b/core/KaSa_rep/frontend/preprocess.ml
+@@ -465,7 +465,7 @@
+         aux interface error bond_list c_interface question_marks dead_sites
+           dead_state_sites dead_link_sites delta
+       | Ckappa_sig.PORT_SEP (port, interface) ->
+-        let error, (c_interface, question_marks, dead_sites, _dead_states_sites)
++        let error, (c_interface, question_marks, dead_sites, dead_state_sites)
+             =
+           match port.Ckappa_sig.port_int with
+           | [] ->
+@@ -492,7 +492,7 @@
+               error, (c_interface, question_marks, dead_sites, dead_state_sites)
+             | _, Some (site_name, _, _, _) ->
+               if bool then (
+-                let error', _dead_state_sites =
++                let error', dead_state_sites =
+                   Ckappa_sig.Site_map_and_set.Map.add parameters error site_name
+                     (Ckappa_sig.Internal None) dead_state_sites
+                 in
+@@ -575,7 +575,7 @@
+               in
+               (match bool, output with
+               | _, None | true, _ ->
+-                let error', _dead_state_sites =
++                let error', dead_state_sites =
+                   Ckappa_sig.Site_map_and_set.Map.add parameters error site_name
+                     (Ckappa_sig.Internal (Some state)) dead_state_sites
+                 in

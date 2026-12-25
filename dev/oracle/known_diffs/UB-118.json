@@ -1,0 +1,19 @@
+{
+  "ub": "UB-118",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Octo.affiche (the octagon counters dump, --counters-accuracy oct/octo/octagon with reachability verbosity High/Full) printed on stdout with print_string, between <HR> and <BR> markers, bypassing the logger. Fixed: printed on the logger as Intertab.affiche does: per variable a newline, the variable (Occu1.print_trans) and ': [|inf;sup|]', then a newline. OCaml UB-118.patch (octo.ml, not line-neutral: no __POS__/__LOC__ in the file); Rust kappa-numerical octo.rs affiche_mat. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-118.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_numerical",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

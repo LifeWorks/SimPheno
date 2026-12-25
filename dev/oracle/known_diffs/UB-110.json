@@ -1,0 +1,18 @@
+{
+  "ub": "UB-110",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Ode_fragmentation.scan_rule_set (let _ = per-rule trace print) and Stochastic_classes.stochastic_classes (let _ = print_stochastic_class) dropped the error logs of their trace prints. Fixed: the logs are threaded. Latent: the printers log nothing on valid models. OCaml UB-110.patch (ode_fragmentation.ml l.1161, stochastic_classes.ml l.273, line-neutral); Rust kappa-kasa flow/ode_fragmentation.rs, reachability_analysis/stochastic_classes.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-110.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -1,0 +1,230 @@
+--- a/core/KaSa_rep/influence_map/algebraic_construction.ml
++++ b/core/KaSa_rep/influence_map/algebraic_construction.ml
+@@ -270,7 +270,7 @@
+     Exception.warn parameters error __POS__ ~message:"Missing rule" Exit None
+   | Some (_, inj1, inj2) -> check_agent error [ i, j ] (inj1, inj2)
+ 
+-exception Pass of Exception.exceptions_caught_and_uncaught
++exception Pass of Exception.exceptions_caught_and_uncaught (* the agent type of the agent id of a mixture, if it is a proper (or dead) agent (UB-105) *) let agent_type_of parameters error mixture id = match Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.unsafe_get parameters error id mixture.Cckappa_sig.views with | error, Some (Cckappa_sig.Agent ag | Cckappa_sig.Dead_agent (ag, _, _, _)) -> error, Some ag.Cckappa_sig.agent_name | error, (None | Some (Cckappa_sig.Ghost | Cckappa_sig.Unknown_agent _)) -> error, None
+ 
+ let is_shift_required bool rule =
+   match rule.Cckappa_sig.e_rule_initial_direction with
+@@ -292,19 +292,19 @@
+ let filter_influence parameters error handler compilation map bool =
+   let nrules = Handler.nrules parameters error handler in
+   let allow_dead_agent = true in
+-  let get_var v =
++  let get_var error v =
+     match snd v.Cckappa_sig.e_variable with
+-    | Alg_expr.KAPPA_INSTANCE mixture, _ -> error, mixture
+-    | ( ( Alg_expr.IF _ | Alg_expr.BIN_ALG_OP _ | Alg_expr.UN_ALG_OP _
++    | Alg_expr.KAPPA_INSTANCE mixture, _ -> error, (false, [ mixture, false ])
++    | ( (( Alg_expr.IF _ | Alg_expr.BIN_ALG_OP _ | Alg_expr.UN_ALG_OP _
+         | Alg_expr.STATE_ALG_OP _ | Alg_expr.ALG_VAR _ | Alg_expr.TOKEN_ID _
+         | Alg_expr.CONST _ | Alg_expr.DIFF_KAPPA_INSTANCE _
+-        | Alg_expr.DIFF_TOKEN _ ),
++        | Alg_expr.DIFF_TOKEN _ ) as var),
+         _ ) ->
+-      let error, () =
+-        Exception.warn parameters error __POS__ ~message:"Composite observable"
+-          Exit ()
+-      in
+-      raise (Pass error)
++      (* a composite variable: its positive instances, then its negative ones (checked against the other side of the
++         rule), in the order of the expression (UB-105; upstream warned "Composite observable" and dropped the influence);
++         get_var reads the current error log (UB-106) *)
++      let lp, ln = Quark.mixtures_of_alg_expr (Some true) ([], []) var in
++      error, (true, List.rev_map (fun m -> m, false) lp @ List.rev_map (fun m -> m, true) ln)
+   in
+   let get_lhs r = r.Cckappa_sig.e_rule_c_rule.Cckappa_sig.rule_lhs in
+   let get_rhs r = r.Cckappa_sig.e_rule_c_rule.Cckappa_sig.rule_rhs in
+@@ -315,7 +315,7 @@
+       get_lhs
+   in
+ 
+-  let check_influence_rule_mixt error rule1 mixt rule2_opt pos =
++  let check_influence_rule_mixt error rule1 (mixt, flip) rule2_opt pos = let bool = bool <> flip in let get_bool = if flip then (if bool then get_rhs else get_lhs) else get_bool in
+     let updt_pos ((x : Ckappa_sig.c_agent_id), (y : Ckappa_sig.c_agent_id)) =
+       ( shift_agent_id bool rule1 x,
+         match rule2_opt with
+@@ -324,7 +324,7 @@
+     in
+     check ~allow_dead_agent parameters error handler (get_bool rule1) mixt
+       (updt_pos pos)
+-  in
++  in let check_influence_rule_mixts error rule1 (composite, mixts) rule2_opt pos = let rec aux error = function [] -> error, None | (mixt, flip) :: q -> let error, same_type = if composite then (let error, t1 = agent_type_of parameters error ((if bool <> flip then get_rhs else get_lhs) rule1) (shift_agent_id (bool <> flip) rule1 (fst pos)) in let error, t2 = agent_type_of parameters error mixt (snd pos) in error, t1 <> None && t1 = t2) else error, true in if not same_type then aux error q else (match check_influence_rule_mixt error rule1 (mixt, flip) rule2_opt pos with error, None -> aux error q | output -> output) in aux error mixts in
+   Ckappa_sig.PairRule_setmap.Map.fold
+     (fun (a, b) couple (error, map') ->
+       try
+@@ -357,7 +357,7 @@
+                   Exit ()
+               in
+               raise (Pass error)
+-            | Some r -> error, get_lhs r, Some r
++            | Some r -> error, (false, [ get_lhs r, false ]), Some r
+           ) else (
+             let error, var =
+               Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.get parameters
+@@ -374,7 +374,7 @@
+               in
+               raise (Pass error)
+             | Some v ->
+-              let error, mixt = get_var v in
++              let error, mixt = get_var error v in
+               error, mixt, None
+           )
+         in
+@@ -384,7 +384,7 @@
+               Quark_type.Labels.filter_couple parameters error handler
+                 (fun error a b ->
+                   match
+-                    check_influence_rule_mixt error r1 mixt rule2_opt
++                    check_influence_rule_mixts error r1 mixt rule2_opt
+                       ( Ckappa_sig.agent_id_of_int a,
+                         Ckappa_sig.agent_id_of_int b )
+                   with
+@@ -408,19 +408,19 @@
+   let dynamic_ref = ref dynamic in
+   let nrules = Handler.nrules parameters error handler in
+   let allow_dead_agent = false in
+-  let get_var v =
++  let get_var error v =
+     match snd v.Cckappa_sig.e_variable with
+-    | Alg_expr.KAPPA_INSTANCE mixture, _ -> error, mixture
+-    | ( ( Alg_expr.IF _ | Alg_expr.BIN_ALG_OP _ | Alg_expr.UN_ALG_OP _
+-        | Alg_expr.STATE_ALG_OP _ | Alg_expr.ALG_VAR _
+-        | Alg_expr.DIFF_KAPPA_INSTANCE _ | Alg_expr.DIFF_TOKEN _
+-        | Alg_expr.TOKEN_ID _ | Alg_expr.CONST _ ),
++    | Alg_expr.KAPPA_INSTANCE mixture, _ -> error, (false, [ mixture, false ])
++    | ( (( Alg_expr.IF _ | Alg_expr.BIN_ALG_OP _ | Alg_expr.UN_ALG_OP _
++        | Alg_expr.STATE_ALG_OP _ | Alg_expr.ALG_VAR _ | Alg_expr.TOKEN_ID _
++        | Alg_expr.CONST _ | Alg_expr.DIFF_KAPPA_INSTANCE _
++        | Alg_expr.DIFF_TOKEN _ ) as var),
+         _ ) ->
+-      let error, () =
+-        Exception.warn parameters error __POS__ ~message:"Composite observable"
+-          Exit ()
+-      in
+-      raise (Pass error)
++      (* a composite variable: its positive instances, then its negative ones (checked against the other side of the
++         rule), in the order of the expression (UB-105; upstream warned "Composite observable" and dropped the influence);
++         get_var reads the current error log (UB-106) *)
++      let lp, ln = Quark.mixtures_of_alg_expr (Some true) ([], []) var in
++      error, (true, List.rev_map (fun m -> m, false) lp @ List.rev_map (fun m -> m, true) ln)
+   in
+   let get_lhs r = r.Cckappa_sig.e_rule_c_rule.Cckappa_sig.rule_lhs in
+   let get_rhs r = r.Cckappa_sig.e_rule_c_rule.Cckappa_sig.rule_rhs in
+@@ -431,7 +431,7 @@
+       get_lhs
+   in
+ 
+-  let check_influence_rule_mixt error rule1 mixt rule2_opt pos =
++  let check_influence_rule_mixt error rule1 (mixt, flip) rule2_opt pos = let bool = bool <> flip in let get_bool = if flip then (if bool then get_rhs else get_lhs) else get_bool in
+     let updt_pos ((x : Ckappa_sig.c_agent_id), (y : Ckappa_sig.c_agent_id)) =
+       ( shift_agent_id bool rule1 x,
+         match rule2_opt with
+@@ -442,7 +442,7 @@
+       check ~allow_dead_agent parameters error handler (get_bool rule1) mixt
+         (updt_pos pos)
+     with False error -> error, None
+-  in
++  in let check_influence_rule_mixts error rule1 (composite, mixts) rule2_opt pos = let rec aux error = function [] -> error, None | (mixt, flip) :: q -> let error, same_type = if composite then (let error, t1 = agent_type_of parameters error ((if bool <> flip then get_rhs else get_lhs) rule1) (shift_agent_id (bool <> flip) rule1 (fst pos)) in let error, t2 = agent_type_of parameters error mixt (snd pos) in error, t1 <> None && t1 = t2) else error, true in if not same_type then aux error q else (match check_influence_rule_mixt error rule1 (mixt, flip) rule2_opt pos with error, None -> aux error q | output -> output) in aux error mixts in
+   Ckappa_sig.PairRule_setmap.Map.fold
+     (fun (a, b) couple ((error, dynamic), map') ->
+       try
+@@ -475,7 +475,7 @@
+                   Exit ()
+               in
+               raise (Pass error)
+-            | Some r -> error, get_lhs r, Some r
++            | Some r -> error, (false, [ get_lhs r, false ]), Some r
+           ) else (
+             let error, var =
+               Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.get parameters
+@@ -492,7 +492,7 @@
+               in
+               raise (Pass error)
+             | Some v ->
+-              let error, var = get_var v in
++              let error, var = get_var error v in
+               error, var, None
+           )
+         in
+@@ -501,9 +501,9 @@
+             let (error, dynamic), couple' =
+               Quark_type.Labels.filter_couple parameters (error, dynamic)
+                 handler
+-                (fun (error, dynamic) a b ->
+-                  match
+-                    check_influence_rule_mixt error r1 mixt rule2_opt
++                (fun (error, dynamic) a b -> let composite, mixts = mixt in let rec aux (error, dynamic) = function [] -> (error, dynamic), false | (mixt, flip) :: q -> let get_bool = if flip then (if bool <> flip then get_rhs else get_lhs) else get_bool in (fun (((error, dynamic), bool) as output) -> if bool then output else aux (error, dynamic) q)
++                  (match
++                    check_influence_rule_mixts error r1 (composite, [ mixt, flip ]) rule2_opt
+                       ( Ckappa_sig.agent_id_of_int a,
+                         Ckappa_sig.agent_id_of_int b )
+                   with
+@@ -610,7 +610,7 @@
+                       ) else
+                         error
+                     in
+-                    (error, dynamic), bool)
++                    (error, dynamic), bool) in aux (error, dynamic) mixts)
+                 couple
+             in
+             (error, dynamic), couple'
+--- a/core/KaSa_rep/influence_map/quark.ml
++++ b/core/KaSa_rep/influence_map/quark.ml
+@@ -824,30 +824,30 @@
+ 
+ let scan_pos_mixture = scan_mixture_in_var true
+ let scan_neg_mixture = scan_mixture_in_var false
+-
++(* the Kappa instances of an algebraic expression, consed onto (positive, negative) lists; polarity pol: Some true positive,
++   Some false negative, None both. SUM keeps it, MINUS flips its right operand, UMINUS flips, the branches of IF keep it; the other
++   operators, the condition of IF and the derivatives give both; constants, tokens, state and variable references add nothing (UB-105) *)
++let rec mixtures_of_alg_expr pol acc var =
++  let add m (lp, ln) = match pol with Some true -> m :: lp, ln | Some false -> lp, m :: ln | None -> m :: lp, m :: ln in
++  match var with
++  | Alg_expr.KAPPA_INSTANCE mixture -> add mixture acc
++  | Alg_expr.BIN_ALG_OP (Operator.SUM, (a, _), (b, _)) -> mixtures_of_alg_expr pol (mixtures_of_alg_expr pol acc a) b
++  | Alg_expr.BIN_ALG_OP (Operator.MINUS, (a, _), (b, _)) -> mixtures_of_alg_expr (Option.map not pol) (mixtures_of_alg_expr pol acc a) b
++  | Alg_expr.UN_ALG_OP (Operator.UMINUS, (a, _)) -> mixtures_of_alg_expr (Option.map not pol) acc a
++  | Alg_expr.BIN_ALG_OP (_, (a, _), (b, _)) -> mixtures_of_alg_expr None (mixtures_of_alg_expr None acc a) b
++  | Alg_expr.UN_ALG_OP (_, (a, _)) | Alg_expr.DIFF_TOKEN ((a, _), _) -> mixtures_of_alg_expr None acc a
++  | Alg_expr.DIFF_KAPPA_INSTANCE ((a, _), m) -> let lp, ln = mixtures_of_alg_expr None acc a in m :: lp, m :: ln
++  | Alg_expr.IF ((c, _), (a, _), (b, _)) -> mixtures_of_alg_expr pol (mixtures_of_alg_expr pol (mixtures_of_bool acc c) a) b
++  | Alg_expr.CONST _ | Alg_expr.TOKEN_ID _ | Alg_expr.STATE_ALG_OP _ | Alg_expr.ALG_VAR _ -> acc
++and mixtures_of_bool acc = function
++  | Alg_expr.TRUE | Alg_expr.FALSE -> acc
++  | Alg_expr.BIN_BOOL_OP (_, (a, _), (b, _)) -> mixtures_of_bool (mixtures_of_bool acc a) b
++  | Alg_expr.UN_BOOL_OP (_, (a, _)) -> mixtures_of_bool acc a
++  | Alg_expr.COMPARE_OP (_, (a, _), (b, _)) -> mixtures_of_alg_expr None (mixtures_of_alg_expr None acc a) b
+ let scan_var parameter error handler var_id var quarks =
+-  let aux error var list_pos list_neg =
+-    match var with
+-    | Alg_expr.KAPPA_INSTANCE mixture -> error, mixture :: list_pos, list_neg
+-    | Alg_expr.BIN_ALG_OP _ | Alg_expr.UN_ALG_OP _ | Alg_expr.CONST _
+-    | Alg_expr.TOKEN_ID _ | Alg_expr.STATE_ALG_OP _ | Alg_expr.ALG_VAR _
+-    | Alg_expr.DIFF_KAPPA_INSTANCE _ | Alg_expr.DIFF_TOKEN _ | Alg_expr.IF _ ->
+-      (* to do *)
+-      error, list_pos, list_neg
+-  in
+-  let error, list_pos, list_neg = aux error var [] [] in
+-  let error, quarks =
+-    List.fold_left
+-      (fun (error, quarks) mixture ->
+-        scan_pos_mixture parameter error handler var_id mixture quarks)
+-      (error, quarks) list_pos
+-  in
+-  let error, quarks =
+-    List.fold_left
+-      (fun (error, quarks) mixture ->
+-        scan_neg_mixture parameter error handler var_id mixture quarks)
+-      (error, quarks) list_neg
+-  in
++  let list_pos, list_neg = mixtures_of_alg_expr (Some true) ([], []) var in
++  let error, quarks = List.fold_left (fun (error, quarks) mixture -> scan_pos_mixture parameter error handler var_id mixture quarks) (error, quarks) list_pos in
++  let error, quarks = List.fold_left (fun (error, quarks) mixture -> scan_neg_mixture parameter error handler var_id mixture quarks) (error, quarks) list_neg in
+   error, quarks
+ 
+ let is_tested_and_not_question_mark parameter error agent_id site views =

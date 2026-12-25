@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/reachability_analysis/side_effects_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/side_effects_domain.ml
+@@ -176,7 +176,7 @@
+         Ckappa_sig.AgentSiteState_map_and_set.Set.add_when_not_in parameter
+           error target side_effects_r_id.Ckappa_sig.seen
+       in
+-      if seen == side_effects_r_id.Ckappa_sig.seen then
++      if Ckappa_sig.AgentSiteState_map_and_set.Set.mem target side_effects_r_id.Ckappa_sig.seen (* UB-129: was seen == ... *) then
+         error, dynamic, (precondition, [])
+       else (
+         let error, not_seen_yet =

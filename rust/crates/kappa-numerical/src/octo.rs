@@ -4,18 +4,19 @@
 //! The OCaml record holds mutable tables: a value is a shared handle and
 //! `guard`, `union`, `widen`, `union_incr`, `plonge`, `push`,
 //! `abstract_away` update their first argument in place, as in OCaml.
-//! `affiche` prints on stdout (`print_string`), not on the logger.
+//! `affiche` prints on the logger (UB-118: upstream used stdout).
 
 use crate::counters_domain_type::ComparisonOp;
 use crate::fraction::{frac, FFraction, Fraction};
 use crate::integer::{div2, min, minl, p as ip, plus, Unbounded};
 use crate::mat_inter::MatInter;
-use crate::occu1::Trans;
+use crate::occu1::{print_trans, Trans};
 use crate::stbl::STbl;
 use crate::working_list_imperative::WorkingList;
-use kappa_logging::channel::OutChannel;
+use kappa_logging::loggers::{fprintf, print_newline};
+use ocaml_compat::format::Arg;
 use kappa_params::exception_without_parameter::Errors;
-use kappa_params::remanent_parameters::get_empty_hashtbl_size;
+use kappa_params::remanent_parameters::{get_empty_hashtbl_size, get_logger};
 use kappa_params::remanent_parameters_sig::Parameters;
 use ocaml_compat::int63;
 use std::cell::RefCell;
@@ -307,18 +308,20 @@ impl MatInter for Octo {
         (error, tmp)
     }
 
+    /// on the logger, one variable per line, as `Intertab.affiche` (UB-118:
+    /// upstream printed on stdout, between `<HR>` and `<BR>`)
     fn affiche_mat(parameters: &Parameters, error: Errors, prod: &OctoProd) -> Errors {
-        let stdout = OutChannel::stdout();
-        stdout.output_string("<HR>");
+        let log = get_logger(parameters);
+        let vars = prod.0.borrow().var.list();
         let mut error = error;
-        for x in prod.0.borrow().var.list() {
+        for x in vars {
             let (e, s) = Self::string_of_pro(parameters, error, prod, x);
             error = e;
-            stdout.output_string(s);
+            print_newline(log);
+            print_trans(parameters, &x);
+            fprintf(log, ": %s", &mut [Arg::s(&s)]);
         }
-        stdout.output_string("\n");
-        stdout.flush();
-        stdout.output_string("<BR>");
+        print_newline(log);
         error
     }
 

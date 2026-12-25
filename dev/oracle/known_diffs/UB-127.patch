@@ -1,0 +1,16 @@
+--- a/core/KaSa_rep/export/export.ml
++++ b/core/KaSa_rep/export/export.ml
+@@ -1470,10 +1470,10 @@
+                   error, pair :: store_result)
+                 (error, []) list
+             in
+-            error, store_list :: store_result)
+-          (error, [ [] ]) internal_scc
++            error, List.rev store_list :: store_result)
++          (error, []) internal_scc
+       in
+-      let state = set_errors error state in
++      let scc = List.rev scc in (* UB-127: in order, no extra empty component *) let state = set_errors error state in
+       state, scc
+ 
+     let compute_map2_gen get store convert

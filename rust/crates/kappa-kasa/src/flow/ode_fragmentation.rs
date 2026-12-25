@@ -11,8 +11,8 @@
 //! * The OCaml `try ... with _ -> Exception.warn ...` around the handler
 //!   printers catch any exception (safe-mode warnings included) and warn
 //!   with the error log of before the call.
-//! * `scan_rule_set` drops the error log of the per-rule trace print
-//!   (`let _ = ...`) (UB-110).
+//! * `scan_rule_set` keeps the error log of the per-rule trace print
+//!   (UB-110: upstream dropped it, `let _ = ...`).
 //! * Printf on stdout goes through the stdout channel, so that it
 //!   interleaves with the logger output as in OCaml.
 
@@ -581,18 +581,21 @@ pub fn scan_rule_set(
         parameters,
         error,
         &mut |parameters, error, rule_id, rule: crate::frontend::cckappa_sig::EnrichedRule, store_result| {
-            if trace_on(parameters) {
-                // the error log of the print is dropped (UB-110)
+            // the error log of the print is kept (UB-110)
+            let error = if trace_on(parameters) {
                 let parameters = update_prefix(parameters, "");
                 let e = error.clone();
-                let (_e, rule_string) = match catch(|| {
+                let (error, rule_string) = match catch(|| {
                     handler::string_of_rule(handler::InfoFlags::default(), &parameters, e, compil, rule_id)
                 }) {
                     Ok(r) => r,
-                    Err(_) => warn(&parameters, error.clone(), (FILE, 1171), "", Exn::Exit, rule_id.to_string()),
+                    Err(_) => warn(&parameters, error, (FILE, 1171), "", Exn::Exit, rule_id.to_string()),
                 };
                 OutChannel::stdout().output_string(format!("{rule_string}\n"));
-            }
+                error
+            } else {
+                error
+            };
             scan_rule(parameters, error, handler, &rule.e_rule_c_rule, store_result)
         },
         &compil.rules,

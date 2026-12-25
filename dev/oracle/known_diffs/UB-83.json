@@ -1,0 +1,20 @@
+{
+  "ub": "UB-83",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Prepreprocess.translate_rule gave an edit-notation rule the prefix List.length e.Ast.mix (the number of \\-separated lines, usually 1) instead of the length of the longest compatible prefix in agents, as the arrow form gets: agents past the line count were treated as outside the common prefix by Quark.scan_rule (is_in_common_prefix, clean_bound_modif), so a site the rule sets could also be listed in site_modif_minus (spurious inhibition arcs), and the --debugging-mode prefix= field was wrong. Fixed: prefix = first component of longuest_prefix on the flattened lhs/rhs, tails kept 0 as before (decision: the entry's `longuest_prefix l r` could give non-zero tails if compatible_agent ever refused a pair, and the V4 check would then ignore the rule; with 0 tails the mixtures are unchanged). OCaml UB-83.patch (prepreprocess.ml l.951-952, line-neutral); Rust kappa-kasa frontend/prepreprocess.rs translate_rule. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-83.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_frontend",
+      "oracle_kasa_influence",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

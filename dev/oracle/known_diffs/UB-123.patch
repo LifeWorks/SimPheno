@@ -1,0 +1,47 @@
+--- a/core/KaSa_rep/reachability_analysis/agent_trace.ml
++++ b/core/KaSa_rep/reachability_analysis/agent_trace.ml
+@@ -622,25 +622,25 @@
+   in
+   aux list1 list2 [] [] []
+ 
+-let distrib_list list1 list2 =
+-  let lista, listb, listc = distrib_list list1 list2 in
+-  let f list =
+-    let () =
+-      List.iter
+-        (fun s -> Printf.fprintf stdout "%i;" (Ckappa_sig.int_of_site_name s))
+-        list
+-    in
+-    let () = Printf.fprintf stdout "\n" in
+-    ()
+-  in
+-  let () = Printf.fprintf stdout "DISTRIB\n" in
+-  let () = f list1 in
+-  let () = f list2 in
+-  let () = f lista in
+-  let () = f listb in
+-  let () = f listc in
+-  let () = Printf.fprintf stdout "\n" in
+-  lista, listb, listc
++(* UB-123: the debugging redefinition of distrib_list, which printed the
++   five lists on stdout after a DISTRIB line, is removed *)
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
+ 
+ let powerset map_interface =
+   let list =

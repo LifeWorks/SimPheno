@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/frontend/print_cckappa.ml
++++ b/core/KaSa_rep/frontend/print_cckappa.ml
+@@ -756,7 +756,7 @@
+       | Some i -> string_of_int (Ckappa_sig.int_of_state_index i))
+       (Remanent_parameters.get_int_interval_separator_symbol parameters)
+       (match condition.Cckappa_sig.max with
+-      | None -> Remanent_parameters.get_minus_infinity_symbol parameters
++      | None -> Remanent_parameters.get_plus_infinity_symbol parameters
+       | Some i -> string_of_int (Ckappa_sig.int_of_state_index i))
+       (match condition.Cckappa_sig.max with
+       | None ->

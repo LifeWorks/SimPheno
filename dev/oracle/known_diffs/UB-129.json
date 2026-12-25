@@ -1,0 +1,18 @@
+{
+  "ub": "UB-129",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Side_effects_domain.apply_one_side_effect tested 'already seen' as add_when_not_in target seen == seen (physical equality), which only holds when the target is the root of the set; otherwise the source was removed from not_seen_yet although the target was already seen. Fixed: Set.mem target seen. Results unchanged; the order of the views-domain mvbdu computations (mvbdu ids in --debugging-mode traces) changes. OCaml UB-129.patch (side_effects_domain.ml l.175, line-neutral); Rust kappa-reachability side_effects_domain.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-129.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

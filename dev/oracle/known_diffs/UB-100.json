@@ -1,0 +1,20 @@
+{
+  "ub": "UB-100",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Preprocess.translate_view bound the dead-state map of a port as _dead_states_sites and of an undeclared internal state as _dead_state_sites, so the map was never threaded: the third component of Dead_agent was always empty and an agent whose only problem is an undeclared state was a plain Agent that silently lost the test. Fixed: the PORT_SEP case and both Map.add of a dead state rebind dead_state_sites (the [None] branch is unreachable, rebound for consistency); an agent with an undeclared state becomes Dead_agent with the state listed. Reached only when a state used in a mixture is missing from the state dictionary (implicit signatures with the state only in a rule lhs and the influence map off, or only in an %obs/%var). OCaml UB-100.patch (preprocess.ml l.467/495/578, line-neutral); Rust kappa-kasa frontend/preprocess.rs translate_view. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-100.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_frontend",
+      "oracle_kasa_influence",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

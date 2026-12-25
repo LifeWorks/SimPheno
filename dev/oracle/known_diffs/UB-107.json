@@ -1,0 +1,18 @@
+{
+  "ub": "UB-107",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Algebraic_construction.check_interface raised the local exception False outside any handler on an Unknown_agent on either side (and on a dead agent when dead agents are not allowed, which only High catches): the Medium influence map (default) stopped KaSa with Kappa_influence_map.Algebraic_construction.False(_). Fixed: those five raises return (false, ...), so the influence is discarded (High: same result as before). OCaml UB-107.patch (algebraic_construction.ml l.169/172/176/230/238, line-neutral); Rust kappa-kasa algebraic_construction.rs (check_interface no longer fails; check_or_false and escape_false deleted). Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-107.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}
