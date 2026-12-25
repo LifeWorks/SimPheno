@@ -540,9 +540,14 @@ fn refine_with_rules(
         targs: TraceArgs<'b>,
     }
     fn check(st: &mut St<'_, '_, '_>, kind: Kind, agent_type: usize, site1: usize, site2: usize) -> KResult<bool> {
+        // UB-136 (fixed): the visited marks are local to this candidate
+        // permutation (`check_orbit` takes the rules of a visited orbit
+        // out): each orbit is checked once, and the next candidate starts
+        // from the marks of `initial_value_of_arrays` again
+        let mut visited = st.arrays.to_be_checked.clone();
         for (hash, rule) in st.list {
             let id = *hash;
-            if *st.arrays.to_be_checked.get(id).ok_or_else(KappaError::index_out_of_bounds)? {
+            if *visited.get(id).ok_or_else(KappaError::index_out_of_bounds)? {
                 let rule = st.rules.get_mut(rule);
                 let b = lkappa_group_action::check_orbit_permutation(
                     st.targs,
@@ -555,7 +560,7 @@ fn refine_with_rules(
                     &st.arrays.rate,
                     st.cache,
                     &mut st.arrays.counter,
-                    &mut st.arrays.to_be_checked,
+                    &mut visited,
                 )?;
                 if !b {
                     return Ok(false);

@@ -95,9 +95,11 @@ pub mod utils {
         pr_bound(f)
     }
 
-    /// `print_binding_type_symbol symbol_table pr_port pr_type p f a`:
-    /// UB-137, the type is printed with `pr_type p` (the port), not
-    /// `pr_type a`
+    /// `print_binding_type_symbol symbol_table pr_port pr_type p f a`: the
+    /// port `p` of an agent of type `a`, then the type `a`. UB-137 (fixed):
+    /// OCaml printed the type with `pr_type p` (the port id), a wrong agent
+    /// name, or `Invalid_argument "index out of bounds"` when `p` is not an
+    /// agent type id
     pub fn print_binding_type_symbol(
         st: &SymbolTable,
         pr_port: &dyn Fn(&mut Formatter, usize, usize) -> KResult<()>,
@@ -111,7 +113,7 @@ pub mod utils {
             &|f| {
                 pr_port(f, a, p)?;
                 f.print_string(st.btype_sep);
-                pr_type(f, p)
+                pr_type(f, a)
             },
             f,
         )

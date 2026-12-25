@@ -1,0 +1,19 @@
+{
+  "ub": "UB-119",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Mat_int.solve_inf (first phase) put a row with a negative coefficient on the infinite variable j in both lneg and lpos, so the pivot could be a negative row and be eliminated against itself (and later rows divided by 0), and scanned M.n_ligne m while reading posm: counter bounds less precise (still sound) with --counters-accuracy mi. Fixed: a negative row goes to lneg only, the scan is bounded by M.n_ligne posm. OCaml UB-119.patch (mat_inter.ml l.210, l.219, line-neutral: the file has 16 __POS__); Rust kappa-numerical mat_inter.rs solve_inf_inner. Part of the patched KaSa (patched_kasa: KaSa, KaSaAgent, oracle_kasa_reachability, oracle_kasa_numerical), strict.",
+  "oracle_patch": "UB-119.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability",
+      "oracle_kasa_numerical"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

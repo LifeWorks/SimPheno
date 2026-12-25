@@ -1,0 +1,35 @@
+{
+  "ub": "UB-136",
+  "status": "fixed",
+  "commit": "",
+  "summary": "LKappa_group_action.check_orbit marked the rules of a visited orbit to_be_checked again (true), so Symmetries.check_invariance_gen checked each orbit once more from each of its rules (and each copy of a rule): repeated \"Check an orbit\" trace blocks and work; the detected symmetries are the same. Fixed as the entry says: check_orbit writes false, and check_invariance_gen works on a copy of the marks local to one candidate permutation (every candidate starts from the initial marks). OCaml UB-136.patch (lKappa_group_action.ml l.611 line-neutral; .mli comments; symmetries.ml check_invariance_gen +1 line, no __POS__ in these files); Rust kappa-symmetries lkappa_group_action.rs check_orbit, symmetries.rs refine_with_rules::check. Changes the symmetries trace only (KaSa --compute-symmetries --debugging-mode, KaDE with the trace). KaSa side: patched_kasa, strict; KaDE side: hook UB-136.py.",
+  "oracle_patch": "UB-136.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability",
+      "oracle_kasa_symmetries"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [
+    {
+      "gates": [
+        "kade_compare",
+        "kafuzz-kade"
+      ],
+      "artifacts": [
+        "file *",
+        "stdout",
+        "stderr",
+        "exit"
+      ],
+      "expect": {
+        "hook": "UB-136.py"
+      }
+    }
+  ]
+}

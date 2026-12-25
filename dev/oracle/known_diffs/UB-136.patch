@@ -1,0 +1,75 @@
+--- a/core/symmetries/lKappa_group_action.ml
++++ b/core/symmetries/lKappa_group_action.ml
+@@ -608,7 +608,7 @@
+       (fun h ->
+         let i = LKappa_auto.RuleCache.int_of_hashed_list h in
+         counter.(i) <- 0;
+-        to_be_checked.(i) <- true)
++        to_be_checked.(i) <- false)
+       l
+   in
+   if good_rates then
+--- a/core/symmetries/lKappa_group_action.mli
++++ b/core/symmetries/lKappa_group_action.mli
+@@ -19,7 +19,7 @@
+     rates contains the rate of each rule (stored according to their hash)
+     to be divided by the respecive integer in correct.
+     counter is an array of 0 (after the call, the array is reset to 0.
+-    to_be_checked is an array of boolean: false means that there is no rule corresponding to this hash, or that this rule is already in an orbit;
++    to_be_checked is an array of boolean (a copy local to one candidate permutation: Symmetries.check_invariance_gen): false means that there is no rule corresponding to this hash, or that this rule is already in a visited orbit (the call sets the marks of the rules of the orbit to false);
+      true, means that there is a rule corresponding to this hash, and it does not belong to a visited orbit *)
+ 
+ val check_orbit_internal_state_permutation :
+@@ -47,7 +47,7 @@
+     rates contains the rate of each rule (stored according to their hash)
+     to be divided by the respecive integer in correct.
+     counter is an array of 0 (after the call, the array is reset to 0.
+-    to_be_checked is an array of boolean: false means that there is no rule corresponding to this hash, or that this rule is already in an orbit;
++    to_be_checked is an array of boolean (a copy local to one candidate permutation: Symmetries.check_invariance_gen): false means that there is no rule corresponding to this hash, or that this rule is already in a visited orbit (the call sets the marks of the rules of the orbit to false);
+      true, means that there is a rule corresponding to this hash, and it does not belong to a visited orbit *)
+ 
+ val check_orbit_binding_state_permutation :
+@@ -73,7 +73,7 @@
+     rates contains the rate of each rule (stored according to their hash)
+     to be divided by the respecive integer in correct.
+     counter is an array of 0 (after the call, the array is reset to 0.
+-    to_be_checked is an array of boolean: false means that there is no rule corresponding to this hash, or that this rule is already in an orbit;
++    to_be_checked is an array of boolean (a copy local to one candidate permutation: Symmetries.check_invariance_gen): false means that there is no rule corresponding to this hash, or that this rule is already in a visited orbit (the call sets the marks of the rules of the orbit to false);
+      true, means that there is a rule corresponding to this hash, and it does not belong to a visited orbit *)
+ 
+ val check_orbit_full_permutation :
+--- a/core/symmetries/symmetries.ml
++++ b/core/symmetries/symmetries.ml
+@@ -475,24 +475,25 @@
+     (hash_and_rule_list :
+       (LKappa_auto.RuleCache.hashed_list * LKappa.rule) list) cache agent_type
+     site1 site2 =
+-  let rec aux hash_and_rule_list (cache, to_be_checked, counter) =
++  let visited = Array.copy to_be_checked in
++  let rec aux hash_and_rule_list (cache, visited, counter) =
+     match hash_and_rule_list with
+     | [] -> (cache, to_be_checked, counter), true
+     | (hash, rule) :: tail ->
+       let id = LKappa_auto.RuleCache.int_of_hashed_list hash in
+-      if to_be_checked.(id) then (
+-        let (cache, counter, to_be_checked), b =
++      if visited.(id) then (
++        let (cache, counter, visited), b =
+           p ?trace ?fmt ?fmt_err ?env ~agent_type ~site1 ~site2 rule ~correct
+-            rates cache ~counter to_be_checked
++            rates cache ~counter visited
+         in
+         if b then
+-          aux tail (cache, to_be_checked, counter)
++          aux tail (cache, visited, counter)
+         else
+           (cache, to_be_checked, counter), false
+       ) else
+-        aux tail (cache, to_be_checked, counter)
++        aux tail (cache, visited, counter)
+   in
+-  aux hash_and_rule_list (cache, to_be_checked, counter)
++  aux hash_and_rule_list (cache, visited, counter)
+ 
+ let check_invariance_internal_states ~correct ~rates ?trace ?fmt ?fmt_err ?env
+     (hash_and_rule_list :

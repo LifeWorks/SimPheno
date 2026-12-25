@@ -1,0 +1,35 @@
+{
+  "ub": "UB-135",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Affine_combinations.apply_2 added a key that only its second operand has with that operand's coefficient, op not applied: minus (linearise of a rate e1 - e2) added the terms of e2 that e1 lacks, so 'k' - 'o' and 'k' + 'o' ('o' a %var; kasa_cli_models/ub135.ka) were equal and a symmetry the rates break could be accepted (KaSa --compute-symmetries; KaDE --with-symmetries lumps non-equivalent species). Fixed: such a key gets op 0 a, dropped when zero. OCaml UB-135.patch (affine_combinations.ml l.72, line-neutral, no __POS__); Rust kappa-symmetries affine_combinations.rs apply_2. KaSa side: part of the patched KaSa (patched_kasa: KaSa, KaSaAgent, oracle_kasa_reachability, oracle_kasa_symmetries), strict. KaDE side: hook UB-135.py (combined patched KaDE, kade_compare / kafuzz KaDE mode).",
+  "oracle_patch": "UB-135.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability",
+      "oracle_kasa_symmetries"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [
+    {
+      "gates": [
+        "kade_compare",
+        "kafuzz-kade"
+      ],
+      "artifacts": [
+        "file *",
+        "stdout",
+        "stderr",
+        "exit"
+      ],
+      "expect": {
+        "hook": "UB-135.py"
+      }
+    }
+  ]
+}

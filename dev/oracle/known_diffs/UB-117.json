@@ -1,0 +1,19 @@
+{
+  "ub": "UB-117",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Matrices.Matrice.merge looped forever (appending empty rows) once the rows of its first matrix were exhausted while the current row of the second had no pivot (latent in KaSa: no corpus run reaches it; random Mat_int sequences about 1 in 60, oracle job 313761). Fixed: once m is exhausted the rows of m2 are copied, once m2 is, those of m (match k2 > n2, k1 > n1, k2 > n2 || (k1 <= n1 && avant k1 k2)); identical on every terminating input. OCaml UB-117.patch (matrices.ml l.690, line-neutral, no __POS__ in the file; dev/oracle/oracle_kasa_numerical.ml no longer answers \"loop\" for such merges); Rust kappa-numerical matrices.rs MatInner::merge. oracle_numerical.rs compares merge strictly against a patched oracle_kasa_numerical holding UB-117 and keeps the \"loop\" answer against an unpatched one. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-117.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability",
+      "oracle_kasa_numerical"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

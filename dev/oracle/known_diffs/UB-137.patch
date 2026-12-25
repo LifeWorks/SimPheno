@@ -1,0 +1,11 @@
+--- a/core/symmetries/kade_backend.ml
++++ b/core/symmetries/kade_backend.ml
+@@ -15,7 +15,7 @@
+     print_bound_symbol symbol_table
+       (fun f () ->
+         Format.fprintf f "%a%s%a" (pr_port a) p
+-          symbol_table.Symbol_table.btype_sep pr_type p)
++          symbol_table.Symbol_table.btype_sep pr_type a)
+       f ()
+ 
+   let print_binding_state symbol_table pr_binding_state f binding_state =

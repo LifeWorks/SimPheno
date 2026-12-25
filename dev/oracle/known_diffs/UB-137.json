@@ -1,0 +1,24 @@
+{
+  "ub": "UB-137",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kade_backend.Utils.print_binding_type_symbol printed the agent type of a binding type x[y.B] with pr_type p (the site id): KaDE printed another agent's name in unnamed rules, or died with Invalid_argument \"index out of bounds\" when the site id is not an agent type id (probe P137, runs/11/ub135/g15/p137: %agent: A(x) %agent: B(a, b, c, y), rule A(x[y.B]) -> A(x[.]); the HEAD Rust KaDE reproduced the crash). Fixed: pr_type a. OCaml UB-137.patch (kade_backend.ml l.17, line-neutral, no __POS__); Rust kappa-symmetries kade_backend.rs utils::print_binding_type_symbol. KaDE only: hook UB-137.py (combined patched KaDE, kade_compare / kafuzz KaDE mode).",
+  "oracle_patch": "UB-137.patch",
+  "rules": [
+    {
+      "gates": [
+        "kade_compare",
+        "kafuzz-kade"
+      ],
+      "artifacts": [
+        "file *",
+        "stdout",
+        "stderr",
+        "exit"
+      ],
+      "expect": {
+        "hook": "UB-137.py"
+      }
+    }
+  ]
+}

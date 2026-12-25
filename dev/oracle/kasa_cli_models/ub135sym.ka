@@ -1,0 +1,7 @@
+// UB-135 control: the same rate 'k' - 'o' for both rules, x and y are symmetric
+%agent: A(x{u p}, y{u p})
+%var: 'k' 10
+%var: 'o' |A(x{p})| + |A(y{p})|
+A(x{u}) -> A(x{p}) @ 'k' - 'o'
+A(y{u}) -> A(y{p}) @ 'k' - 'o'
+%init: 1 A()

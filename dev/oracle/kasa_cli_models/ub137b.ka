@@ -1,0 +1,5 @@
+// UB-137: y is site 0 of B, agent 0 is A: the unpatched KaDE printed the rule as A(x[y.A]) -> A(x[.])
+%agent: A(x)
+%agent: B(y, z)
+A(x[y.B]) -> A(x[.]) @ 1
+%init: 10 A(x[1]), B(y[1])

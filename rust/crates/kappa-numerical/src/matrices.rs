@@ -400,7 +400,10 @@ impl MatInner {
             if k2 > n2 && k1 > n1 {
                 return new_m;
             }
-            if avant(k1, k2) {
+            // UB-117: once the rows of `m` are exhausted, copy those of
+            // `m2` (OCaml looped forever when the current row of `m2` had
+            // no pivot); once those of `m2` are, copy those of `m`
+            if k2 > n2 || (k1 <= n1 && avant(k1, k2)) {
                 let (la, lb) = m.get_line(k1);
                 new_m.new_copy_ligne(la, &lb);
                 k1 += 1;

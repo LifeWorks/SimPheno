@@ -226,9 +226,10 @@ fn apply_1(op: &dyn Fn(Fraction) -> KResult<Fraction>, aff1: &AffCombination) ->
     Ok(AffCombination { linear, affine })
 }
 
-/// `apply_2 op aff1 aff2`. UB-135: a key that only `aff2` has keeps
-/// `aff2`'s coefficient as is (`op` is not applied), so `minus` adds
-/// what it should subtract.
+/// `apply_2 op aff1 aff2`. A key that only `aff2` has gets `op 0 a`
+/// (dropped when zero), as a key in both gets `op a b`. UB-135 (fixed):
+/// OCaml kept `aff2`'s coefficient as is, so `minus` added what it should
+/// subtract.
 fn apply_2(
     op: &dyn Fn(Fraction, Fraction) -> KResult<Fraction>,
     aff1: &AffCombination,
@@ -252,7 +253,10 @@ fn apply_2(
             }
             (Some(_), None) => {}
             (None, Some(a)) => {
-                linear.insert(k.clone(), *a);
+                let rep = op(Fraction::ZERO, *a)?;
+                if !rep.is_zero() {
+                    linear.insert(k.clone(), rep);
+                }
             }
             (None, None) => {}
         }
@@ -265,7 +269,7 @@ pub fn sum(aff1: &AffCombination, aff2: &AffCombination) -> KResult<AffCombinati
     apply_2(&|a, b| a.add(b), aff1, aff2)
 }
 
-/// `minus` (UB-135)
+/// `minus` (UB-135: fixed in `apply_2`)
 pub fn minus(aff1: &AffCombination, aff2: &AffCombination) -> KResult<AffCombination> {
     apply_2(&|a, b| a.sub(b), aff1, aff2)
 }

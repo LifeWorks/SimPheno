@@ -126,3 +126,8 @@ im-latin1-dim-dbg|latin1.ka --no-compute-reachability-analysis --influence-map-f
 c13-bd-all-high|--backdoor-dump-nbr-constraints --backdoor-dump-nbr-nr-constraints --backdoor-dump-nbr-influences --backdoor-dump-nbr-scc --backdoor-dump-average-scc --polymer-detection-accuracy-level High abc.ka
 c13-bd-all-high-dbg|--backdoor-dump-nbr-constraints --backdoor-dump-nbr-nr-constraints --backdoor-dump-nbr-influences --backdoor-dump-nbr-scc --backdoor-dump-average-scc --polymer-detection-accuracy-level High --debugging-mode abc.ka
 c13-ub128|ub128.ka -syntax 3 --contact-map-accuracy-level High --backdoor-dump-nbr-constraints --backdoor-dump-nbr-nr-constraints --backdoor-dump-nbr-influences --backdoor-dump-nbr-scc --backdoor-dump-average-scc --polymer-detection-accuracy-level High
+# group 15 (UB-135, UB-136): rates with a subtraction (x/y not symmetric; the symmetric control), the symmetries trace
+c15-ub135|ub135.ka --compute-symmetries
+c15-ub135-dbg|ub135.ka --compute-symmetries --debugging-mode
+c15-ub135sym|ub135sym.ka --compute-symmetries
+c15-ub135sym-dbg|ub135sym.ka --compute-symmetries --debugging-mode

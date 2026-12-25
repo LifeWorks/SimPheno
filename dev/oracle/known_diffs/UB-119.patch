@@ -1,0 +1,20 @@
+--- a/core/KaSa_rep/abstract_domains/numerical_domains/mat_inter.ml
++++ b/core/KaSa_rep/abstract_domains/numerical_domains/mat_inter.ml
+@@ -207,7 +207,7 @@
+             | j :: q when is_both_infinite prod j -> aux_174 q
+             | j :: q ->
+               let rec aux2 i lneg lpos =
+-                if i > M.n_ligne m then
++                if i > M.n_ligne posm then
+                   lneg, lpos
+                 else (
+                   let s = (M.read_val posm i j).num in
+@@ -216,7 +216,7 @@
+                   else if s > 0 then
+                     aux2 (i + 1) lneg (i :: lpos)
+                   else
+-                    aux2 (i + 1) (i :: lneg) (i :: lpos)
++                    aux2 (i + 1) (i :: lneg) lpos
+                 )
+               in
+               let rec aux3 i l =

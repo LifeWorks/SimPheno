@@ -717,6 +717,77 @@ integration 159 / 264 OK, kasa cli 120 OK, kade compare OK, kasa agent SAME
 switchman 1499 SAME, fuzz_regressions 20/20 under load. Rust KaSa cost of the fresh-table check: 76
 example/integration models, 34.05 s vs 33.70 s for 13A (+1 %, two rounds).
 
+Group 14 (**Fixed in Rust (2026-12-25)**): `UB-117.patch`
+(matrices.ml l.690, no `__POS__`; `dev/oracle/oracle_kasa_numerical.ml` no
+longer answers "loop" for the merges that looped) and `UB-119.patch`
+(mat_inter.ml l.210/l.219, line-neutral), both `"patched_kasa": true` and
+`"rules": []`: strict against `runs/11/patched-ub117/bin` (KASA_PATCHES =
+... UB-116 UB-117 UB-119; it builds `oracle_kasa_numerical`, which
+`oracle_numerical.rs` takes from there through `Oracle::spawn_kasa`).
+`oracle_numerical.rs` against an oracle without the fixes: a merge that
+loops answers "loop" on both sides (UB-117), a `mi` sequence that first
+differs at or after a `solve_inf`/`solve_all`/`guard` is KNOWN(UB-119); its
+new test `ub119_sequences_vs_oracle_kasa_numerical` (4 sequences whose
+bounds the fix tightens) asserts equality with a patched oracle and a
+difference with an unpatched one. Output reach: none. OCaml patched-ub116 vs
+patched-ub117 KaSa (6 option sets on 157 integration + 284 example + 300
+kafuzz models, and 3000 more kafuzz models by default): 0 differences, so
+UB-119 tightens no corpus or fuzz model's counter ranges (only the random
+register sequences of probe P119a); P119b (KaSim simulations vs the KaSa
+counter ranges, 145 models with counters): 0 violations (UPSTREAM_BUGS.md
+UB-119, and UB-150 found on the way).
+Checks (runs/11/ub117, group 14 Rust vs patched-ub117):
+`kasa_reachability_oracle.sh` sets 0-25 on integration + examples 0 DIFF;
+`kasa_compare.py` default sources 2484 SAME / 0 DIFF (4 SKIP); kafuzz KaSa
+seed 9940000 21210 runs identical, 0 DIFF (178 OCaml timeouts skipped); `oracle_numerical.rs` `mi` 2 x 3000
+sequences 0 failures (248 merges that loop in the unpatched OCaml, compared);
+gate all green (runs/11/ub117 build.sh / tests.sh / rest.sh, split in
+parts under 1 h): release build and clippy 0 warnings, 100 test binaries 0
+failures, fuzz_regressions 20/20 under load, integration 159 and with Rust
+KaSa 264 OK, kasa cli 120 OK, kade compare OK (2879 cases; KNOWN UB-15 1,
+UB-142 47), kasa agent SAME 2010, lockstep 57 OK, kamoha 3835 SAME, agents
+cli 82/82, agent stack OK, switchman 1499 SAME (4 of them after a timeout).
+
+Group 15 (**Fixed in Rust (2026-12-25)**): `UB-135.patch`
+(affine_combinations.ml l.72, line-neutral), `UB-136.patch`
+(lKappa_group_action.ml l.611 line-neutral, its .mli comments, and a
+per-call copy in symmetries.ml `check_invariance_gen`, +1 line where no
+`__POS__` follows) and `UB-137.patch` (kade_backend.ml l.17, line-neutral).
+UB-135 and UB-136 are `"patched_kasa": true` (KASA_PATCHES of
+`runs/11/patched-ub135/bin` = ... UB-117 UB-119 UB-135 UB-136; it builds
+`oracle_kasa_symmetries`); all three carry a KaDE hook rule (`UB-135.py`,
+`UB-136.py`, `UB-137.py` via `patched_kade.py`, kade_compare and kafuzz's
+KaDE mode; UB-137 is KaDE only). `oracle_symmetries.rs` against an oracle
+without the fixes: a differing run on a model with a subtraction in a rule
+rate is KNOWN(UB-135), a trace run whose results equal the oracle's is
+KNOWN(UB-136). UB-137: the unpatched OCaml KaDE dies with
+`Invalid_argument "index out of bounds"` on `kasa_cli_models/ub137.ka`
+(probe P137); per the 2026-12-25 policy the Rust KaDE is not made to crash,
+and the hook explains the OCaml exit 2 with the patched KaDE's artifacts.
+Output reach: UB-135 changes no corpus or kafuzz model (P135: OCaml
+patched-ub117 vs patched-ub135 KaSa `--compute-symmetries`, 3 option sets,
+157 integration + 141 example + 802 kafuzz/symmetry models: no symmetry line
+differs; only the constructed `ub135.ka`, whose wrong `{x,y}` symmetry
+disappears); UB-136 changes only `--debugging-mode` traces with symmetries
+(non-trace runs identical to the unpatched oracle). Checks
+(runs/11/ub135, group 15 Rust vs patched-ub135):
+`kasa_symmetries_oracle.sh` (500 random symmetric + 200 kafuzz models + the
+corpus symmetries models + `ub135.ka`/`ub135sym.ka`, 5688 runs) 0 failures;
+against the unpatched oracle 16 KNOWN(UB-135) (the two models), 411
+KNOWN(UB-136), and 8 failures, all on kafuzz model case9500143, where the
+unpatched OCaml raises `Internal_Error` compiling the rules (an older bug
+the patched set fixes, not group 15); `kasa_reachability_oracle.sh` sets 0-25
+on integration + examples 0 DIFF (set 22, `--compute-symmetries`: 157 + 282 SAME, 2 SKIP); `kasa_compare.py` default sources 2484 SAME / 0 DIFF (4 SKIP); kafuzz KaSa seed 9940000 21200 runs identical, 0 DIFF (178 OCaml timeouts skipped); KaSa CLI cases against the unpatched OCaml (no patched oracle): the expected 7 differ (`c15-ub135`, `c15-ub135-dbg`, the symmetry trace cases `c15-ub135sym-dbg`, `c8d-sym*-dbg`, and the group 13 `c13-bd-all-high-dbg`), `c15-ub135sym` is identical; gate all green (runs/11/ub135 build.sh / tests.sh / rest.sh, parts under
+1 h): release build and clippy 0 warnings, 101 test binaries 0 failures
+(244 tests), fuzz_regressions 20/20 under load, integration 159 and with Rust
+KaSa/KaDE 264 OK, kasa cli 124 OK (the 4 new `c15-*` cases included), kade
+compare OK (2884 cases; KNOWN UB-15 1, UB-142 47, UB-135 2 = the
+`--with-symmetries` cases of `ub135.ka`, UB-137 37 = 3 cli cases and 34
+cases of 6 kafuzz models out of 300 whose unnamed rules print a binding type
+with the wrong agent; UB-136 explained nothing: no KaDE trace case with
+symmetries), kasa agent SAME 2010, lockstep 57 OK, kamoha 3835 SAME, agents
+cli 82/82, agent stack OK, switchman 1499 SAME (4 after a timeout).
+
 ## Option alias substitution (UB-141)
 
 Some fixes make an option behave exactly like another option does in the

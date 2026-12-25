@@ -9,6 +9,14 @@
 //! `KAPPA_NUM_SEED` (default 1), `KAPPA_NUM_N` (sequences per domain,
 //! default 30), `KAPPA_NUM_LEN` (operations per sequence, default 25),
 //! `KAPPA_NUM_DOMAINS` (default "mi,oct,nr").
+//!
+//! Fixed upstream bugs (docs/rust-rewrite/KNOWN_DIFFS.md): strict against
+//! a patched `oracle_kasa_numerical` (`$KNOWN_DIFFS_PATCHED_BIN`, its
+//! `KASA_PATCHES`) that holds the fix. Against an oracle without it:
+//! UB-117, a merge that loops in OCaml answers "loop" on both sides (the
+//! Rust merge terminates); UB-119, a `mi` sequence that first differs at or
+//! after its first `solve_inf` / `solve_all` / `guard` (the operations that
+//! run `solve_inf`) is KNOWN(UB-119).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -162,9 +170,10 @@ fn string_of_ff(f: FFraction) -> String {
     }
 }
 
-/// `Matrices.merge` does not terminate (UB-117) when the rows of its first
-/// matrix are exhausted while the current row of the second has no pivot:
-/// such merges answer "loop" (as the oracle does)
+/// The unpatched `Matrices.merge` does not terminate (UB-117) when the rows
+/// of its first matrix are exhausted while the current row of the second
+/// has no pivot: against an oracle without the fix such merges answer
+/// "loop" (as that oracle does)
 fn merge_loops(m: &MatProd, m2: &MatProd) -> bool {
     let (a, b) = (m.mat.0.borrow(), m2.mat.0.borrow());
     let (n1, n2) = (a.n_ligne(), b.n_ligne());
@@ -333,7 +342,14 @@ fn run_domain<M: MatInter>(
     res
 }
 
-fn rust_num(domain: &str, trace: bool, ops: &[Value]) -> Value {
+/// the number of merges of the `mi` sequence `ops` that loop in the
+/// unpatched OCaml (UB-117), counted on a replay that answers "loop"
+fn count_loop_merges(trace: bool, ops: &[Value]) -> usize {
+    let r = rust_num("mi", trace, ops, false);
+    r["results"].as_array().map_or(0, |l| l.iter().filter(|x| *x == "loop").count())
+}
+
+fn rust_num(domain: &str, trace: bool, ops: &[Value], ub117: bool) -> Value {
     config::update(|c| c.trace = trace);
     let p = get_parameters(None, CalledFrom::KaSa).unwrap();
     let mut error = ewp::empty_exceptions_caught_and_uncaught();
@@ -342,12 +358,25 @@ fn rust_num(domain: &str, trace: bool, ops: &[Value]) -> Value {
     let results = match domain {
         "oct" => run_domain::<Octo>(&p, &mut error, ops, &|_, _| false),
         "nr" => run_domain::<NonRel>(&p, &mut error, ops, &|_, _| false),
+        _ if ub117 => run_domain::<MatInt>(&p, &mut error, ops, &|_, _| false),
         _ => run_domain::<MatInt>(&p, &mut error, ops, &merge_loops),
     };
     flush_std();
     let (out, err) = stdio::capture(false).unwrap();
     let j: Value = serde_json::from_str(&ewp::to_json(&error).to_compact_string()).unwrap();
     json!({"results": results, "out": ostr(&out), "err": ostr(&err), "errors": j})
+}
+
+/// the KaSa stage oracle is the patched one with the fix `ub`
+fn oracle_has(ub: &str) -> bool {
+    oracle_client::patched_kasa_dir().is_some_and(|d| {
+        std::fs::read_to_string(d.join("KASA_PATCHES")).is_ok_and(|l| l.lines().any(|l| l.trim() == ub))
+    })
+}
+
+/// UB-119: the index of the first operation that runs `solve_inf`
+fn first_solve_inf(ops: &[Value]) -> Option<usize> {
+    ops.iter().position(|o| matches!(o[0].as_str(), Some("solve_inf" | "solve_all" | "guard")))
 }
 
 fn env(name: &str, d: &str) -> String {
@@ -374,7 +403,8 @@ fn numerical_vs_oracle_kasa_numerical() {
     let n: u64 = env("KAPPA_NUM_N", "30").parse().unwrap();
     let len: usize = env("KAPPA_NUM_LEN", "25").parse().unwrap();
     let domains = env("KAPPA_NUM_DOMAINS", "mi,oct,nr");
-    let (mut runs, mut failures) = (0, 0);
+    let (ub117, ub119) = (oracle_has("UB-117"), oracle_has("UB-119"));
+    let (mut runs, mut failures, mut known_ub119, mut loop_merges) = (0, 0, 0, 0);
     for domain in domains.split(',') {
         for k in 0..n {
             let s = seed.wrapping_mul(1_000_003).wrapping_add(k).wrapping_mul(2_654_435_761) | 1;
@@ -390,12 +420,32 @@ fn numerical_vs_oracle_kasa_numerical() {
             if verbose {
                 eprintln!("oracle done {domain} k {k}");
             }
-            let rs = rust_num(domain, trace, &ops);
+            let rs = rust_num(domain, trace, &ops, ub117);
             if verbose {
                 eprintln!("rust done {domain} k {k}");
             }
             runs += 1;
-            if o != rs {
+            // the merges that loop in the unpatched OCaml (UB-117): "loop"
+            // answers against an unpatched oracle, compared results against
+            // a patched one
+            if domain == "mi" {
+                let rl = rs["results"].as_array().cloned().unwrap_or_default();
+                loop_merges += rl.iter().filter(|r| *r == "loop").count();
+                if ub117 {
+                    loop_merges += count_loop_merges(trace, &ops);
+                }
+            }
+            let first_diff = || {
+                let ol = o["results"].as_array().cloned().unwrap_or_default();
+                let rl = rs["results"].as_array().cloned().unwrap_or_default();
+                (0..ol.len().max(rl.len())).find(|&i| ol.get(i) != rl.get(i))
+            };
+            if o != rs && domain == "mi" && !ub119 && first_solve_inf(&ops).is_some_and(|s| first_diff().is_none_or(|i| i >= s)) {
+                known_ub119 += 1;
+                if std::env::var("KAPPA_NUM_KNOWN_VERBOSE").is_ok() {
+                    eprintln!("KNOWN(UB-119) seed {seed} k {k} first differing op {:?}", first_diff());
+                }
+            } else if o != rs {
                 failures += 1;
                 if failures <= 5 {
                     let ol = o["results"].as_array().cloned().unwrap_or_default();
@@ -422,6 +472,49 @@ fn numerical_vs_oracle_kasa_numerical() {
             }
         }
     }
-    eprintln!("numerical_vs_oracle_kasa_numerical: {runs} runs, {failures} failures");
+    eprintln!(
+        "numerical_vs_oracle_kasa_numerical: {runs} runs, {failures} failures, {known_ub119} KNOWN(UB-119), {loop_merges} merges that loop in the unpatched OCaml (UB-117; oracle has UB-117 {ub117}, UB-119 {ub119})"
+    );
     assert_eq!(failures, 0);
+}
+
+/// UB-119: minimal `mi` sequences (probe P119a, runs/11/ub117/g14) whose
+/// counter bounds the fix tightens (the unpatched OCaml: `+oo`): strict
+/// against a patched oracle with UB-119, a known difference against one
+/// without it
+const UB119_SEQS: [&str; 4] = [
+    r#"[["compt",[["C",0],["C",1]]],["push",0,["C",0],2,1],["copy",1],["push",2,["C",3],1,1],["push",1,["C",3],3,1],["push",1,["C",0],2,1],["union",1,4],["widen",3,0],["union",6,5],["union",2,8],["solve_all",9],["interval",9,["C",0]],["interval",9,["C",1]],["interval",9,["C",2]],["interval",9,["C",3]]]"#,
+    r#"[["compt",[["C",0],["C",1]]],["union",0,0],["push",1,["C",2],3,1],["copy",2],["push",2,["C",2],1,1],["widen",3,1],["push",3,["C",3],3,1],["union",0,6],["solve_all",7],["interval",7,["C",0]],["interval",7,["C",1]],["interval",7,["C",2]],["interval",7,["C",3]]]"#,
+    r#"[["compt",[["C",0],["C",1],["C",2],["C",3]]],["push",0,["C",0],2,1],["union",1,1],["push",0,["C",3],3,1],["push",3,["C",0],1,1],["widen",2,0],["copy",5],["solve_all",6],["interval",6,["C",0]],["interval",6,["C",1]],["interval",6,["C",2]],["interval",6,["C",3]]]"#,
+    r#"[["compt",[["C",0],["C",1]]],["push",0,["C",0],3,1],["union_incr",0,1],["union",2,0],["push",3,["C",0],1,1],["widen",2,4],["push",4,["C",1],2,1],["widen",3,4],["union",7,2],["solve_inf",8,[["C",0],["C",3]]],["interval",8,["C",0]],["interval",8,["C",1]],["interval",8,["C",2]],["interval",8,["C",3]]]"#,
+];
+
+#[test]
+fn ub119_sequences_vs_oracle_kasa_numerical() {
+    let dir = std::env::var("KAPPA_NUM_OUT")
+        .map_or_else(|_| std::env::temp_dir().join("kappa-numerical-oracle-ub119"), std::path::PathBuf::from);
+    std::fs::create_dir_all(dir.join("output")).unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    let mut oracle = match Oracle::spawn_kasa("oracle_kasa_numerical") {
+        Ok(o) => o,
+        Err(e) if skip_requested() => {
+            eprintln!("skipping: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let ub119 = oracle_has("UB-119");
+    for (i, s) in UB119_SEQS.iter().enumerate() {
+        let ops: Vec<Value> = serde_json::from_str(s).unwrap();
+        let o = oracle.call(&json!({"cmd": "num", "domain": "mi", "trace": false, "ops": ops})).unwrap();
+        let rs = rust_num("mi", false, &ops, true);
+        // the bound the fix tightens is finite in Rust
+        let last = rs["results"].as_array().unwrap();
+        assert!(!last.iter().any(|r| r.as_str().is_some_and(|r| r.ends_with(" +oo"))), "UB-119 sequence {i}: {last:?}");
+        if ub119 {
+            assert_eq!(o, rs, "UB-119 sequence {i} vs the patched oracle");
+        } else {
+            assert_ne!(o["results"], rs["results"], "UB-119 sequence {i}: the unpatched oracle should differ (KNOWN(UB-119))");
+        }
+    }
 }

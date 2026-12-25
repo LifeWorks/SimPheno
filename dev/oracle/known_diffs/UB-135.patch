@@ -1,0 +1,11 @@
+--- a/core/symmetries/affine_combinations.ml
++++ b/core/symmetries/affine_combinations.ml
+@@ -69,7 +69,7 @@
+                else
+                  AnonamisedExprMap.add k rep map ))
+            (fun _ err _ _ map -> err, map)
+-           (fun _ err k a map -> err, AnonamisedExprMap.add k a map)
++           (fun _ err k a map -> let rep = op Fractions.zero a in err, if Fractions.is_zero rep then map else AnonamisedExprMap.add k rep map)
+            aff1.linear aff2.linear aff1.linear);
+     affine = op aff1.affine aff2.affine;
+   }

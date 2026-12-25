@@ -1,0 +1,8 @@
+// UB-135: the rates 'k' - 'o' and 'k' + 'o' differ, so x and y are not symmetric
+// (the unpatched OCaml linearised 'k' - 'o' to 'k' + 'o'; an inline |A()| rate would get its own variable)
+%agent: A(x{u p}, y{u p})
+%var: 'k' 10
+%var: 'o' |A(x{p})| + |A(y{p})|
+A(x{u}) -> A(x{p}) @ 'k' - 'o'
+A(y{u}) -> A(y{p}) @ 'k' + 'o'
+%init: 1 A()

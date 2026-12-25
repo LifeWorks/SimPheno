@@ -9,6 +9,14 @@
 //! want an output/ directory); `KAPPA_SYM_TRACE` prints the answers.
 //! Each model runs with the rate conventions kasim / biochemist /
 //! divide_by_nbr_of_autos_in_lhs / common, with and without the trace.
+//!
+//! Fixed upstream bugs (docs/rust-rewrite/KNOWN_DIFFS.md): strict against a
+//! patched `oracle_kasa_symmetries` (`$KNOWN_DIFFS_PATCHED_BIN`, its
+//! `KASA_PATCHES`) that holds the fix. Against an oracle without it:
+//! UB-136, a trace run whose results are the oracle's and whose trace
+//! differs is KNOWN(UB-136) (the unpatched OCaml checks each orbit again
+//! from each of its rules); UB-135, a run on a model with a subtraction in
+//! a rule rate is KNOWN(UB-135).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -320,6 +328,23 @@ fn rust_answer(file: &str, syntax: &str, rate: &str, trace: bool) -> Value {
     json!({"results": results, "out": ostr(&all)})
 }
 
+/// the KaSa stage oracle is the patched one with the fix `ub`
+fn oracle_has(ub: &str) -> bool {
+    oracle_client::patched_kasa_dir().is_some_and(|d| {
+        std::fs::read_to_string(d.join("KASA_PATCHES")).is_ok_and(|l| l.lines().any(|l| l.trim() == ub))
+    })
+}
+
+/// UB-135: a rule rate with a subtraction (`... @ e1 - e2`)
+fn has_minus_rate(file: &str) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|t| {
+        t.lines().any(|l| {
+            let l = l.split("//").next().unwrap_or("");
+            !l.trim_start().starts_with('%') && l.split_once('@').is_some_and(|(_, r)| r.contains('-'))
+        })
+    })
+}
+
 fn first_diff(a: &Value, b: &Value, path: &str) -> String {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -392,6 +417,8 @@ fn run_all() {
     };
     let mut n = 0;
     let mut failures = Vec::new();
+    let (ub135, ub136) = (oracle_has("UB-135"), oracle_has("UB-136"));
+    let (mut known135, mut known136) = (0, 0);
     for (k, (syntax, file)) in models.iter().enumerate() {
         if k % nshards != shard {
             continue;
@@ -413,13 +440,20 @@ fn run_all() {
                     eprintln!("REQ {req}\nOCAML {expected}\nRUST {got}");
                 }
                 n += 1;
-                if expected != got {
+                if expected != got && !ub135 && has_minus_rate(file) {
+                    known135 += 1;
+                } else if expected != got && !ub136 && trace && expected["results"] == got["results"] {
+                    known136 += 1;
+                } else if expected != got {
                     failures.push(format!("{file} rate={rate} trace={trace}: {}", first_diff(&expected, &got, "")));
                 }
             }
         }
     }
-    eprintln!("symmetries_vs_oracle_kasa_symmetries: {n} runs, {} failures", failures.len());
+    eprintln!(
+        "symmetries_vs_oracle_kasa_symmetries: {n} runs, {} failures, {known135} KNOWN(UB-135), {known136} KNOWN(UB-136) (oracle has UB-135 {ub135}, UB-136 {ub136})",
+        failures.len()
+    );
     for f in failures.iter().take(8) {
         eprintln!("FAIL {f}");
     }

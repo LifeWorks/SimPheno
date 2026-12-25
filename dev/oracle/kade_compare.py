@@ -221,6 +221,11 @@ CLI_MODELS = {
                 "A(x[1]), A(y[1]) -> A(x[.]), A(y[.]) @ 1\n",
     "unbounded.ka": "%agent: A(x,y)\n%init: 10 A()\nA(x[.]), A(y[.]) -> A(x[1]), A(y[1]) @ 1\n",
     "abc3.ka": "%agent: A(x)\n%agent: B(x)\n%init: 10 A(x)\n%init: 10 B(x)\nA(x),B(x) -> A(x!1),B(x!1) @ 1\n",
+    # UB-135: x/y not symmetric ('k' - 'o' vs 'k' + 'o'); UB-137: unnamed rules with a binding type y.B
+    "ub135.ka": "%agent: A(x{u p}, y{u p})\n%var: 'k' 10\n%var: 'o' |A(x{p})| + |A(y{p})|\n"
+                "A(x{u}) -> A(x{p}) @ 'k' - 'o'\nA(y{u}) -> A(y{p}) @ 'k' + 'o'\n%init: 1 A()\n",
+    "ub137.ka": "%agent: A(x)\n%agent: B(a, b, c, y)\nA(x[y.B]) -> A(x[.]) @ 1\n%init: 10 A(x[1]), B(y[1])\n",
+    "ub137b.ka": "%agent: A(x)\n%agent: B(y, z)\nA(x[y.B]) -> A(x[.]) @ 1\n%init: 10 A(x[1]), B(y[1])\n",
 }
 
 
@@ -272,6 +277,9 @@ def cli_cases(scratch):
         ["--no-void", abc], ["-", abc], ["--", abc], [abc, "--propagate-constants"], [abc, "--no-show-reactions"],
         [abc, "--no-compute-jacobian", "--nonnegative", "--show-time-advance"],
         [abc, "--views-domain", "--double-bonds-domain", "--site-across-bonds-domain"],
+        [m["ub135"], "--with-symmetries", "Forward", "--show-symmetries"],
+        [m["ub135"], "--with-symmetries", "Backward", "--show-symmetries", "--debug"],
+        [m["ub137"]], [m["ub137b"]], [m["ub137b"], "--ode-backend", "SBML"],
     ]
     cases = [{"id": "cli-%03d" % i, "src": "cli", "args": a, "cwd": None} for i, a in enumerate(l)]
     # an existing output file: no batch mode -> question on stderr, the

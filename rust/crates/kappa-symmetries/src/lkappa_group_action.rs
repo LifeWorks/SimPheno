@@ -421,9 +421,11 @@ fn print_rule_line(env: &Model, f: &mut Formatter, rule: &Rule) -> KResult<()> {
 
 /// `check_orbit ~trace ~fmt ~fmt_err ~env (get_positions, sigma, ...)
 /// weight agent site1 site2 rule correct rates cache counter
-/// to_be_checked`. UB-136: the rules of a checked orbit are marked
-/// `to_be_checked` again (not taken out), so every rule of an orbit
-/// checks it once more.
+/// to_be_checked`. `to_be_checked` is the caller's per-candidate copy of
+/// the marks: the rules of the visited orbit are taken out (`false`), so
+/// the orbit is not checked again from its other rules. UB-136 (fixed):
+/// OCaml marked them `true` again, and every rule of an orbit checked it
+/// once more.
 pub fn check_orbit(
     t: TraceArgs<'_>,
     kind: Kind,
@@ -520,7 +522,7 @@ pub fn check_orbit(
         };
     for h in &lo {
         counter[*h] = 0;
-        to_be_checked[*h] = true;
+        to_be_checked[*h] = false;
     }
     Ok(good_rates)
 }

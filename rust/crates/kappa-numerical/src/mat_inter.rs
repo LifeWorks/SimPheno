@@ -2,14 +2,17 @@
 //! numerical domains ([`MatInter`]) and `Mat_int` = affine equalities
 //! (`Matrices.Matrice`) x intervals (`Intertab.Tabinter`).
 //!
-//! Faithfulness points (all reproduced, see UPSTREAM_BUGS.md UB-117..):
+//! Fixed upstream bugs (UPSTREAM_BUGS.md): UB-117 (`Matrice::merge`,
+//! matrices.rs) and UB-119 (the first phase of `solve_inf` scans the rows
+//! of `posm` and puts a negative row in the negative list only).
+//!
+//! Faithfulness points (all reproduced):
 //! * `solve_inf` mutates the intervals of its argument in place, and `push`,
 //!   `merge`, `widen`, `union_incr` share / update the tables of their first
 //!   argument, as the OCaml records of mutable tables do;
 //! * the first phase of `solve_inf` swallows every exception of a line
-//!   (`try ... with _ -> ()` in `vide`), resets the error log before each
-//!   line, scans `M.n_ligne m` where it reads `posm`, and pushes the
-//!   negative lines into the positive list too;
+//!   (`try ... with _ -> ()` in `vide`) and resets the error log before
+//!   each line (its row scan: UB-119, above);
 //! * `reduit` searches its pivot from `deb` and pivots the copy `m`
 //!   while swapping lines of `nm`; `reduce_pivot` drops every coefficient
 //!   (`p x Affine_cst > 0` never holds) but still reads the interval of
@@ -322,14 +325,17 @@ fn solve_inf_inner(parameters: &Parameters, error: Errors, prod: &MatProd, l: &[
                 continue;
             }
             let (mut lneg, mut lpos) = (Vec::new(), Vec::new());
+            // UB-119: the rows of `posm` (OCaml bounded the scan by
+            // `M.n_ligne m`), each negative row in `lneg` only (OCaml also
+            // pushed it onto `lpos`, so the pivot row could be a negative
+            // one and be eliminated against itself)
             let mut i = 1;
-            while i <= m.n_ligne() {
+            while i <= posm.n_ligne() {
                 let s = posm.read_val(i, &j).num;
                 if s > 0 {
                     lpos.insert(0, i);
                 } else if s < 0 {
                     lneg.insert(0, i);
-                    lpos.insert(0, i);
                 }
                 i += 1;
             }

@@ -1,0 +1,22 @@
+--- a/core/KaSa_rep/abstract_domains/numerical_domains/matrices.ml
++++ b/core/KaSa_rep/abstract_domains/numerical_domains/matrices.ml
+@@ -687,7 +687,7 @@
+         po a b
+     in
+     let rec aux k1 k2 error =
+-      match k2 > n2, k1 > n1, avant k1 k2 with
++      match k2 > n2, k1 > n1, k2 > n2 || (k1 <= n1 && avant k1 k2) with
+       | true, true, _ -> error, new_m
+       | _, _, true ->
+         let error, (la, lb) = get_line parameters error m k1 in
+--- a/dev/oracle/oracle_kasa_numerical.ml
++++ b/dev/oracle/oracle_kasa_numerical.ml
+@@ -156,7 +156,7 @@
+       error := e;
+       add x
+     | [ `String "merge"; r1; r2 ]
+-      when is_mi && merge_loops (mat_of (reg r1)) (mat_of (reg r2)) ->
++      when is_mi && false (* UB-117 fixed *) && merge_loops (mat_of (reg r1)) (mat_of (reg r2)) ->
+       "loop"
+     | [ `String "merge"; r1; r2 ] ->
+       let e, x = M.merge parameters !error (reg r1) (reg r2) in
