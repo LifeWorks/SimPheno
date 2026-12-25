@@ -19,7 +19,7 @@ use kappa_ds::named_decls::NamedDecls;
 use kappa_grammar::compiled::AstCompiledData;
 use kappa_sitegraph::signature::Signatures;
 use kappa_terms::contact_map;
-use kappa_terms::lkappa::{rule_of_json, rule_of_json_fixed, rule_to_json};
+use kappa_terms::lkappa::{rule_of_json, rule_to_json};
 use oracle_client::{skip_requested, Oracle};
 use serde_json::json;
 use std::rc::Rc;
@@ -86,18 +86,16 @@ fn check_model(tag: &str, model: &Json, failures: &mut Vec<String>, stats: &mut 
         let ok = check(
             &format!("{tag} model.ast_rules[{i}]"),
             rj,
-            rule_of_json_fixed(&names, rj).map(|(g, r)| rule_to_json(&files, &g, &r)),
+            rule_of_json(&names, rj).map(|(g, r)| rule_to_json(&files, &g, &r)),
             failures,
         );
         if ok {
             stats[2] += 1;
         }
-        // the faithful reader agrees unless the UB-14 radius quirk bites
-        match rule_of_json(&names, rj) {
-            Ok((g, r)) => {
-                assert_eq!(rule_to_json(&files, &g, &r).to_compact_string(), rj.to_compact_string());
-            }
-            Err(_) => stats[3] += 1,
+        // rules with a unary-rate radius (read with the file names since
+        // the UB-14 fix; the reader failed on them before)
+        if member("unary_rate", rj).and_then(|u| member("second", u)).is_ok_and(|x| *x != Json::Null) {
+            stats[3] += 1;
         }
     }
 }
@@ -155,7 +153,7 @@ fn run() {
         eprintln!(
             "syntax {syntax}: {} files, {compiled} with ast_compiled ({identical} byte-identical), \
              {errors} stopped by an error, {bad_line} unreadable responses; model: {} contact maps, \
-             {} signatures, {} ast_rules identical, {} rules hit the rule_of_json radius quirk",
+             {} signatures, {} ast_rules identical, {} of them with a unary-rate radius (UB-14)",
             files.len(),
             stats[0],
             stats[1],

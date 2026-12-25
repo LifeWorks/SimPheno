@@ -206,10 +206,13 @@ UBs with a kade_compare hook, from the copy `OUT/src` (dune builds there
 incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
 UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62) + UB-3 (with UB-4, UB-5,
-UB-6) + UB-7 + UB-11 (with UB-12), 2026-12-24):
-`/data/fengs/kappa-hpc/runs/11/patched-ub11/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub11/bin`
-(older builds: `runs/11/patched-ub7/bin` has everything but the counters
+UB-6) + UB-7 + UB-11 (with UB-12) + UB-15 + UB-14, 2026-12-24):
+`/data/fengs/kappa-hpc/runs/11/patched-ub14/bin`; gates
+export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub14/bin`
+(older builds: `runs/11/patched-ub15/bin` has everything but the trace
+reader fix UB-14 (its trace oracles are built without it),
+`runs/11/patched-ub11/bin` has everything but UB-14 and the pattern
+compiler fix UB-15, `runs/11/patched-ub7/bin` has everything but UB-15 and the counters
 fix UB-11, `runs/11/patched-lex/bin` has everything but UB-11 and the parser fix
 UB-7, `runs/11/patched61/bin` has everything but the lexer and parser fixes,
 `runs/11/patched1/bin` has everything but UB-61/UB-62 and the lexer fix
@@ -402,6 +405,79 @@ snapshots of counter models compile and run); the other cases are located
 - KaSim trajectories are unchanged (integration patched-ub7 vs patched-ub11
   0/159, kafuzz 0/3144 runs): the lockstep reference stays
   /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
+
+### Patched pattern compiler (UB-15)
+
+**Status: Fixed in Rust (2026-12-24).** `find_implicit_infos`
+no longer writes into port arrays shared by the branches of an `LNK_SOME`
+fork, so `A(x[_]), B(y[s.C])` (rule or pattern, `A.x` with two or more
+contact-map partners) compiles instead of stopping with `Internal Error
+... Bug: Link N is problematic!`. Patch `UB-15.patch` (one line in
+pattern_compiler.ml, so that the OCaml assert locations Rust reproduces do
+not move); `UB-15.json` has `"oracle_patch": "UB-15.patch"`: compared
+**strictly against the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-15
+in its `PATCHES`).
+
+- `kappa-terms/tests/oracle_pattern.rs`: the patched `kappa_oracle` when its
+  `PATCHES` lists UB-15, else the unpatched one, and the differing fuzz cases
+  with an `LNK_SOME` port of two or more partners followed by an agent with
+  an `LNK_TYPE` port, where OCaml answers the internal error, are counted
+  as `known_ub15` (74 of 3000 on 2026-12-24; corpus 0).
+- `kappa-grammar/tests/oracle_compile.rs` and `kasim/tests/messages_fuzz.rs`:
+  without an oracle holding UB-15, a differing case where OCaml shows the
+  dangling-link internal error is skipped ("UB-15 affected, skipped"; none
+  on 2026-12-24). `oracle_compiled_json.rs` needs nothing: the compiled
+  corpus models are unchanged.
+- KaDE gates run the unpatched KaDE: `UB-15.json` has one rule, hook
+  `UB-15.py` for kade_compare and kafuzz's KaDE mode (`patched_kade.py`;
+  `build_patched.sh` builds `only/UB-15/KaDE`). When the patched OCaml KaDE
+  of a hook times out too, kade_compare reports the Rust timeout as SKIP
+  ("patched OCaml timeout"): the unpatched OCaml stops at once on fuzz
+  model case9810144, the fixed compiler accepts it and the ODE generation
+  takes longer than the gate's 120 s on both sides.
+- KaSim trajectories are unchanged where OCaml did not stop (integration
+  patched-ub11 vs patched-ub15 0/159; kafuzz 6 of 1500 models differ, all
+  internal error vs a run): the lockstep reference stays
+  /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
+
+### Patched trace reader (UB-14)
+
+**Status: Fixed in Rust (2026-12-24).** `LKappa.rule_of_json`
+reads the location of a unary-rate radius with the file names, so the
+trace of a model with a rule `@ k {k_un : r}` is readable: KaStor (alone,
+or run by KaSim for `$TRACK`) prints stories where it crashed with
+`Invalid_argument "index out of bounds"`. Patch `UB-14.patch` (one line in
+lKappa.ml); `UB-14.json` has `"oracle_patch": "UB-14.patch"`, `"rules": []`:
+compared **strictly against the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN`
+(UB-14 in its `PATCHES`).
+
+- KaStor, KaSim and KaSimAgent come from the patched directory through
+  `patched_bin.sh` and kafuzz (as for UB-61): integration, examples, agent
+  gates, kafuzz story mode (`KAFUZZ_STORIES=1`) and
+  `kastor/tests/compare_ocaml.rs` need nothing new.
+- The Layer-2 oracles that read traces are now built by `build_patched.sh`
+  too: `oracle_trace`, `oracle_kastor`, `oracle_blackboard`,
+  `oracle_heuristics`, `oracle_cflow1` (with `kappa_oracle` and
+  `oracle_causal`). `oracle-client` has `patched_oracle_path(name, ub)` /
+  `patched_or_named(name, ub)` (the patched oracle when `PATCHES` lists the
+  fix and `KNOWN_DIFFS` is not 0) and `has_unary_radius(bytes)` (a model or
+  trace with a non-null radius). `kappa-trace/tests/oracle_trace.rs` and
+  `kappa-cflow/tests/{oracle_kastor,oracle_heuristics,oracle_blackboard,oracle_cflow}.rs`
+  take the patched oracle when it holds UB-14; `oracle_causal.rs` keeps its
+  own choice (the patched one whenever it exists). Without an oracle
+  holding UB-14 they skip the radius models/traces and count them ("UB-14
+  skipped"), instead of the former "both fail alike" branches, which now
+  only serve other unreadable traces.
+- Only these inputs have a radius: the four `tests/integration/simulation/distance*_unary_*`
+  models (8 rules in syntax 4), the 13 traces of the 899-trace KaStor corpus
+  (runs/7/kastor/lists/all.txt) made from `distance_unary_abbcd`, and kafuzz
+  models with `rule:unary_radius`. The default traces of the cargo tests
+  have none: `oracle_trace` reaches them in its full sweep
+  (`KAPPA_TRACE_SWEEP=full`).
+- Not wired: `dev/oracle/interactive_compare.sh` (reads
+  `_build/install/default/bin/KaStor` directly, as for UB-61).
+- KaSim trajectories are unchanged (KaSim only writes the radius): the
+  lockstep reference stays /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
 
 ## Option alias substitution (UB-141)
 

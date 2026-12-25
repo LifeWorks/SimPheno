@@ -1,0 +1,11 @@
+--- a/core/term/pattern_compiler.ml
++++ b/core/term/pattern_compiler.ml
+@@ -94,7 +94,7 @@
+   and aux_ags free_id previous current todos = function
+     | [] -> (List.rev current, todos) :: previous
+     | ag :: ag_tail ->
+-      aux_one free_id previous current todos ag_tail ag ag.LKappa.ra_ports 0
++      aux_one free_id previous current todos ag_tail ag (Array.copy ag.LKappa.ra_ports) 0 (* UB-15: each branch of an LNK_SOME fork must see the unprocessed agents unchanged; one line, so that the assert locations below stay *)
+   in
+   aux_ags (succ (LKappa.max_link_id ags)) [] [] [] ags
+ 

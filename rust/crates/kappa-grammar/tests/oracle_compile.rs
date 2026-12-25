@@ -160,6 +160,20 @@ impl Checker {
                 return None;
             }
         }
+        if !common::oracle_has("UB-15") {
+            // UB-15 (shared port arrays in find_implicit_infos): without an
+            // oracle holding the fix, skip the differing cases where OCaml
+            // stops with the dangling-link internal error
+            let e = exp.iter().find(|(k, _)| k == "error").map(|(_, v)| v.to_compact_string()).unwrap_or_default();
+            let all = |a: &[(String, Json)]| {
+                a.iter().map(|(k, v)| format!("{k}:{}", v.to_compact_string())).collect::<Vec<_>>()
+            };
+            if common::ub15_ocaml_crash(&e) && all(&exp) != all(&got) {
+                self.bump("UB-15 affected, skipped (no patched oracle with UB-15)".into());
+                self.respawn();
+                return None;
+            }
+        }
         let overflow = Json::List(vec![Json::String("exn".into()), Json::String("Stack overflow".into())]);
         if exp.iter().any(|(k, v)| k == "error" && *v == overflow) && st.error.is_none() {
             // OCaml's non-tail-recursive `List.map` in a JSON writer of the

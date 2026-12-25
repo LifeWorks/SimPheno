@@ -18,6 +18,12 @@
 //! (default `$CARGO_TARGET_TMPDIR/trace-tests`), `KAPPA_TRACE_MUTANTS` the
 //! number of mutants per trace (default 200), `KAPPA_TRACE_EVENTS` the
 //! events per trace (default 300).
+//!
+//! The oracle is the patched `oracle_trace` of `$KNOWN_DIFFS_PATCHED_BIN`
+//! when its `PATCHES` lists UB-14 (the unary-rate radius read with the file
+//! names, dev/oracle/known_diffs/UB-14.patch), else the unpatched one; then
+//! the models and traces with a radius rule, which the unpatched OCaml
+//! cannot read, are skipped and counted ("UB-14 skipped").
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -26,7 +32,7 @@ use kappa_trace::read::{fold_trace_file, TraceError};
 use kappa_trace::{EventKind, Step};
 use kappa_terms::model::{self, Model};
 use ocaml_compat::format::Formatter;
-use oracle_client::{skip_requested, Oracle};
+use oracle_client::{has_unary_radius, patched_oracle_path, patched_or_named, skip_requested, Oracle};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -35,8 +41,19 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
 }
 
+/// The oracle holds the UB-14 fix (patched `oracle_trace`).
+fn ub14_patched() -> bool {
+    patched_oracle_path("oracle_trace", "UB-14").is_some()
+}
+
+/// Without the UB-14 fix in the oracle: the OCaml answer is an exception
+/// and the file has a unary-rate radius.
+fn ub14_skip(ocaml: &Value, file: &Path) -> bool {
+    !ub14_patched() && ocaml.get("exn").is_some() && std::fs::read(file).is_ok_and(|b| has_unary_radius(&b))
+}
+
 fn spawn() -> Option<Oracle> {
-    match Oracle::spawn_named("oracle_trace") {
+    match Oracle::spawn_path(patched_or_named("oracle_trace", "UB-14")) {
         Ok(o) => Some(o),
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -352,7 +369,7 @@ fn ocaml_trace(ka: &Path, seed: u32, events: usize, dir: &Path) -> Option<PathBu
 fn models_roundtrip() {
     let Some(mut o) = spawn() else { return };
     let dir = out_dir("models");
-    let (mut same, mut skipped, mut failures) = (0, 0, Vec::new());
+    let (mut same, mut skipped, mut ub14, mut failures) = (0, 0, 0, Vec::new());
     for ka in corpus() {
         let out = dir.join(format!("{}.json", tag_of(&ka)));
         let mut compiled = false;
@@ -373,10 +390,14 @@ fn models_roundtrip() {
         let rust = rust_model(&out);
         match first_diff("", &ocaml, &rust) {
             None => same += 1,
+            Some(_) if ub14_skip(&ocaml, &out) => ub14 += 1,
             Some(d) => failures.push(format!("{}: {d}", ka.display())),
         }
     }
-    eprintln!("models_roundtrip: {same} identical, {skipped} not compiled by OCaml, {} differ", failures.len());
+    eprintln!(
+        "models_roundtrip: {same} identical, {skipped} not compiled by OCaml, {ub14} UB-14 skipped (radius rule, oracle without UB-14), {} differ",
+        failures.len()
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -385,7 +406,7 @@ fn traces_match() {
     let Some(mut o) = spawn() else { return };
     let dir = out_dir("traces");
     let events = env_num("KAPPA_TRACE_EVENTS", 300);
-    let (mut same, mut skipped, mut steps, mut failures) = (0, 0, 0, Vec::new());
+    let (mut same, mut skipped, mut steps, mut ub14, mut failures) = (0, 0, 0, 0, Vec::new());
     let seeds: &[u32] = if full_sweep() { &[1, 2] } else { &[1] };
     for ka in corpus() {
         for &seed in seeds {
@@ -406,12 +427,13 @@ fn traces_match() {
                     same += 1;
                     steps += ocaml.get("steps").and_then(|s| s.as_array()).map_or(0, |a| a.len());
                 }
+                Some(_) if ub14_skip(&ocaml, &t) => ub14 += 1,
                 Some(d) => failures.push(format!("{f}: {d}")),
             }
         }
     }
     eprintln!(
-        "traces_match: {same} traces identical ({steps} steps), {skipped} runs without a trace, {} differ",
+        "traces_match: {same} traces identical ({steps} steps), {skipped} runs without a trace, {ub14} UB-14 skipped (radius rule, oracle without UB-14), {} differ",
         failures.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));

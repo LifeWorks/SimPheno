@@ -1,0 +1,36 @@
+{
+  "ub": "UB-15",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Pattern_compiler.find_implicit_infos wrote LNK_TYPE -> LNK_VALUE (and the LNK_FREE/LNK_ANY simplifications) into the port arrays of the agents not yet processed, which all the branches of an earlier LNK_SOME fork shared (only the current agent's array was copied): the second branch found the first branch's LNK_VALUE, recorded no implicit partner and stopped with 'Internal Error (please report): Bug: Link N is problematic!' (e.g. A(x[_]), B(y[s.C]) when A.x has two contact-map partners; B(y[s.C]), A(x[_]) compiled). Each agent now starts from a copy of its port array (aux_ags: Array.copy), so the branches never share a written array; the fork order, hence the mixture/CC order, is unchanged, and rules without that sharing compile to the same bytes. Rust: pattern_compiler.rs (port arrays are plain Vecs owned by each branch). OCaml: UB-15.patch; compared strictly against the patched oracle $KNOWN_DIFFS_PATCHED_BIN (kappa_oracle: kappa-terms oracle_pattern, kappa-grammar oracle_compile/oracle_compiled_json; KaSim: messages_fuzz, kafuzz, integration, lockstep). KaSa has its own compiler (not affected). KaDE gates run the unpatched KaDE: kade_compare and kafuzz's KaDE mode rerun the case with the patched KaDE (hook UB-15.py, patched_kade.py).",
+  "oracle_patch": "UB-15.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaDE",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [
+    {
+      "gates": [
+        "kade_compare",
+        "kafuzz-kade"
+      ],
+      "artifacts": [
+        "file *",
+        "stdout",
+        "stderr",
+        "exit"
+      ],
+      "expect": {
+        "hook": "UB-15.py"
+      }
+    }
+  ]
+}

@@ -103,6 +103,8 @@ struct Worker {
     ub7: bool,
     /// the OCaml KaSim holds the counters fix UB-11 (with UB-12)
     ub11: bool,
+    /// the OCaml KaSim holds the pattern compiler fix UB-15
+    ub15: bool,
 }
 
 impl Worker {
@@ -110,7 +112,7 @@ impl Worker {
         let dir = base.join(format!("w{i}"));
         std::fs::create_dir_all(&dir).unwrap();
         let rust = base.join("rust-bin");
-        Worker { dir, ocaml: ocaml.to_path_buf(), rust, ub7: common::patches_have(ocaml, "UB-7"), ub11: common::patches_have(ocaml, "UB-11") }
+        Worker { dir, ocaml: ocaml.to_path_buf(), rust, ub7: common::patches_have(ocaml, "UB-7"), ub11: common::patches_have(ocaml, "UB-11"), ub15: common::patches_have(ocaml, "UB-15") }
     }
 
     fn link(&self, to: &Path) {
@@ -153,6 +155,9 @@ impl Worker {
             {
                 Ok(false)
             }
+            // UB-15: without the fix, OCaml stops with the dangling-link
+            // internal error on some rules with an ambiguous link
+            Some(_) if !self.ub15 && [&o.1, &o.2].iter().any(|b| common::ub15_ocaml_crash(&String::from_utf8_lossy(b))) => Ok(false),
             Some(w) => Err(format!(
                 "{w} differs ({args:?})\n--- ocaml stdout\n{}\n--- rust stdout\n{}\n--- ocaml stderr\n{}\n--- rust stderr\n{}",
                 String::from_utf8_lossy(&o.1),
@@ -233,7 +238,7 @@ fn kasim_messages_match_ocaml() {
     });
     let (ok, skipped, fails) = results.into_inner().unwrap();
     eprintln!(
-        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout, or UB-7 error location / UB-11 counter crash without a patched oracle holding the fix), {n_lexfix} mutants skipped (no patched oracle with UB-3), {} differ",
+        "messages: {} cases ({} corpus files, {n_mut} mutants, {n_non_utf8} of them not UTF-8): {ok} identical, {skipped} skipped (OCaml timeout, or UB-7 error location / UB-11 counter crash / UB-15 dangling link without a patched oracle holding the fix), {n_lexfix} mutants skipped (no patched oracle with UB-3), {} differ",
         cases.len(),
         files.len(),
         fails.len()

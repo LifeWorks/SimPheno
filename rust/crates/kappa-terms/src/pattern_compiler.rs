@@ -2,14 +2,17 @@
 //! rule mixtures to connected components, instantiation events and
 //! transformations.
 //!
-//! **Aliasing reproduced (UB-15):** `find_implicit_infos` rewrites the port
-//! arrays of the agents *in place* (`LNK_TYPE` becomes `LNK_VALUE`, ...),
-//! while the `LNK_SOME` case forks the current agent's array only. A later
-//! agent's array is therefore shared by all the branches of an earlier
-//! fork, and the second branch sees the first branch's rewrite (e.g. an
-//! `LNK_VALUE` where there was an `LNK_TYPE`, so no implicit partner is
-//! added). Port arrays are `Rc<RefCell<..>>` during that phase and read back
-//! once it is over, like OCaml's later stages do.
+//! **Branches own their port arrays (UB-15, fixed):** `find_implicit_infos`
+//! rewrites port arrays (`LNK_TYPE` becomes `LNK_VALUE`, ...) and forks one
+//! branch per contact-map partner of an `LNK_SOME` port. OCaml wrote into
+//! the arrays of the agents not yet processed, which all the branches of an
+//! earlier fork shared, so a later branch saw the first branch's
+//! `LNK_VALUE` where there was an `LNK_TYPE`, added no implicit partner and
+//! stopped with "Bug: Link N is problematic!" (`A(x[_]), B(y[s.C])` with
+//! two partners of `A.x`). Each agent now starts from its own copy of its
+//! ports (`aux_ags`, as `dev/oracle/known_diffs/UB-15.patch` does with
+//! `Array.copy`), so every branch works on arrays that no other branch can
+//! see; the branch order (and thus the mixture order) is unchanged.
 //!
 //! `lkappa_of_elementary_rule` (decompiling an elementary rule for the
 //! printers) is at the end. The `compile_mode_on` debug print to stderr of
@@ -30,7 +33,6 @@ use kappa_ds::loc::Loc;
 use kappa_ds::map::Map;
 use kappa_ds::operator::RevDep;
 use kappa_sitegraph::signature::Signatures;
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -60,7 +62,7 @@ struct WAgent {
     erased: bool,
     ints: Vec<RuleInternal>,
     syntax: Option<(Vec<RaPort>, Vec<RuleInternal>)>,
-    ports: Rc<RefCell<Vec<RaPort>>>,
+    ports: Vec<RaPort>,
 }
 
 fn new_switch(s: Switching) -> Switching {
@@ -87,6 +89,8 @@ fn aux_ags(
             previous.insert(0, (cur, todos));
             Ok(previous)
         }
+        // each branch of an `LNK_SOME` fork must see the unprocessed agents
+        // unchanged: work on a copy of this agent's ports (UB-15)
         Some((ag, ag_tail)) => aux_one(cm, free_id, previous, current, todos, ag_tail, ag, ag.ports.clone(), 0),
     }
 }
@@ -100,28 +104,27 @@ fn aux_one(
     mut todos: Vec<Todo>,
     ag_tail: &[WAgent],
     ag: &WAgent,
-    ports: Rc<RefCell<Vec<RaPort>>>,
+    mut ports: Vec<RaPort>,
     mut i: usize,
 ) -> KResult<Previous> {
     let ty = ag.ty;
     loop {
-        let len = ports.borrow().len();
-        if i == len {
+        if i == ports.len() {
             let mut cur = current;
             cur.insert(0, WAgent { ports, ..ag.clone() });
             return aux_ags(cm, free_id, previous, cur, todos, ag_tail);
         }
-        let ((link, pos), s) = ports.borrow()[i].clone();
+        let ((link, pos), s) = ports[i].clone();
         match link {
             L::LnkType(p, a) => {
-                ports.borrow_mut()[i] = (dummy(L::LnkValue(free_id, (p, a))), s);
+                ports[i] = (dummy(L::LnkValue(free_id, (p, a))), s);
                 todos.insert(0, (free_id, (p, a), (i, ty), new_switch(s)));
                 free_id += 1;
             }
             L::LnkSome => {
                 let mut prev = previous;
                 for &(a, p) in ports_from_contact_map(cm, ty, i)? {
-                    let mut copy = ports.borrow().clone();
+                    let mut copy = ports.clone();
                     copy[i] = (dummy(L::LnkValue(free_id, (p, a))), s);
                     let mut todos2 = todos.clone();
                     todos2.insert(0, (free_id, (p, a), (i, ty), new_switch(s)));
@@ -133,7 +136,7 @@ fn aux_one(
                         todos2,
                         ag_tail,
                         ag,
-                        Rc::new(RefCell::new(copy)),
+                        copy,
                         i + 1,
                     )?;
                 }
@@ -143,7 +146,7 @@ fn aux_one(
             L::LnkFree => match s {
                 Switching::Maintained | Switching::Erased => {
                     if ports_from_contact_map(cm, ty, i)?.is_empty() {
-                        ports.borrow_mut()[i] = ((L::LnkAny, pos), s);
+                        ports[i] = ((L::LnkAny, pos), s);
                     }
                 }
                 Switching::Freed => return Err(KappaError::Failure("A free site cannot be freed".into())),
@@ -151,7 +154,7 @@ fn aux_one(
             },
             L::LnkAny | L::AnyFree => {
                 if s != Switching::Maintained && ports_from_contact_map(cm, ty, i)?.is_empty() && s == Switching::Freed {
-                    ports.borrow_mut()[i] = ((L::LnkAny, pos), Switching::Maintained);
+                    ports[i] = ((L::LnkAny, pos), Switching::Maintained);
                 }
             }
         }
@@ -163,7 +166,7 @@ fn materialize(a: &WAgent) -> RuleAgent {
     RuleAgent {
         ra_type: a.ty,
         ra_erased: a.erased,
-        ra_ports: a.ports.borrow().clone(),
+        ra_ports: a.ports.clone(),
         ra_ints: a.ints.clone(),
         ra_syntax: a.syntax.clone(),
     }
@@ -178,7 +181,7 @@ pub fn find_implicit_infos(cm: &ContactMap, ags: &[RuleAgent]) -> KResult<Vec<(R
             erased: a.ra_erased,
             ints: a.ra_ints.clone(),
             syntax: a.ra_syntax.clone(),
-            ports: Rc::new(RefCell::new(a.ra_ports.clone())),
+            ports: a.ra_ports.clone(),
         })
         .collect();
     let prev = aux_ags(cm, lkappa::max_link_id(ags) + 1, Vec::new(), Vec::new(), Vec::new(), &w)?;

@@ -35,7 +35,7 @@ use kappa_params::story_profiling::{self as sp, LogInfo};
 use kappa_sitegraph::agent::Agent;
 use kappa_terms::instantiation::Site;
 use kappa_trace::{SimulationInfo, Step};
-use oracle_client::{skip_requested, Oracle};
+use oracle_client::{patched_or_named, skip_requested, Oracle};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -44,8 +44,11 @@ fn env_num(k: &str, d: usize) -> usize {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
+/// The patched oracle `name` of `$KNOWN_DIFFS_PATCHED_BIN` when it holds
+/// the trace reader fix UB-14 (dev/oracle/known_diffs/UB-14.patch: models
+/// with a unary-rate radius readable), else the unpatched one.
 fn spawn(name: &str) -> Option<Oracle> {
-    match Oracle::spawn_named(name) {
+    match Oracle::spawn_path(patched_or_named(name, "UB-14")) {
         Ok(o) => Some(o),
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");

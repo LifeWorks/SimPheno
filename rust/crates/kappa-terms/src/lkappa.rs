@@ -367,27 +367,14 @@ pub fn rule_to_json(files: &[String], guard: &Option<Guard<String>>, r: &Rule) -
     ])
 }
 
-/// `LKappa.rule_of_json ~filenames`.
+/// `LKappa.rule_of_json ~filenames`, the inverse of [`rule_to_json`].
 ///
-/// **Upstream quirk (UB-14):** OCaml reads the unary-rate *radius* with
-/// `Loc.annoted_of_yojson` without `~filenames`, so any location with a
-/// file index in it fails (`Invalid_argument "index out of bounds"`).
-/// Reproduced here; [`rule_of_json_fixed`] reads it with `filenames`.
+/// The unary-rate radius location is read with `filenames` too (UB-14,
+/// fixed: OCaml read it without them, so a location with a file index,
+/// i.e. every radius of a model KaSim wrote, raised
+/// `Invalid_argument "index out of bounds"`; KaStor could not read the
+/// trace of a model with a radius rule; dev/oracle/known_diffs/UB-14.patch).
 pub fn rule_of_json(names: &[Rc<str>], j: &Json) -> JResult<(Option<Guard<String>>, Rule)> {
-    rule_of_json_gen(names, &[], j)
-}
-
-/// [`rule_of_json`] without the radius quirk: the inverse of
-/// [`rule_to_json`].
-pub fn rule_of_json_fixed(names: &[Rc<str>], j: &Json) -> JResult<(Option<Guard<String>>, Rule)> {
-    rule_of_json_gen(names, names, j)
-}
-
-fn rule_of_json_gen(
-    names: &[Rc<str>],
-    radius_names: &[Rc<str>],
-    j: &Json,
-) -> JResult<(Option<Guard<String>>, Rule)> {
     let bad = || type_error("Incorrect rule", j);
     let Json::Assoc(l) = j else { return Err(bad()) };
     if l.len() >= 8 {
@@ -417,7 +404,7 @@ fn rule_of_json_gen(
                 |a| annoted_lalg_expr_of_json(names, a),
                 |b| {
                     to_option(b, |b| {
-                        annoted_of_yojson(radius_names, b, |x| lalg_expr_of_json(names, x))
+                        annoted_of_yojson(names, b, |x| lalg_expr_of_json(names, x))
                     })
                 },
             )
@@ -1276,9 +1263,9 @@ mod tests {
         };
         let g: Option<Guard<String>> = Some(Formula::P(("p".into(), l)));
         let j = rule_to_json(&files, &g, &r);
-        assert_eq!(rule_of_json_fixed(&names, &j).unwrap(), (g.clone(), r.clone()));
-        // UB-14: the radius location has a file index, OCaml's reader fails
-        assert!(rule_of_json(&names, &j).is_err());
+        // UB-14 (fixed): the radius location has a file index and is read
+        // back with the file names
+        assert_eq!(rule_of_json(&names, &j).unwrap(), (g.clone(), r.clone()));
         let r2 = Rule { r_un_rate: None, ..r };
         assert_eq!(rule_of_json(&names, &rule_to_json(&files, &None, &r2)).unwrap(), (None, r2));
         let txt = rule_agent_to_json(&files, &agent()).to_compact_string();

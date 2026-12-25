@@ -46,7 +46,7 @@ use kappa_terms::model::Model;
 use kappa_trace::read::{fold_trace_file, step_of_string, TraceError};
 use kappa_trace::{EventKind as TEK, SimulationInfo, Step};
 use ocaml_compat::stdio;
-use oracle_client::{skip_requested, Oracle};
+use oracle_client::{has_unary_radius, patched_oracle_path, skip_requested, Oracle};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -647,8 +647,17 @@ fn check_trace(o: &mut Oracle, file: &Path, mode: &str, max: usize, stop_after: 
     let req = json!({"cmd": "stories", "trace": file.to_str().unwrap(), "dir": od.to_str().unwrap(), "mode": mode, "max": max, "stop_after": stop_after});
     let theirs = o.call(&req).unwrap();
     if let Some(e) = theirs.get("exn") {
-        // Reading the trace itself may raise in OCaml (UB-14: unary-rate
-        // radius locations): the Rust reader must fail the same way.
+        // Reading the trace itself may raise in OCaml: the Rust reader must
+        // fail the same way, except on traces with a unary-rate radius when
+        // the oracle does not hold UB-14 (dev/oracle/known_diffs/UB-14.patch;
+        // the unpatched OCaml cannot read them, Rust can): skipped.
+        if theirs["phase"] == "pipeline"
+            && patched_oracle_path("oracle_causal", "UB-14").is_none()
+            && std::fs::read(file).is_ok_and(|b| has_unary_radius(&b))
+        {
+            eprintln!("{name} {mode}: UB-14 skipped (radius rule, oracle without UB-14)");
+            return 0;
+        }
         if theirs["phase"] == "pipeline" {
             let ours = fold_trace_file::<(), TraceError>(file.to_str().unwrap(), |_, (), _| Ok(()), |_| Ok(()));
             match ours {

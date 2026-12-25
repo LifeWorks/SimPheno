@@ -1,0 +1,23 @@
+{
+  "ub": "UB-14",
+  "status": "fixed",
+  "commit": "",
+  "summary": "LKappa.rule_of_json read the location of a unary-rate radius (r_un_rate's second element) with Loc.annoted_of_yojson without ~filenames, so a location with a file index, i.e. every radius of a model written by KaSim (Loc.to_compact_yojson writes the file index), raised Invalid_argument \"index out of bounds\", which Model.of_yojson does not catch: KaStor (run by KaSim for $TRACK stories, or on a -trace file), the KaStor agent and every trace reader crashed on the trace of any model with a rule '@ k {k_un : r}'. The radius is now read with the file names. Rust: lkappa.rs rule_of_json (rule_of_json_fixed merged into it). OCaml: UB-14.patch (lKappa.ml); compared strictly against the patched oracle $KNOWN_DIFFS_PATCHED_BIN: KaStor/KaSim/KaSimAgent (kastor compare_ocaml, kafuzz story mode, integration/agent gates through patched_bin.sh) and the Layer-2 trace oracles oracle_trace, oracle_kastor, oracle_blackboard, oracle_heuristics, oracle_cflow1, oracle_causal (build_patched.sh builds them; the tests take them when PATCHES lists UB-14, else skip the traces/models with a radius rule, counted). No per-artifact rules: stories instead of a crash cannot be recomputed from the OCaml bytes.",
+  "oracle_patch": "UB-14.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "KaSimAgent",
+      "oracle_trace",
+      "oracle_kastor",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_cflow1",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

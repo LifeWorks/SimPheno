@@ -1,0 +1,11 @@
+--- a/core/term/lKappa.ml
++++ b/core/term/lKappa.ml
+@@ -716,7 +716,7 @@
+                      (Loc.annoted_of_yojson ~filenames
+                         (lalg_expr_of_json filenames))
+                      (JsonUtil.to_option
+-                        (Loc.annoted_of_yojson (lalg_expr_of_json filenames))))
++                        (Loc.annoted_of_yojson ~filenames (lalg_expr_of_json filenames)))) (* UB-14 *)
+                   (List.assoc "unary_rate" l)
+               with Not_found -> None);
+            r_edit_style = Yojson.Basic.Util.to_bool (List.assoc "edit_style" l);

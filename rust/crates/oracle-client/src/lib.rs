@@ -71,6 +71,69 @@ pub fn named_oracle_path(name: &str) -> PathBuf {
     dir.join(format!("{name}.exe"))
 }
 
+/// The patched oracle executable `$KNOWN_DIFFS_PATCHED_BIN/NAME` (built by
+/// dev/oracle/known_diffs/build_patched.sh) when it exists, `KNOWN_DIFFS` is
+/// not `0` and its `PATCHES` file lists the fix `ub`.
+pub fn patched_oracle_path(name: &str, ub: &str) -> Option<PathBuf> {
+    let d = PathBuf::from(std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")?);
+    let p = d.join(name);
+    let ok = p.exists()
+        && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0")
+        && std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|l| l.lines().any(|l| l.trim() == ub));
+    ok.then_some(p)
+}
+
+/// [`patched_oracle_path`] if there is one, else [`named_oracle_path`].
+pub fn patched_or_named(name: &str, ub: &str) -> PathBuf {
+    patched_oracle_path(name, ub).unwrap_or_else(|| named_oracle_path(name))
+}
+
+/// True when the trace (or model) JSON `bytes` has a rule with a unary-rate
+/// radius (`"unary_rate":{"first":RATE,"second":RADIUS}`, the
+/// `JsonUtil.of_pair` form, with a non-null `RADIUS`). The unpatched OCaml
+/// cannot read such a model (UB-14, dev/oracle/known_diffs/UB-14.patch:
+/// `Invalid_argument "index out of bounds"`).
+pub fn has_unary_radius(bytes: &[u8]) -> bool {
+    const KEY: &[u8] = b"\"unary_rate\":{";
+    const SECOND: &[u8] = b"\"second\":";
+    let mut from = 0;
+    while let Some(k) = bytes[from..].windows(KEY.len()).position(|w| w == KEY) {
+        let mut i = from + k + KEY.len();
+        from = i;
+        // the members of the pair object (depth 1)
+        let (mut depth, mut in_str, mut esc) = (1i32, false, false);
+        while i < bytes.len() && depth > 0 {
+            let c = bytes[i];
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if c == b'\\' {
+                    esc = true;
+                } else if c == b'"' {
+                    in_str = false;
+                }
+            } else if c == b'"' && depth == 1 && bytes[i..].starts_with(SECOND) {
+                let rest = &bytes[i + SECOND.len()..];
+                let j = rest.iter().position(|c| !c.is_ascii_whitespace()).unwrap_or(rest.len());
+                if !rest[j..].starts_with(b"null") {
+                    return true;
+                }
+                i += SECOND.len();
+                continue;
+            } else {
+                match c {
+                    b'"' => in_str = true,
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => depth -= 1,
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
 impl Oracle {
     pub fn spawn() -> Result<Oracle, OracleError> {
         Self::spawn_at(oracle_path())
@@ -162,4 +225,18 @@ impl Drop for Oracle {
 /// Exact float encoding used on the wire: 16 hex digits of the IEEE bits.
 pub fn fbits(f: f64) -> Value {
     Value::String(format!("{:016x}", f.to_bits()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_unary_radius;
+
+    #[test]
+    fn unary_radius_detector() {
+        assert!(!has_unary_radius(br#"{"unary_rate":null,"x":1}"#));
+        assert!(!has_unary_radius(br#"{"unary_rate":{"first":{"val":1,"loc":{"file":1}},"second":null}}"#));
+        assert!(!has_unary_radius(br#"{"unary_rate":{"first":{"val":"\"second\":1","loc":{"file":1}},"second":null}}"#));
+        assert!(has_unary_radius(br#"{"unary_rate":{"first":{"val":1,"loc":{"file":1}},"second":{"val":3,"loc":{"file":1}}}}"#));
+        assert!(has_unary_radius(br#"{"unary_rate":null},{"unary_rate":{"first":{"val":[1,{"second":null}]},"second": {"val":3}}}"#));
+    }
 }

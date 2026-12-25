@@ -13,6 +13,12 @@
 #   OUT/bin/oracle_causal     the Layer-2 causal/Dag oracle on the patched
 #                             sources (kappa-cflow/tests/oracle_causal.rs;
 #                             story table, UB-61/UB-62)
+#   OUT/bin/{oracle_trace,oracle_kastor,oracle_blackboard,oracle_heuristics,
+#            oracle_cflow1}   the Layer-2 oracles that read traces
+#                             (Model.of_yojson: kappa-trace oracle_trace.rs,
+#                             kappa-cflow oracle_kastor/oracle_blackboard/
+#                             oracle_heuristics/oracle_cflow.rs; unary-rate
+#                             radius, UB-14)
 #   OUT/bin/only/UB-n/KaDE    sources + UB-n.patch alone, for the KaDE hooks'
 #                             attribution (patched_kade.py), when more than
 #                             one UB is given and UB-n has a KaDE hook
@@ -49,9 +55,9 @@ if [ -z "${PATCHED_VERSION:-}" ]; then
 fi
 echo "== version string: ${PATCHED_VERSION:-unkown}"
 TOOLS="KaSim KaStor KaDE KaSa KaSimAgent KaSaAgent KaMoHa KappaSwitchman"
-# Layer-2 oracles of fixed code (kappa_oracle: ValMap UB-1/UB-9;
-# oracle_causal: Dag story table UB-61/UB-62)
-ORACLES="kappa_oracle oracle_causal"
+# Layer-2 oracles of fixed code (kappa_oracle: ValMap UB-1/UB-9, compiler;
+# oracle_causal: Dag story table UB-61/UB-62; the trace readers: UB-14)
+ORACLES="kappa_oracle oracle_causal oracle_trace oracle_kastor oracle_blackboard oracle_heuristics oracle_cflow1"
 target() {
   case $1 in
     KaSim) echo core/main/KaSim.exe ;;

@@ -15,6 +15,13 @@
 //! `KAPPA_KASTOR_SHARD=i/n`; otherwise a few are generated with the OCaml
 //! KaSim. `KAPPA_KASTOR_OUT` is the work directory, `KAPPA_KASTOR_RANDOM`
 //! the number of random pipelines per trace (default 4).
+//!
+//! The oracle is the patched `oracle_kastor` of `$KNOWN_DIFFS_PATCHED_BIN`
+//! when its `PATCHES` lists UB-14 (traces of models with a unary-rate
+//! radius readable, dev/oracle/known_diffs/UB-14.patch; it holds the story
+//! table fix UB-61 too), else the unpatched one; then the traces with a
+//! radius rule, which the unpatched OCaml cannot read, are skipped and
+//! counted.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -30,7 +37,7 @@ use kappa_params::story_profiling::{self as sp, LogInfo};
 use kappa_trace::read::{fold_trace_file, TraceError};
 use kappa_trace::{step_to_yojson, Step};
 use ocaml_compat::stdio;
-use oracle_client::{skip_requested, Oracle};
+use oracle_client::{has_unary_radius, patched_oracle_path, patched_or_named, skip_requested, Oracle};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -276,7 +283,10 @@ const STAGES: [&str; 6] = ["remove_after_last_obs", "split_init", "make_unambigu
 
 #[test]
 fn utilities_vs_oracle_kastor() {
-    let mut oracle = match Oracle::spawn_named("oracle_kastor") {
+    let spawn = || Oracle::spawn_path(patched_or_named("oracle_kastor", "UB-14"));
+    let ub14_patched = patched_oracle_path("oracle_kastor", "UB-14").is_some();
+    let mut ub14_skipped = 0;
+    let mut oracle = match spawn() {
         Ok(o) => o,
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -329,12 +339,19 @@ fn utilities_vs_oracle_kastor() {
                 Ok(v) => v,
                 Err(e) if e.to_string().contains("Stack overflow") => {
                     eprintln!("SKIPPED (OCaml Stack_overflow): {}", file.display());
-                    oracle = Oracle::spawn_named("oracle_kastor").unwrap();
+                    oracle = spawn().unwrap();
                     continue;
                 }
+                Err(e) if !ub14_patched && e.to_string().contains("oracle error: ") && std::fs::read(file).is_ok_and(|b| has_unary_radius(&b)) => {
+                    // UB-14: the unpatched OCaml cannot read the model of a
+                    // trace with a unary-rate radius (Rust can)
+                    ub14_skipped += 1;
+                    oracle = spawn().unwrap();
+                    break;
+                }
                 Err(e) if e.to_string().contains("oracle error: ") => {
-                    // the trace cannot be read (UB-14: `Invalid_argument`
-                    // escapes the reader): the Rust reader must raise the same
+                    // the trace cannot be read (an exception escapes the
+                    // reader): the Rust reader must raise the same
                     let r = fold_trace_file::<(), TraceError>(file.to_str().unwrap(), |_, (), _| Ok(()), |_| Ok(()));
                     match r {
                         Err(TraceError::Exn(x)) if e.to_string().contains(&format!("{x:?}")) => {}
@@ -346,7 +363,12 @@ fn utilities_vs_oracle_kastor() {
                 Err(e) => panic!("{e}"),
             };
             if let Some(err) = expected.get("error") {
-                // the trace cannot be read (UB-14): the Rust reader must fail alike
+                if !ub14_patched && std::fs::read(file).is_ok_and(|b| has_unary_radius(&b)) {
+                    // UB-14 without the patched oracle (see above)
+                    ub14_skipped += 1;
+                    break;
+                }
+                // the trace cannot be read: the Rust reader must fail alike
                 let r = fold_trace_file::<(), TraceError>(file.to_str().unwrap(), |_, (), _| Ok(()), |_| Ok(()));
                 match r {
                     Err(x) => assert_eq!(json!(x.to_ocaml()), *err, "{}", file.display()),
@@ -362,6 +384,9 @@ fn utilities_vs_oracle_kastor() {
             }
         }
     }
-    eprintln!("utilities_vs_oracle_kastor: {n} pipelines, {} failures", failures.len());
+    eprintln!(
+        "utilities_vs_oracle_kastor: {n} pipelines, {ub14_skipped} traces UB-14 skipped (radius rule, oracle without UB-14), {} failures",
+        failures.len()
+    );
     assert!(failures.is_empty(), "{}", failures.iter().take(10).cloned().collect::<Vec<_>>().join("\n"));
 }

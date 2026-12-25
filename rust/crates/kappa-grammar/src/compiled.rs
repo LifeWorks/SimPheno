@@ -6,8 +6,9 @@
 //!
 //! OCaml has no reader for this format; [`AstCompiledData::of_json`] is the
 //! exact inverse of [`AstCompiledData::to_json`] (in particular it undoes the
-//! array reversal of `Contact_map.to_yojson`, and reads the unary-rate radius
-//! with the file table, unlike `LKappa.rule_of_json`).
+//! array reversal of `Contact_map.to_yojson`; the rules are read with
+//! `LKappa.rule_of_json`, whose unary-rate radius takes the file table since
+//! the UB-14 fix).
 
 use crate::ast::{
     agent_sig_of_json, agent_sig_to_json, AgentSig, Compil, InitT, ModifExpr, Names, PExpr, Perturbation, RuleDef,
@@ -26,7 +27,7 @@ use kappa_terms::alg_expr::{annoted_bool_of_yojson, annoted_bool_to_yojson, AlgE
 use kappa_terms::contact_map::{self, ContactMap};
 use kappa_terms::lkappa::{
     annoted_lalg_expr_of_json, annoted_lalg_expr_to_json, rule_mixture_of_json, rule_mixture_to_json,
-    rule_of_json_fixed, rule_to_json, string_guard_option_of_json, string_guard_option_to_json, Rule, RuleMixture,
+    rule_of_json, rule_to_json, string_guard_option_of_json, string_guard_option_to_json, Rule, RuleMixture,
 };
 use kappa_terms::primitives::{print_expr_of_yojson, print_expr_to_yojson, DinKind};
 use kappa_terms::raw_mixture::{self, RawMixture};
@@ -245,7 +246,7 @@ impl R<'_> {
     }
     /// A rule written with guard `None` (APPLY).
     fn rule(&self, j: &Json) -> JResult<Rule> {
-        match rule_of_json_fixed(self.names, j)? {
+        match rule_of_json(self.names, j)? {
             (None, r) => Ok(r),
             (Some(_), _) => Err(type_error("Unexpected guard", j)),
         }
@@ -331,7 +332,7 @@ pub fn compiled_compil_of_json(j: &Json) -> JResult<CompiledCompil> {
         rules: to_list(get("rules")?, |x| match x {
             Json::List(t) if t.len() == 3 => {
                 let lab = to_option(&t[0], |s| r.sa(s))?;
-                let (guard, rule) = rule_of_json_fixed(names, &t[1])?;
+                let (guard, rule) = rule_of_json(names, &t[1])?;
                 Ok((lab, guard, (rule, r.pos(&t[2])?)))
             }
             x => Err(type_error("Invalid compiled rule", x)),

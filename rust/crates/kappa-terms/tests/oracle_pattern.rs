@@ -11,6 +11,13 @@
 //!   CC ids, events, transformations, `Env.to_yojson`, `Env.print`, stats and
 //!   `recogn_nav`; the Rust port must give the same bytes.
 //! * Fuzz: random LKappa rules and mixtures over corpus signatures.
+//!
+//! The oracle is the patched `kappa_oracle` of `$KNOWN_DIFFS_PATCHED_BIN`
+//! when its `PATCHES` lists UB-15 (dev/oracle/known_diffs/UB-15.patch,
+//! shared port arrays in `find_implicit_infos`), else the unpatched one;
+//! then the fuzz cases where OCaml stops with "Link N is problematic" on a
+//! rule of the UB-15 shape ([`ub15_shape`]) and Rust differs are counted as
+//! `known_ub15` instead of failing.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -33,6 +40,7 @@ use kappa_terms::pattern_compiler as pc;
 use kappa_terms::raw_mixture;
 use oracle_client::{skip_requested, Oracle};
 use serde_json::json;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 fn diff(what: &str, ocaml: &str, rust: &str) -> String {
@@ -42,8 +50,22 @@ fn diff(what: &str, ocaml: &str, rust: &str) -> String {
     format!("{what}: differs at byte {at}\n  ocaml: {}\n  rust:  {}", ctx(ocaml), ctx(rust))
 }
 
+/// The patched `kappa_oracle` of `$KNOWN_DIFFS_PATCHED_BIN` when its
+/// `PATCHES` lists UB-15 (and `KNOWN_DIFFS` is not `0`).
+fn patched_oracle() -> Option<PathBuf> {
+    let d = PathBuf::from(std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")?);
+    let ok = d.join("kappa_oracle").exists()
+        && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0")
+        && std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-15"));
+    ok.then(|| d.join("kappa_oracle"))
+}
+
 fn spawn() -> Option<Oracle> {
-    match Oracle::spawn() {
+    let o = match patched_oracle() {
+        Some(p) => Oracle::spawn_path(p),
+        None => Oracle::spawn(),
+    };
+    match o {
         Ok(o) => Some(o),
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -106,7 +128,7 @@ fn rust_cc_build(inp: &Inputs, sharing: &str, items: &[Item]) -> Json {
     let run = |results: &mut Vec<Json>| -> Result<Vec<(String, Json)>, KappaError> {
         let mut preenv = PreEnv::empty(sigs.clone(), ci.clone());
         for it in items {
-            let (_, rule) = lkappa::rule_of_json_fixed(&names, &parse(&it.rule).unwrap()).unwrap();
+            let (_, rule) = lkappa::rule_of_json(&names, &parse(&it.rule).unwrap()).unwrap();
             if it.mixture {
                 let (p2, l) = pc::connected_components_sum_of_ambiguous_mixture(false, &cm, preenv, it.origin, &rule.r_mix)?;
                 preenv = p2;
@@ -208,6 +230,20 @@ struct Stats {
     identical: usize,
     errors: usize,
     exn_kind_only: usize,
+    /// differing fuzz cases explained by UB-15 (unpatched oracle only)
+    known_ub15: usize,
+}
+
+/// UB-15 (dev/oracle/known_diffs/UB-15.patch): the unpatched OCaml can only
+/// differ on a mixture with an `LNK_SOME` port of two or more contact-map
+/// partners followed by an agent with an `LNK_TYPE` port (that agent's
+/// array is shared by the branches of the fork).
+fn ub15_shape(cm: &ContactMap, m: &[RuleAgent]) -> bool {
+    m.iter().enumerate().any(|(i, a)| {
+        a.ra_ports.iter().enumerate().any(|(k, ((l, _), _))| {
+            matches!(l, L::LnkSome) && cm.get(a.ra_type).and_then(|s| s.get(k)).is_some_and(|s| s.1.len() >= 2)
+        }) && m[i + 1..].iter().any(|b| b.ra_ports.iter().any(|((l, _), _)| matches!(l, L::LnkType(..))))
+    })
 }
 
 /// Compare an oracle `cc_build` answer with the Rust one. `exn` errors
@@ -552,6 +588,8 @@ fn random_rule(g: &mut common::SplitMix, s: &Sig, maintained_only: bool) -> (Vec
 
 fn run_fuzz() {
     let Some(mut oracle) = spawn() else { return };
+    let patched = patched_oracle().is_some();
+    eprintln!("fuzz oracle: {}", if patched { "patched (UB-15)" } else { "unpatched (UB-15 cases counted as known_ub15)" });
     let root = common::repo_root();
     // a few corpus models with sites and links, for their signatures and contact maps
     let mut bases: Vec<(Inputs, Sig)> = Vec::new();
@@ -593,9 +631,12 @@ fn run_fuzz() {
     for case in 0..3000 {
         let (inp, s) = &bases[g.below(bases.len())];
         let mut items = Vec::new();
+        let cm: ContactMap = contact_map::of_yojson_fixed(&parse(&inp.contact_map).unwrap()).unwrap();
+        let mut shape = false;
         for k in 0..1 + g.below(5) {
             let mixture = g.below(4) == 0;
             let (m, c) = random_rule(&mut g, s, mixture);
+            shape |= ub15_shape(&cm, &m);
             let rule = rule_text(&lkappa::rule_mixture_to_json(&files, &m), &raw_mixture::to_json(&c));
             let origin = match g.below(3) {
                 0 => None,
@@ -615,7 +656,13 @@ fn run_fuzz() {
             }
         };
         let r = rust_cc_build(inp, sharing, &items);
-        compare(&format!("fuzz case {case} [{sharing}]"), &ol, &r, &mut st, &mut failures);
+        let mut f = Vec::new();
+        compare(&format!("fuzz case {case} [{sharing}]"), &ol, &r, &mut st, &mut f);
+        if !f.is_empty() && !patched && shape && ol.contains(" is problematic! ") {
+            st.known_ub15 += 1;
+        } else {
+            failures.extend(f);
+        }
         let _ = rev_dep_of_yojson;
     }
     eprintln!("fuzz: {st:?}");

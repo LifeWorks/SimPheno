@@ -36,7 +36,9 @@ sets i, i+7, i+13 (mod the number of sets) each with a rotating backend.
 
 A run that exceeds --timeout (default 120 s), or that the OCaml side
 ends with "Out of memory", skips the case (SKIP) when it is the OCaml run;
-a Rust timeout or OOM is a difference. Processes are run in their own
+a Rust timeout or OOM is a difference, except when a known_diffs hook
+takes the expected artifacts from a patched OCaml KaDE whose run times out
+too (SKIP, "patched OCaml timeout"). Processes are run in their own
 session under `prlimit --as` (--mem-gb, default 16) and killed by process
 group on timeout.
 
@@ -433,6 +435,15 @@ def compare_case(job):
 
     known, bad = KD.explain_all("kade_compare", case["id"], items,
                                 {"mask": mask, "args": case["args"], "rerun": rerun})
+    if (sides["rust"][1] == "timeout" and bad == ["Rust timeout"]
+            and any(l.startswith("exit ") and l.endswith(" vs timeout") for l, _ in known)):
+        # the expected artifacts are a patched OCaml KaDE's (a known_diffs
+        # hook) and that run times out too (e.g. UB-15: the unpatched OCaml
+        # stopped at once with an internal error): as for an OCaml timeout
+        res["verdict"] = "SKIP"
+        res["why"] = "patched OCaml timeout (%s)" % ", ".join(sorted({u for _, u in known}))
+        shutil.rmtree(base, ignore_errors=True)
+        return res
     if diffs and not bad:
         res["verdict"] = "KNOWN"
         res["known"] = known

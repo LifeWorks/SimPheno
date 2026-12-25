@@ -229,3 +229,13 @@ pub fn ub11_implicit_counters(syntax: kappa_grammar::driver::Syntax, files: &[St
         matches!(a, ParametricAgent::Present(_, sites, _) if sites.iter().any(|s| matches!(s, Site::Counter(_))))
     })
 }
+
+/// UB-15 (shared port arrays in `Pattern_compiler.find_implicit_infos`,
+/// dev/oracle/known_diffs/UB-15.patch): the unpatched OCaml stops with the
+/// internal error of a dangling link (`Bug: Link N is problematic! LKappa
+/// ...`) on a rule or pattern `A(x[_]), B(y[s.C])` where `A.x` has several
+/// contact-map partners; the fixed compiler accepts it. True when `text`
+/// (an OCaml error or output) shows that error.
+pub fn ub15_ocaml_crash(text: &str) -> bool {
+    text.contains(" is problematic! ") && text.contains("LKappa")
+}

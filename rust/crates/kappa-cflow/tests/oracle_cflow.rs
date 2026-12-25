@@ -43,7 +43,7 @@ use kappa_terms::model::Model;
 use kappa_trace::read::{fold_trace_file, TraceError};
 use kappa_trace::{step_to_yojson, Step};
 use ocaml_compat::stdio;
-use oracle_client::{skip_requested, Oracle};
+use oracle_client::{has_unary_radius, patched_oracle_path, patched_or_named, skip_requested, Oracle};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -52,8 +52,11 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
 }
 
+/// The patched oracle `name` of `$KNOWN_DIFFS_PATCHED_BIN` when it holds
+/// the trace reader fix UB-14 (dev/oracle/known_diffs/UB-14.patch: models
+/// with a unary-rate radius readable), else the unpatched one.
 fn spawn(name: &str) -> Option<Oracle> {
-    match Oracle::spawn_named(name) {
+    match Oracle::spawn_path(patched_or_named(name, "UB-14")) {
         Ok(o) => Some(o),
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -92,6 +95,15 @@ fn traces() -> Vec<PathBuf> {
             let (i, n) = sh.split_once('/').unwrap();
             let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
             v = v.into_iter().enumerate().filter(|(j, _)| j % n == i).map(|(_, p)| p).collect();
+        }
+        // UB-14: an oracle without the fix cannot read the traces of models
+        // with a unary-rate radius (dev/oracle/known_diffs/UB-14.patch)
+        if patched_oracle_path("oracle_cflow1", "UB-14").is_none() {
+            let n = v.len();
+            v.retain(|p| !std::fs::read(p).is_ok_and(|b| has_unary_radius(&b)));
+            if v.len() < n {
+                eprintln!("{} traces UB-14 skipped (radius rule, oracle without UB-14)", n - v.len());
+            }
         }
         return v;
     }
