@@ -11,7 +11,10 @@
 //! switched between the OCaml binaries and a copy of ours next to symlinks
 //! to the OCaml tools, as in `messages_fuzz.rs`. Needs the OCaml build
 //! (`_build/install/default/bin`); skipped with a message otherwise, or when
-//! `KAPPA_SKIP_ORACLE` is set.
+//! `KAPPA_SKIP_ORACLE` is set. The patched OCaml of `$KNOWN_DIFFS_PATCHED_BIN`
+//! is used when it holds UB-78 (the `--time-independent` help text of the
+//! usage message); with the unpatched one, Rust's fixed text is mapped back
+//! before the comparison.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "../../kappa-grammar/tests/common/mod.rs"]
@@ -27,6 +30,11 @@ fn ocaml_bin() -> Option<PathBuf> {
     if std::env::var_os("KAPPA_SKIP_ORACLE").is_some() {
         eprintln!("KAPPA_SKIP_ORACLE set: skipped");
         return None;
+    }
+    if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN").map(PathBuf::from) {
+        if common::patches_have(&d, "UB-78") && d.join("KaSim").exists() {
+            return Some(d);
+        }
     }
     let b = common::repo_root().join("_build/install/default/bin");
     if b.join("KaSim").exists() {
@@ -248,9 +256,28 @@ fn cases() -> Vec<Case> {
     v
 }
 
+const UB78_NEW: &[u8] = b"Disable the use of time in story heuristics (for the test suite)";
+const UB78_OLD: &[u8] = b"Disable the use of time is story heuritics (for test suite)";
+
+fn replace_bytes(s: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        if s[i..].starts_with(from) {
+            out.extend_from_slice(to);
+            i += from.len();
+        } else {
+            out.push(s[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 #[test]
 fn non_utf8_names_match_ocaml() {
     let Some(ocaml) = ocaml_bin() else { return };
+    let patched = common::patches_have(&ocaml, "UB-78");
     let base = std::env::temp_dir().join(format!("kasim-nonutf8-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let rust_bin = base.join("rust-bin");
@@ -266,7 +293,13 @@ fn non_utf8_names_match_ocaml() {
     let cs = cases();
     for c in &cs {
         let o = run(&dir, &ocaml, c);
-        let r = run(&dir, &rust_bin, c);
+        let mut r = run(&dir, &rust_bin, c);
+        if !patched {
+            // UB-78 (fixed): the unpatched OCaml prints the old help text
+            for out in [&mut r.1, &mut r.2] {
+                *out = replace_bytes(out, UB78_NEW, UB78_OLD);
+            }
+        }
         if std::env::var_os("NONUTF8_VERBOSE").is_some() {
             eprintln!("{}: status {:?}, {} files, stderr {}", c.what, o.0, o.3.len(), String::from_utf8_lossy(&o.2).lines().last().unwrap_or(""));
         }

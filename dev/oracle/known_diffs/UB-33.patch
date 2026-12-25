@@ -1,0 +1,135 @@
+--- a/core/simulation/trace.ml
++++ b/core/simulation/trace.ml
+@@ -467,55 +467,52 @@
+   let () = Yojson.Basic.to_channel desc (Model.to_yojson env) in
+   output_string desc ",\n\"trace\":["
+ 
+-let assert_field ident x =
+-  if ident <> x then
+-    Yojson.json_error
+-      ("trace lacks the field \"" ^ x ^ "\" (at the right place)")
+-
+-let read_trace_headers lex_st lex_buf =
+-  let ident =
+-    JsonUtil.read_between_spaces Yojson.Basic.read_ident lex_st lex_buf
+-  in
+-  let ident', uuid =
+-    if ident = "uuid" then (
+-      let () = Yojson.Basic.read_colon lex_st lex_buf in
+-      let uuid =
+-        JsonUtil.read_between_spaces Yojson.Basic.read_string lex_st lex_buf
+-      in
+-      let uuid = try Some (int_of_string uuid) with _ -> None in
+-      JsonUtil.read_next_item Yojson.Basic.read_ident lex_st lex_buf, uuid
+-    ) else
+-      ident, None
+-  in
+-  let () = assert_field ident' "dict" in
+-  let () = Yojson.Basic.read_colon lex_st lex_buf in
+-  let () = JsonUtil.read_between_spaces Yojson.Basic.skip_json lex_st lex_buf in
+-  uuid
+-
++(* UB-33: the fields of the trace object are read in any order; uuid, dict
++   and unknown fields are skipped. The steps are streamed when "model" comes
++   before "trace" (as KaSim writes it); otherwise the "trace" array is read
++   as a tree and decoded once the model is known. *)
+ let fold_trace f init lex_st lex_buf =
+-  let () = Yojson.Basic.read_lcurl lex_st lex_buf in
+-  let _ = read_trace_headers lex_st lex_buf in
+-  let ident = JsonUtil.read_next_item Yojson.Basic.read_ident lex_st lex_buf in
+-  let () = assert_field ident "model" in
+-  let () = Yojson.Basic.read_colon lex_st lex_buf in
+-  let env =
+-    Model.of_yojson
+-      (JsonUtil.read_between_spaces Yojson.Basic.read_json lex_st lex_buf)
+-  in
+-  let ident = JsonUtil.read_next_item Yojson.Basic.read_ident lex_st lex_buf in
+-  let () = assert_field ident "trace" in
+-  let () = Yojson.Basic.read_colon lex_st lex_buf in
+-  let out =
+-    JsonUtil.read_between_spaces
+-      (Yojson.Basic.read_sequence
+-         (fun acc x y -> f env acc (read_step x y))
+-         (init env))
+-      lex_st lex_buf
+-  in
+-  let () =
+-    try Yojson.Basic.read_object_end lex_buf with Yojson.End_of_object -> ()
+-  in
+-  env, out
++  let env, out, pending =
++    Yojson.Basic.read_fields
++      (fun (env, out, pending) key st b ->
++        match key with
++        | "model" ->
++          let () =
++            if env <> None then
++              Yojson.json_error "trace has the field \"model\" twice"
++          in
++          Some (Model.of_yojson (Yojson.Basic.read_json st b)), out, pending
++        | "trace" ->
++          let () =
++            if out <> None || pending <> None then
++              Yojson.json_error "trace has the field \"trace\" twice"
++          in
++          (match env with
++          | Some e ->
++            ( env,
++              Some
++                (Yojson.Basic.read_sequence
++                   (fun acc x y -> f e acc (read_step x y))
++                   (init e) st b),
++              pending )
++          | None -> env, out, Some (Yojson.Basic.read_json st b))
++        | _ ->
++          let () = Yojson.Basic.skip_json st b in
++          env, out, pending)
++      (None, None, None) lex_st lex_buf
++  in
++  match env with
++  | None -> Yojson.json_error "trace lacks the field \"model\""
++  | Some env ->
++    (match out, pending with
++    | Some out, _ -> env, out
++    | None, Some (`List l) ->
++      ( env,
++        List.fold_left
++          (fun acc j -> f env acc (step_of_string (Yojson.Basic.to_string j)))
++          (init env) l )
++    | None, Some _ -> Yojson.json_error "the field \"trace\" is not an array"
++    | None, None -> Yojson.json_error "trace lacks the field \"trace\"")
+ 
+ let fold_trace_file f init fname =
+   let desc = open_in fname in
+@@ -529,14 +526,22 @@
+   let desc = open_in fname in
+   let lex_buf = Lexing.from_channel desc in
+   let lex_st = Yojson.init_lexer ~fname () in
+-  let () = Yojson.Basic.read_lcurl lex_st lex_buf in
+-  let uuid = read_trace_headers lex_st lex_buf in
+-  let ident = JsonUtil.read_next_item Yojson.Basic.read_ident lex_st lex_buf in
+-  let () = assert_field ident "model" in
+-  let () = Yojson.Basic.read_colon lex_st lex_buf in
+-  let env =
+-    Model.of_yojson
+-      (JsonUtil.read_between_spaces Yojson.Basic.read_json lex_st lex_buf)
++  let uuid, env =
++    Yojson.Basic.read_fields
++      (fun (uuid, env) key st b ->
++        match key with
++        | "uuid" ->
++          ( (match Yojson.Basic.read_json st b with
++            | `String s -> (try Some (int_of_string s) with _ -> None)
++            | _ -> None),
++            env )
++        | "model" -> uuid, Some (Model.of_yojson (Yojson.Basic.read_json st b))
++        | _ ->
++          let () = Yojson.Basic.skip_json st b in
++          uuid, env)
++      (None, None) lex_st lex_buf
+   in
+   let () = close_in desc in
+-  uuid, env
++  match env with
++  | Some env -> uuid, env
++  | None -> Yojson.json_error "trace lacks the field \"model\""

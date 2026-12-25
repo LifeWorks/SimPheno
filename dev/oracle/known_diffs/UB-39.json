@@ -1,0 +1,15 @@
+{
+  "ub": "UB-39",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Graph_json.linestyle_of_json reported 'Not a correct headkind' for a bad line style. Now 'Not a correct linestyle'. Reached only by KaStor clients decoding STORY messages (Kastor_client, no CLI tool). Rust: kappa-logging/src/graph_json.rs linestyle_of_json. OCaml: UB-39.patch (line-neutral); strict against the patched oracle_infra (graph ops).",
+  "oracle_patch": "UB-39.patch",
+  "patched_oracle": {
+    "tools": [
+      "oracle_infra"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

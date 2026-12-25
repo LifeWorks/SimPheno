@@ -382,7 +382,6 @@ fn config_of(do_tick: bool, keep_all_nodes: bool, cut: bool, algo: AlgoType) -> 
             do_tick,
             keep_all_nodes,
             cut_transitive_path: cut,
-            stat_trans_closure_for_big_graphs: true,
             max_index: 300,
             algo,
         },

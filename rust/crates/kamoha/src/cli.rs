@@ -93,13 +93,13 @@ pub fn parse_args(usage_msg: &str, argv: &[std::ffi::OsString]) -> Result<u8, i3
                 let v = value.unwrap_or_default();
                 let vs = String::from_utf8_lossy(&v).into_owned();
                 match unescaped(&v) {
-                    None => return Err(arg_error(usage_msg, &prog, &format!("failed to parse delimeter '{vs}'"))),
+                    None => return Err(arg_error(usage_msg, &prog, &format!("failed to parse delimiter '{vs}'"))),
                     Some(d) if d.len() == 1 => delimiter = d[0],
                     Some(d) => {
                         return Err(arg_error(
                             usage_msg,
                             &prog,
-                            &format!("delimeter has multiple characters '{}'", String::from_utf8_lossy(&d)),
+                            &format!("delimiter has multiple characters '{}'", String::from_utf8_lossy(&d)),
                         ))
                     }
                 }

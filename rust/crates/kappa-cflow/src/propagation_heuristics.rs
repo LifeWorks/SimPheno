@@ -18,7 +18,8 @@
 //! - `next_choice` increments `Priority.n_branch`, drops the profiling
 //!   information returned by the search of the unresolved event (as OCaml
 //!   does), prints `ERROR 249: <level>` on the debugging channel (with a
-//!   warning) when the selected wire has no unresolved event of the level,
+//!   warning) when the selected wire has no unresolved event of the level
+//!   (warning texts fixed, upstream bug UB-72),
 //!   and breaks ties as `Tools.min_pos_int_not_zero` (keeps the first
 //!   wire) / `Tools.max_pos_int_not_zero` (keeps the last one).
 //! - `keep_case` refines the values before and after the event both from
@@ -371,7 +372,7 @@ pub fn next_choice(
             parameter,
             error,
             227,
-            "Compression mode has to been selected",
+            "Compression mode has not been selected",
             Exn::Failure("Compression mode has not been selected".into()),
             priority::CAUSAL,
         ),
@@ -444,7 +445,11 @@ pub fn next_choice(
                         parameter,
                         e,
                         307,
-                        &format!("An empty wire has been selected{n}"),
+                        // UB-72 (fixed; dev/oracle/known_diffs/UB-72.patch)
+                        &format!(
+                            "No unresolved event found on wire {p_id} although {n} were counted at level {}",
+                            priority::string_of_level(level)
+                        ),
                         Exn::Failure("An empty wire has been selected".into()),
                         (),
                     );

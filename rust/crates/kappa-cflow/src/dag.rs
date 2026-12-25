@@ -14,9 +14,9 @@
 //!   and prehash elements compare like OCaml tuples (kinds in constructor
 //!   order, then labels bytewise).
 //! - `List.sort` is a stable merge sort: `sort_by` (stable) everywhere.
-//! - `graph_of_grid` opens the `Graph_conversion` profiling event and does
-//!   not close it when the configuration is empty (dummy graph), as in
-//!   OCaml.
+//! - `graph_of_grid` closes the `Graph_conversion` profiling event also
+//!   when the configuration is empty (dummy graph): fixed upstream bug
+//!   UB-64 (OCaml left it open).
 //! - `ListTable`: OCaml lists built by prepending are stored in push
 //!   order where noted; the grouping loops (`hash_list`/`hash_inner`)
 //!   reproduce the order flips of OCaml's accumulators exactly.
@@ -322,6 +322,9 @@ pub fn graph_of_grid(
     let ids = causal::ids_of_grid(grid);
     let (error, log_info, config) = causal::cut(true, kasa, handler, log_info, error, &ids, grid)?;
     let Some(size) = config.prec_1.max_key().copied() else {
+        // UB-64 (fixed; dev/oracle/known_diffs/UB-64.patch): close the
+        // Graph_conversion event on an empty grid too
+        let (error, log_info) = story_profiling::close_event(kasa, error, StepKind::GraphConversion, None, log_info);
         return Ok((error, log_info, dummy_graph()));
     };
     let succ_size = usize::try_from(size + 1).map_err(|_| Exn::InvalidArgument("index out of bounds".into()))?;

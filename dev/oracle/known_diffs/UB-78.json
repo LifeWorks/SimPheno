@@ -1,0 +1,21 @@
+{
+  "ub": "UB-78",
+  "status": "fixed",
+  "commit": "",
+  "summary": "CLI texts: a second KaStor trace file printed 'Deals only with 1 file' without a newline (exit 2); --time-independent doc 'Disable the use of time is story heuritics (for test suite)' (KaStor and KaSim); Agent_args 'delimeter' in the two --delimiter errors of every agent. Now a usage error (Arg.Bad \"only one trace file is accepted, '<f>' is a second one\": message, usage, exit 2), 'Disable the use of time in story heuristics (for the test suite)', 'delimiter'. Rust: kastor/src/lib.rs, kasim/src/args.rs, kasim/src/agent/mod.rs (KaSimAgent, KaSaAgent), kamoha/src/cli.rs (KaMoHa, KappaSwitchman). OCaml: UB-78.patch (KaStor.ml, agent_args.ml, kasim_args.ml; line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-78.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [],
+  "patched_kasa": true
+}

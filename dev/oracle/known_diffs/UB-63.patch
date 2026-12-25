@@ -1,0 +1,20 @@
+--- a/core/cflow/causal.ml
++++ b/core/cflow/causal.ml
+@@ -485,7 +485,7 @@
+ 
+ let depth_and_size_of_event config =
+   Mods.IntMap.fold
+-    (fun eid prec_eids (emap, _) ->
++    (fun eid prec_eids (emap, dmax) -> (* UB-63 *)
+       let d =
+         Mods.IntSet.fold
+           (fun eid' d ->
+@@ -493,7 +493,7 @@
+             max (d' + 1) d)
+           prec_eids 0
+       in
+-      Mods.IntMap.add eid d emap, d)
++      Mods.IntMap.add eid d emap, max d dmax)
+     config.prec_1 (Mods.IntMap.empty, 0)
+ 
+ let enrich_grid parameter handler log_info error config_closure grid =

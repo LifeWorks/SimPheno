@@ -25,7 +25,7 @@ side comes from one of three places:
 | Oracle | Where | Used for |
 |---|---|---|
 | **Unpatched OCaml** | `_build/install/default/bin`, built with `dune build @install` in the opam switch `kappa-oracle` (OCaml 4.14.2; [ORACLE.md](ORACLE.md)). The Layer-2 module oracles are `dev/oracle/*.exe` (`dune build dev/oracle/<name>.exe`). | KaDE (with hooks), KaSa when the patched oracle's `KASA_PATCHES` is empty or missing, and everything no fixed bug touches |
-| **Patched OCaml** | The OCaml sources plus the `oracle_patch` of every fixed upstream bug, built by `dev/oracle/known_diffs/build_patched.sh OUT` into `OUT/bin`. The gates find it through `KNOWN_DIFFS_PATCHED_BIN=OUT/bin`. | Fixes that change trajectories or stories: the OCaml KaSim, KaStor, KaSimAgent, KaMoHa and KappaSwitchman. Also the hooks of the KaDE fixes, and the patched Layer-2 oracles `kappa_oracle` (ValMap) and `oracle_causal` (story table). KaSa, KaSaAgent and the KaSa stage oracles (`oracle_kasa_*`) only when `OUT/bin/KASA_PATCHES` lists a fix (registry `"patched_kasa": true`; since group 12). |
+| **Patched OCaml** | The OCaml sources plus the `oracle_patch` of every fixed upstream bug, built by `dev/oracle/known_diffs/build_patched.sh OUT` into `OUT/bin`. The gates find it through `KNOWN_DIFFS_PATCHED_BIN=OUT/bin`. | Fixes that change trajectories or stories: the OCaml KaSim, KaStor, KaSimAgent, KaMoHa and KappaSwitchman. Also the hooks of the KaDE fixes, and the patched Layer-2 oracles `kappa_oracle` (ValMap), `oracle_causal` (story table), the other KaStor oracles and `oracle_infra` (story profiling, exception texts, `Graph_json`; batch b2, uncommitted). KaSa, KaSaAgent and the KaSa stage oracles (`oracle_kasa_*`) only when `OUT/bin/KASA_PATCHES` lists a fix (registry `"patched_kasa": true`; since group 12). |
 | **Known-diff registry** | `dev/oracle/known_diffs/UB-<n>.json` (with `.py` hooks and `.patch` files), read by `dev/oracle/known_diffs.py` | Output-only fixes. A difference is reported as `KNOWN(UB-n)` only when a rule of a fixed bug explains it. Any other difference still fails. |
 
 Three switches control this:
@@ -343,8 +343,11 @@ These are known, as of 2026-12-22:
 - The `rerun` context of the KaDE hooks is passed only by
   `kade_compare.py`. kafuzz's KaDE mode and `integration_compare.sh` do
   not pass it, so a UB-142/UB-148 difference there is a DIFF.
-- `interactive_compare.sh` reads the unpatched
-  `_build/install/default/bin/KaStor`.
+- `interactive_compare.sh` read the unpatched
+  `_build/install/default/bin/KaStor`. Closed (batch b2, uncommitted,
+  2026-12-25): its OCaml directory now goes through `patched_bin.sh`, so
+  with `$KNOWN_DIFFS_PATCHED_BIN` set, KaSim and the KaStor next to the Rust
+  KaSim are the patched ones.
 - `agent_compare.sh`'s per-request helpers are not wired to the registry.
   Wire them when a KaSimAgent-visible bug is fixed (UB-25, UB-26).
 - The UB-61 fix was not cross-checked against `ListTable`.

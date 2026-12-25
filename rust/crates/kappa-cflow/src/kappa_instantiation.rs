@@ -10,9 +10,12 @@
 //!   that are not created), if any. `fill_siphon` folds forward and
 //!   reverses at the end: there the split steps keep the creation order and
 //!   the left-over comes last.
-//! - `convert_init` raises `Failure "Problematic initial event"` as soon as
-//!   an `Init` with at least one creation contains a `Bind` or a `Remove`
-//!   (the predicate of the first `List.partition` meets the whole soup).
+//! - `convert_init`: fixed upstream bug UB-68 (dev/oracle/known_diffs/
+//!   UB-68.patch): a `Bind` goes with the agents of both its sites and a
+//!   `Remove` with its agent (OCaml raised `Failure "Problematic initial
+//!   event"` on any `Init` with a creation and a `Bind`/`Remove`). An
+//!   action goes with the first created agent (in creation order) it is
+//!   about; an agent with a `Bind`, `Bind_to` or `Remove` is not standalone.
 //!   The partition per created agent is done with one grouping pass
 //!   (linear) instead of OCaml's repeated partitions (quadratic); a second
 //!   creation of an already split agent id gets an empty `Init []`, as in
@@ -348,26 +351,35 @@ struct AgentInfo {
 
 type Remanent = BTreeMap<AgentId, AgentInfo>;
 
-/// The agent id an initial action is about (`None`: `Bind`/`Remove`)
-fn init_action_agent(a: &Action<Agent>) -> Option<AgentId> {
+/// The agent ids an initial action is about (the predicate of OCaml's
+/// `extract_agent`; `Bind_to` only for its first site)
+fn init_action_agents(a: &Action<Agent>) -> [Option<AgentId>; 2] {
     match a {
-        Action::Create((id, _), _) => Some(*id),
-        Action::ModInternal(((id, _), _), _) | Action::Free(((id, _), _)) | Action::BindTo(((id, _), _), _) => Some(*id),
-        Action::Bind(..) | Action::Remove(_) => None,
+        Action::Create((id, _), _) | Action::Remove((id, _)) => [Some(*id), None],
+        Action::ModInternal(((id, _), _), _) | Action::Free(((id, _), _)) | Action::BindTo(((id, _), _), _) => {
+            [Some(*id), None]
+        }
+        Action::Bind(((id1, _), _), ((id2, _), _)) => [Some(*id1), Some(*id2)],
     }
 }
 
 /// `convert_init remanent step_list action_list`: pushes (OCaml `::`) the
 /// split initial steps onto `acc` (whose head is its last element)
 fn convert_init(remanent: &mut Remanent, acc: &mut Vec<Step>, action_list: &[Action<Agent>]) -> Result<(), Exn> {
-    let has_create = action_list.iter().any(|a| matches!(a, Action::Create(..)));
-    if has_create && action_list.iter().any(|a| init_action_agent(a).is_none()) {
-        return Err(Exn::Failure("Problematic initial event".into()));
+    // the rank of each created agent (its first creation)
+    let mut rank: HashMap<AgentId, usize> = HashMap::new();
+    for a in action_list {
+        if let Action::Create((id, _), _) = a {
+            let r = rank.len();
+            rank.entry(*id).or_insert(r);
+        }
     }
-    // the actions of each agent, in order
+    // the actions of each agent, in order: an action goes with the created
+    // agent of lowest rank it is about
     let mut groups: HashMap<AgentId, Vec<usize>> = HashMap::new();
     for (i, a) in action_list.iter().enumerate() {
-        if let Some(id) = init_action_agent(a) {
+        let owner = init_action_agents(a).into_iter().flatten().filter_map(|id| rank.get(&id).map(|r| (*r, id))).min();
+        if let Some((_, id)) = owner {
             groups.entry(id).or_default().push(i);
         }
     }

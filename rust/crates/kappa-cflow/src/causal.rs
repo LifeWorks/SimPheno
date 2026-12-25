@@ -27,11 +27,12 @@
 //! - `Signature.get` / `Signature.default_internal_state` errors escape as
 //!   in OCaml (`Invalid_argument`).
 //! - `cut` raises `Invalid_argument "Causal.cut"` for a quark not in the
-//!   grid; `fold_over_causal_past_of_obs` opens the `Build_configuration`
-//!   profiling event around `cut`, which opens it again (as in OCaml).
-//! - `depth_and_size_of_event` returns the depth of the LAST event (OCaml's
-//!   fold drops the running maximum): this is the `depth` of the enriched
-//!   grid (`Summary.dat`).
+//!   grid. Fixed upstream bug UB-65: `fold_over_causal_past_of_obs` no
+//!   longer opens a second `Build_configuration` profiling event around
+//!   `cut`, which opens its own.
+//! - `depth_and_size_of_event` returns the maximal depth (fixed upstream
+//!   bug UB-63; OCaml returned the depth of the last event): this is the
+//!   `depth` of the enriched grid (`Summary.dat`).
 //! - Printers: `Format` boxes and breaks as in OCaml (`%a`/`%t` printed in
 //!   place); `Pp.list`/`Pp.set` separators and trailing breaks; the conflict
 //!   edges skip the conflicts implied by the causal past (`aux` on the
@@ -671,12 +672,13 @@ pub fn prec_star_of_config<H>(
 }
 
 /// `depth_and_size_of_event config`: the depth of each event, and the
-/// depth of the LAST event of `prec_1` (not the maximal depth: OCaml's
-/// fold drops the running value)
+/// maximal depth (fixed upstream bug UB-63, dev/oracle/known_diffs/
+/// UB-63.patch: OCaml's fold dropped the running value and returned the
+/// depth of the last event of `prec_1`)
 pub fn depth_and_size_of_event(config: &Config) -> (Map<i64, i64>, i64) {
-    config.prec_1.fold((Map::empty(), 0), &mut |eid, prec_eids, (emap, _)| {
+    config.prec_1.fold((Map::empty(), 0), &mut |eid, prec_eids, (emap, dmax)| {
         let d = prec_eids.fold(|eid2, d: i64| (emap.find_default(0, eid2) + 1).max(d), 0);
-        (emap.add(*eid, d), d)
+        (emap.add(*eid, d), d.max(dmax))
     })
 }
 
@@ -733,9 +735,9 @@ pub fn fold_over_causal_past_of_obs<H, A: Clone, B>(
     let keep_l = obs_set(grid);
     let to_keep = |i: i64| keep_l.mem(&i);
     let ids = ids_of_grid(grid);
-    let (error, log_info) = story_profiling::add_event(parameter, error, StepKind::BuildConfiguration, None, log_info);
+    // UB-65 (fixed; dev/oracle/known_diffs/UB-65.patch): no second
+    // Build_configuration bracket around `cut`, which opens its own
     let (error, log_info, config) = config_of_grid(false, parameter, handler, log_info, error, &ids, grid)?;
-    let (error, log_info) = story_profiling::close_event(parameter, error, StepKind::BuildConfiguration, None, log_info);
     graph_closure::closure_bottom_up_with_fold(
         parameter,
         handler,

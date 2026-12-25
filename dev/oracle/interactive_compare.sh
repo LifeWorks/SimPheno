@@ -8,11 +8,14 @@
 # stdout order between Lwt_io (the toplevel's prompts) and Format output
 # is racy (see docs/rust-rewrite/AGENT.md): OCaml is run up to TRIES
 # (default 25) times and the session is OK if one OCaml run is identical.
-# Rust KaSim runs next to OCaml's KaStor (stories).
+# Rust KaSim runs next to OCaml's KaStor (stories). The OCaml directory goes
+# through dev/oracle/known_diffs/patched_bin.sh: with $KNOWN_DIFFS_PATCHED_BIN
+# set, its KaSim and KaStor are the patched ones (KaStor fixes of batch b2).
 set -u
 O=$(cd "$1" && pwd); R=$(cd "$2" && pwd); OUT=$3; PAT=${4:-.}
 H=$(cd "$(dirname "$0")/interactive" && pwd)
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+O=$("$(dirname "$0")/known_diffs/patched_bin.sh" "$O" "$OUT/obin")
 mkdir -p "$OUT/rbin"; cp "$R/KaSim" "$OUT/rbin/KaSim"; ln -sfn "$O/KaStor" "$OUT/rbin/KaStor"
 run_side() { # side bindir pre input args...
   local side=$1 B=$2 pre=$3 inp=$4; shift 4

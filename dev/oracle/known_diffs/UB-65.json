@@ -1,0 +1,17 @@
+{
+  "ub": "UB-65",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Causal.fold_over_causal_past_of_obs bracketed config_of_grid (cut, which opens its own Build_configuration event) with a second Build_configuration event: one extra nested task in the story profiling of every causal-past fold. The outer bracket is deleted. Rust: kappa-cflow/src/causal.rs fold_over_causal_past_of_obs. OCaml: UB-65.patch (causal.ml, -7 lines; no __POS__ there, its only assert is before); strict against the patched oracle (profiling.html, the oracle_causal profiling log).",
+  "oracle_patch": "UB-65.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

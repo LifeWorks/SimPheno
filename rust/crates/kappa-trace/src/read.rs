@@ -5,7 +5,8 @@
 //! As in OCaml, the steps are read one by one from the `"trace"` array
 //! (`Yojson.Basic.read_sequence`) and handed to the fold function: no JSON
 //! tree is built for them (only the `"model"` value is read as a tree, then
-//! `Model.of_yojson`). The file is read into memory first; OCaml reads it
+//! `Model.of_yojson`), unless `"trace"` comes before `"model"` (UB-33, see
+//! [`fold_trace`]). The file is read into memory first; OCaml reads it
 //! through a 64 KiB `Lexing` buffer, which changes nothing observable (the
 //! error positions are absolute in both).
 //!
@@ -246,78 +247,129 @@ pub fn step_of_string(s: &[u8]) -> R<Step> {
     read_step(&mut lb)
 }
 
-/// `assert_field ident x`
-fn assert_field(ident: &[u8], x: &str) -> R<()> {
-    if ident != x.as_bytes() {
-        return Err(TraceError::JsonError(format!("trace lacks the field \"{x}\" (at the right place)")));
+fn json_error(m: &str) -> TraceError {
+    TraceError::JsonError(m.to_string())
+}
+
+/// `Yojson.Basic.read_fields read_field acc` on the object that starts at
+/// the cursor (`{` expected at once): `read_field acc key lb` reads the
+/// value of each field, in order
+fn read_fields<A, E: From<TraceError>>(
+    lb: &mut Lb,
+    mut acc: A,
+    mut read_field: impl FnMut(A, &[u8], &mut Lb) -> Result<A, E>,
+) -> Result<A, E> {
+    let lexer = |e: Exn| E::from(TraceError::from(e));
+    lb.read_lcurl().map_err(lexer)?;
+    let mut first = true;
+    loop {
+        let sep = if first {
+            lb.read_space().and_then(|()| lb.read_object_end())
+        } else {
+            lb.read_space().and_then(|()| lb.read_object_sep()).and_then(|()| lb.read_space())
+        };
+        match sep {
+            Ok(()) => {}
+            Err(Exn::EndOfObject) => return Ok(acc),
+            Err(e) => return Err(lexer(e)),
+        }
+        first = false;
+        let key = lb.read_ident().map_err(lexer)?;
+        lb.read_space().and_then(|()| lb.read_colon()).and_then(|()| lb.read_space()).map_err(lexer)?;
+        acc = read_field(acc, &key, lb)?;
     }
-    Ok(())
 }
 
-fn ident(lb: &mut Lb) -> R<Vec<u8>> {
-    Ok(lb.read_ident()?)
-}
-
-/// `read_trace_headers`: the uuid (`None` when absent or not an integer)
-fn read_trace_headers(lb: &mut Lb) -> R<Option<i64>> {
-    let id = lb.between_spaces(ident)?;
-    let (id2, uuid) = if id == b"uuid" {
-        lb.read_colon()?;
-        let uuid = lb.between_spaces(|lb| Ok::<_, TraceError>(lb.read_string()?))?;
-        let uuid = crate::yojson::ocaml_int_of_string(&uuid);
-        (lb.next_item(ident)?, uuid)
-    } else {
-        (id, None)
-    };
-    assert_field(&id2, "dict")?;
-    lb.read_colon()?;
-    lb.between_spaces(|lb| Ok::<_, TraceError>(lb.skip_json()?))?;
-    Ok(uuid)
-}
-
-/// The `"model"` field: `Model.of_yojson (read_between_spaces read_json)`
+/// `Model.of_yojson (Yojson.Basic.read_json ...)` (the `"model"` field)
 fn read_model(lb: &mut Lb) -> R<Model> {
-    let id = lb.next_item(ident)?;
-    assert_field(&id, "model")?;
-    lb.read_colon()?;
-    let j = lb.between_spaces(|lb| Ok::<_, TraceError>(lb.read_json()?))?;
+    let j = lb.read_json()?;
     Model::of_yojson(&j).map_err(TraceError::of_reader)
+}
+
+/// The fields of a trace read so far by [`fold_trace`]
+struct Fields<A> {
+    env: Option<Model>,
+    /// the fold over the steps, when `"trace"` came after `"model"`
+    out: Option<A>,
+    /// the `"trace"` value, when it came before `"model"`
+    pending: Option<Json>,
 }
 
 /// `Trace.fold_trace f init lex_st lex_buf`: `init env` is called once the
 /// model is read, then `f env acc step` on every step, in order. `E`
 /// carries both the reader's exceptions and the fold function's.
+///
+/// Fixed upstream bug UB-33 (dev/oracle/known_diffs/UB-33.patch): the
+/// fields of the trace object are read in any order (`Yojson.Basic.
+/// read_fields`); `uuid`, `dict` and unknown fields are skipped. When
+/// `"model"` comes before `"trace"` (as KaSim writes it) the steps are
+/// streamed; otherwise the `"trace"` array is read as a JSON tree and each
+/// element is decoded with `step_of_string (Yojson.Basic.to_string elt)`
+/// once the model is known. Missing fields: `trace lacks the field
+/// "model"` / `"trace"`; a field given twice: `trace has the field "..."
+/// twice`; a buffered `"trace"` that is not an array: `the field "trace"
+/// is not an array` (all `Yojson.Json_error`).
 pub fn fold_trace<A, E: From<TraceError>>(
     lb: &mut Lb,
     mut f: impl FnMut(&Model, A, Step) -> Result<A, E>,
     init: impl FnOnce(&Model) -> Result<A, E>,
 ) -> Result<(Model, A), E> {
-    lb.read_lcurl().map_err(TraceError::from)?;
-    read_trace_headers(lb)?;
-    let env = read_model(lb)?;
-    let id = lb.next_item(ident)?;
-    assert_field(&id, "trace")?;
-    lb.read_colon().map_err(TraceError::from)?;
-    let acc = init(&env)?;
-    let out = {
-        let env = &env;
-        lb.read_space().map_err(TraceError::from)?;
-        let out = lb.read_sequence(acc, |lb, acc| -> Result<A, SeqErr<E>> {
-            let s = read_step(lb).map_err(|e| SeqErr::User(E::from(e)))?;
-            f(env, acc, s).map_err(SeqErr::User)
-        });
-        let out = match out {
-            Ok(o) => o,
-            Err(SeqErr::Lexer(e)) => return Err(E::from(TraceError::from(e))),
-            Err(SeqErr::User(e)) => return Err(e),
-        };
-        lb.read_space().map_err(TraceError::from)?;
-        out
+    let mut init = Some(init);
+    let fields = read_fields(lb, Fields { env: None, out: None, pending: None }, |mut acc, key, lb| {
+        match key {
+            b"model" => {
+                if acc.env.is_some() {
+                    return Err(E::from(json_error("trace has the field \"model\" twice")));
+                }
+                acc.env = Some(read_model(lb)?);
+            }
+            b"trace" => {
+                if acc.out.is_some() || acc.pending.is_some() {
+                    return Err(E::from(json_error("trace has the field \"trace\" twice")));
+                }
+                match &acc.env {
+                    Some(env) => {
+                        let a = match init.take() {
+                            Some(init) => init(env)?,
+                            None => return Err(E::from(json_error("trace has the field \"trace\" twice"))),
+                        };
+                        let out = lb.read_sequence(a, |lb, a| -> Result<A, SeqErr<E>> {
+                            let s = read_step(lb).map_err(|e| SeqErr::User(E::from(e)))?;
+                            f(env, a, s).map_err(SeqErr::User)
+                        });
+                        acc.out = Some(match out {
+                            Ok(o) => o,
+                            Err(SeqErr::Lexer(e)) => return Err(E::from(TraceError::from(e))),
+                            Err(SeqErr::User(e)) => return Err(e),
+                        });
+                    }
+                    None => acc.pending = Some(lb.read_json().map_err(TraceError::from)?),
+                }
+            }
+            _ => lb.skip_json().map_err(TraceError::from)?,
+        }
+        Ok(acc)
+    })?;
+    let Some(env) = fields.env else {
+        return Err(E::from(json_error("trace lacks the field \"model\"")));
     };
-    match lb.read_object_end() {
-        Ok(()) | Err(Exn::EndOfObject) => {}
-        Err(e) => return Err(E::from(TraceError::from(e))),
-    }
+    let out = match (fields.out, fields.pending) {
+        (Some(out), _) => out,
+        (None, Some(Json::List(l))) => {
+            let mut a = match init.take() {
+                Some(init) => init(&env)?,
+                None => return Err(E::from(json_error("trace lacks the field \"trace\""))),
+            };
+            for j in &l {
+                let txt = j.to_compact_string();
+                let s = step_of_string(&ocaml_compat::ostr::to_bytes(&txt))?;
+                a = f(&env, a, s)?;
+            }
+            a
+        }
+        (None, Some(_)) => return Err(E::from(json_error("the field \"trace\" is not an array"))),
+        (None, None) => return Err(E::from(json_error("trace lacks the field \"trace\""))),
+    };
     Ok((env, out))
 }
 
@@ -376,15 +428,31 @@ pub fn fold_trace_file<A, E: From<TraceError>>(
     Ok(out)
 }
 
-/// `Trace.get_headers_from_file fname`: the uuid and the model
+/// `Trace.get_headers_from_file fname`: the uuid (`None` when absent or
+/// not a string holding an integer) and the model, in any field order
+/// (UB-33, as [`fold_trace`])
 pub fn get_headers_from_file(fname: &str) -> R<(Option<i64>, Model)> {
     let data = read_file(fname)?;
     let fb = ocaml_compat::ostr::to_bytes(fname);
     let mut lb = Lb::new(&data, Some(&fb));
-    lb.read_lcurl()?;
-    let uuid = read_trace_headers(&mut lb)?;
-    let env = read_model(&mut lb)?;
-    Ok((uuid, env))
+    let (uuid, env) = read_fields::<_, TraceError>(&mut lb, (None, None), |(uuid, env), key, lb| match key {
+        b"uuid" => {
+            let uuid = match lb.read_json()? {
+                Json::String(s) => crate::yojson::ocaml_int_of_string(&ocaml_compat::ostr::to_bytes(&s)),
+                _ => None,
+            };
+            Ok((uuid, env))
+        }
+        b"model" => Ok((uuid, Some(read_model(lb)?))),
+        _ => {
+            lb.skip_json()?;
+            Ok((uuid, env))
+        }
+    })?;
+    match env {
+        Some(env) => Ok((uuid, env)),
+        None => Err(json_error("trace lacks the field \"model\"")),
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+--- a/core/classical_graphs/graph_json.ml
++++ b/core/classical_graphs/graph_json.ml
+@@ -107,7 +107,7 @@
+   | `String "Plain" -> Graph_loggers_sig.Plain
+   | `String "Dotted" -> Graph_loggers_sig.Dotted
+   | `String "Dashed" -> Graph_loggers_sig.Dashed
+-  | x -> raise (Yojson.Basic.Util.Type_error ("Not a correct headkind", x))
++  | x -> raise (Yojson.Basic.Util.Type_error ("Not a correct linestyle", x)) (* UB-39 *)
+ 
+ let headkind_of_json = function
+   | `String "vee" -> Graph_loggers_sig.Vee

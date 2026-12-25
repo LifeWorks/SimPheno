@@ -1,0 +1,17 @@
+{
+  "ub": "UB-64",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Dag.graph_of_grid left the Graph_conversion profiling event open on an empty grid (dummy graph), so later events nested one level too deep. Now closed before returning the dummy graph. Latent (an empty grid needs an empty story). Rust: kappa-cflow/src/dag.rs graph_of_grid. OCaml: UB-64.patch (line-neutral: dag.ml has __POS__ after it); strict against the patched oracle.",
+  "oracle_patch": "UB-64.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

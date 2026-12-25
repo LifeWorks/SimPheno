@@ -1,0 +1,16 @@
+--- a/core/parameters/exception_without_parameter.ml
++++ b/core/parameters/exception_without_parameter.ml
+@@ -183,11 +183,11 @@
+   | Sys.Break -> "Sys.Break" :: stack
+   | Stack.Empty -> "Stack.Empty" :: stack
+   | Queue.Empty -> "Queue.Empty" :: stack
+-  | Stream.Error x -> "Stream.Error" :: x :: stack
++  | Stream.Error x -> "Stream.Error(" :: x :: ")" :: stack (* UB-38 *)
+   | Stream.Failure -> "Stream.Failure" :: stack
+   | Arg.Help x -> "Arg.Help(" :: x :: ")" :: stack
+   | Parsing.Parse_error -> "Parsing.Parse_error" :: stack
+-  | Scanf.Scan_failure x -> "Scanf.Scan.failure(" :: x :: ")" :: stack
++  | Scanf.Scan_failure x -> "Scanf.Scan_failure(" :: x :: ")" :: stack (* UB-38 *)
+   | Lazy.Undefined -> "Lazy.Undefined" :: stack
+   | UnixLabels.Unix_error _ -> "UnixLabels.Unix_error" :: stack
+   | Unix.Unix_error _ -> "Unix.Unix.error" :: stack

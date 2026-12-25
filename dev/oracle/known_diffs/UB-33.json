@@ -1,0 +1,21 @@
+{
+  "ub": "UB-33",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Trace.fold_trace read the fields of a trace positionally (uuid?, dict, model, trace; extra fields only after trace) and rejected a valid trace whose fields are in another order or that has another field (Json_error 'trace lacks the field \"...\" (at the right place)'). Now the fields are read in any order (Yojson.Basic.read_fields): uuid, dict and unknown fields are skipped; the steps are streamed when model comes before trace (as KaSim writes it), otherwise the trace array is read as a tree and each element decoded with step_of_string (Yojson.Basic.to_string elt) once the model is known. Missing model/trace: 'trace lacks the field \"model\"'/'\"trace\"'; a field given twice: 'trace has the field \"...\" twice'; a buffered trace that is not an array: 'the field \"trace\" is not an array'. get_headers_from_file (no caller) is rebuilt on the same loop. Rust: kappa-trace/src/read.rs fold_trace, get_headers_from_file. OCaml: UB-33.patch (trace.ml; not line-neutral, no assert/__POS__ in trace.ml); strict against the patched oracle (KaStor CLI and agent RUN; the Layer-2 trace oracles).",
+  "oracle_patch": "UB-33.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "oracle_trace",
+      "oracle_kastor",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_cflow1",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

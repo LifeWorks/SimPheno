@@ -144,7 +144,7 @@ const DOCS: &[(&str, &str)] = &[
     ("-make-sim", "save kappa files as a simulation package"),
     ("-dump-cc", "file name for dumping the domain of observables"),
     ("-trace", "file name for dumping the simulation trace"),
-    ("--time-independent", "Disable the use of time is story heuritics (for test suite)"),
+    ("--time-independent", "Disable the use of time in story heuristics (for the test suite)"),
     ("-seed", "Seed for the random number generator"),
     ("--print-efficiency", "KaSim tells how fast it runs"),
     ("-sharing", "Level of sharing computed between patterns during initialization (None/Compatible/Max)"),

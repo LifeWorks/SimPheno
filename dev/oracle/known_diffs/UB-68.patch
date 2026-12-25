@@ -1,0 +1,14 @@
+--- a/core/cflow/kappa_instantiation.ml
++++ b/core/cflow/kappa_instantiation.ml
+@@ -323,9 +323,9 @@
+           | PI.Create ((id', _), _)
+           | PI.Mod_internal (((id', _), _), _)
+           | PI.Free ((id', _), _)
+-          | PI.Bind_to (((id', _), _), _) ->
++          | PI.Bind_to (((id', _), _), _) | PI.Remove (id', _) ->
+             id = id'
+-          | PI.Bind _ | PI.Remove _ -> failwith "Problematic initial event")
++          | PI.Bind (((id1, _), _), ((id2, _), _)) -> id = id1 || id = id2 (* UB-68 *))
+         soup
+     in
+     let rec aux recur acc soup = function

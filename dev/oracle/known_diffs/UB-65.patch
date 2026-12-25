@@ -1,0 +1,22 @@
+--- a/core/cflow/causal.ml
++++ b/core/cflow/causal.ml
+@@ -528,18 +528,11 @@
+   in
+   let to_keep i = Mods.IntSet.mem i keep_l in
+   let ids = ids_of_grid grid in
+-  let error, log_info =
+-    StoryProfiling.StoryStats.add_event parameter error
+-      StoryProfiling.Build_configuration None log_info
+-  in
++  (* UB-65: config_of_grid (cut) opens its own Build_configuration event *)
+   let error, log_info, config =
+     config_of_grid ~with_reduction:false parameter handler log_info error ids
+       grid
+   in
+-  let error, log_info =
+-    StoryProfiling.StoryStats.close_event parameter error
+-      StoryProfiling.Build_configuration None log_info
+-  in
+   Graph_closure.closure_bottom_up_with_fold parameter handler log_info error
+     (Some StoryProfiling.Collect_traces) config_closure config.prec_1 to_keep f
+     a

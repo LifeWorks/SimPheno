@@ -9,16 +9,16 @@
 //!   `kappa_logging::channel::set_time_hook`) is read exactly where OCaml
 //!   reads it (twice in `set_time`).
 //! * The profiler rows go to `Remanent_parameters.get_profiler` (the
-//!   `HTML_Tabular` tasks-profiling logger in KaSim mode). Upstream bug
-//!   reproduced: when `close_event` closes an *interrupted* inner task,
-//!   its "Interrupted" cell is printed on `get_logger` (stdout), not on the
-//!   profiler.
+//!   `HTML_Tabular` tasks-profiling logger in KaSim mode). Fixed upstream
+//!   bug UB-34 (dev/oracle/known_diffs/UB-34.patch): when `close_event`
+//!   closes an *interrupted* inner task, its "Interrupted" cell goes to the
+//!   profiler too (OCaml printed it on `get_logger`, i.e. stdout).
 //! * Warnings use the OCaml `__POS__` of storyProfiling.ml.
 
 use crate::exception::warn;
 use crate::exception_without_parameter::Errors;
 use crate::plist::PList;
-use crate::remanent_parameters::{get_compression_status_logger, get_logger, get_profiler, save_current_phase_title};
+use crate::remanent_parameters::{get_compression_status_logger, get_profiler, save_current_phase_title};
 use crate::remanent_parameters_sig::Parameters;
 use kappa_ds::json::Json;
 use kappa_ds::json_read::{type_error, JResult};
@@ -296,8 +296,7 @@ pub fn close_event(
             return (error, LogInfo { next_depth: next_depth - 1, current_task: tail, ..log_info });
         }
         loggers::open_row(profiler);
-        // upstream bug: on the logger, not on the profiler
-        loggers::print_cell(get_logger(parameters), "Interrupted");
+        loggers::print_cell(profiler, "Interrupted");
         print_task(parameters, &current_task, &tags(&tail));
         loggers::close_row(profiler);
         flush_logger(parameters);

@@ -24,10 +24,16 @@ Remaining wrap-up items:
   UB-30 not a bug any more (cause UB-18); the snapshot's `STACK_LIMIT`
   emulation is gone. Left: the counters compiler's `MAX_CHAIN` /
   `stack_overflow()` emulation (`counters_compiler.rs`, UB-11 leftover).
+  Batch b2 (2026-12-25, uncommitted): UB-33, UB-34, UB-38, UB-39, UB-63,
+  UB-64, UB-65, UB-66, UB-68, UB-72, UB-75, UB-77, UB-78, UB-79 fixed in
+  Rust (KaStor trace reader, CLI and agent; story profiling and
+  compression; the agents' `--delimiter` texts); patched oracle
+  runs/11/patched-b2 (UB-66: Rust only, output-neutral).
 - **Harness gaps** (TESTING.md, "Harness gaps"):
   - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
     `integration_compare.sh`;
-  - make `interactive_compare.sh` use the patched KaStor;
+  - make `interactive_compare.sh` use the patched KaStor (done, batch b2,
+    uncommitted);
   - cross-check the UB-61 fix against `ListTable`.
 - **Upstream `.ref` files:** three integration tests no longer match their
   `.ref` files after UB-1 (`simulation/{distance_unary_a_bn_c,

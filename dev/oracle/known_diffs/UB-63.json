@@ -1,0 +1,17 @@
+{
+  "ub": "UB-63",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Causal.depth_and_size_of_event returned the depth of the last event of prec_1 instead of the maximal depth (the fold dropped the running value); it is the depth column of <compression>_Summary.dat. Now the maximum. Rust: kappa-cflow/src/causal.rs depth_and_size_of_event. OCaml: UB-63.patch (line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-63.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

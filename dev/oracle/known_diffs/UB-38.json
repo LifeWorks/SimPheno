@@ -1,0 +1,19 @@
+{
+  "ub": "UB-38",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Exception_without_parameter.stringlist_of_exception printed Scanf.Scan_failure x as 'Scanf.Scan.failure(x)' and Stream.Error x as 'Stream.Errorx' (no parentheses). Now 'Scanf.Scan_failure(x)' and 'Stream.Error(x)'. No tool run of the corpora raises either. Rust: kappa-params/src/exception_without_parameter.rs stringlist_of_exception. OCaml: UB-38.patch (line-neutral); strict against the patched oracle (oracle_infra exn/errors ops).",
+  "oracle_patch": "UB-38.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaStor",
+      "KaSim",
+      "oracle_infra"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [],
+  "patched_kasa": true
+}

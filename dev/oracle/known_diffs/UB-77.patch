@@ -1,0 +1,21 @@
+--- a/core/agents/KaStor.ml
++++ b/core/agents/KaStor.ml
+@@ -30,12 +30,12 @@
+         | "false" | "no" | "html" -> dotCflows := Causal.Html
+         | "json" -> dotCflows := Causal.Json
+         | _ as error ->
+-          raise
+-            (ExceptionDefn.Malformed_Decl
+-               (Loc.annot_with_dummy
+-                  ("Value " ^ error
+-                 ^ " should be either \"html, dot\" or \"json\"")))),
+-      "Print stories in html format" );
++          raise (* UB-77 *)
++            (Arg.Bad
++               (
++                  ("-format: value " ^ error
++                 ^ " should be dot, html or json")))),
++      "Output format of the stories: dot (default), html or json (true/yes = dot, false/no = html)" );
+     ( "--time-independent",
+       Arg.Set Parameter.time_independent,
+       "Disable the use of time is story heuritics (for test suite)" );

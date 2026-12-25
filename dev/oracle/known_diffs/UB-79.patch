@@ -1,0 +1,59 @@
+--- a/core/cflow/kastor_mpi.ml
++++ b/core/cflow/kastor_mpi.ml
+@@ -13,42 +13,33 @@
+          ~called_from:Remanent_parameters_sig.Server ~send_message ~none ~weak
+          ~strong ())
+   in
++  let levels = ref (none, weak, strong) (* UB-79: the levels in force *) in
+   fun text ->
+     try
+       JsonUtil.read_variant Yojson.Basic.read_string
+         (fun st b -> function
+           | "CONFIG" ->
+             let conf = JsonUtil.read_next_item Yojson.Basic.read_json st b in
+-            let none =
+-              match
+-                Yojson.Basic.Util.to_bool_option
+-                  (Yojson.Basic.Util.member "none" conf)
+-              with
+-              | None -> none
+-              | Some b -> b
+-            in
+-            let weak =
+-              match
+-                Yojson.Basic.Util.to_bool_option
+-                  (Yojson.Basic.Util.member "weak" conf)
+-              with
+-              | None -> weak
+-              | Some b -> b
+-            in
+-            let strong =
+-              match
+-                Yojson.Basic.Util.to_bool_option
+-                  (Yojson.Basic.Util.member "strong" conf)
+-              with
+-              | None -> strong
+-              | Some b -> b
++            let get key cur =
++              match Yojson.Basic.Util.member key conf with
++              | `Null -> cur
++              | `Bool b -> b
++              | x ->
++                Yojson.json_error
++                  (Printf.sprintf "CONFIG: %s must be a boolean, got %s" key
++                     (Yojson.Basic.to_string x))
+             in
++            let none0, weak0, strong0 = !levels in
++            let none = get "none" none0 in
++            let weak = get "weak" weak0 in
++            let strong = get "strong" strong0 in
+             let () =
+               parameter :=
+                 Compression_main.build_parameter
+                   ~called_from:Remanent_parameters_sig.Server ~send_message
+                   ~none ~weak ~strong ()
+             in
++            let () = levels := none, weak, strong in
+             ()
+           | "RUN" ->
+             let env, steps =

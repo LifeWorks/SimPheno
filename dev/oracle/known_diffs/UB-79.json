@@ -1,0 +1,15 @@
+{
+  "ub": "UB-79",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kastor_mpi.on_message: a CONFIG message defaulted its missing levels to the command line's (so CONFIG {none:true} then {strong:true} gave strong only), and a non-boolean value raised Type_error 'Expected bool or null, got ...'. Now a CONFIG updates the levels in force (a key absent or null keeps its current value) and a non-boolean raises Json_error 'CONFIG: <key> must be a boolean, got <json>' (configuration unchanged). The Kappa UI client always sends the three keys, so its behaviour is unchanged. Rust: kappa-cflow/src/kastor_mpi.rs. OCaml: UB-79.patch (kastor_mpi.ml); strict against the patched KaStor agent.",
+  "oracle_patch": "UB-79.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

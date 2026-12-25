@@ -15,7 +15,11 @@ below). UB-3 with UB-4, UB-5, UB-6 (syntax-4/3 lexers; fixed in Rust
 ("Patched lexers" below). Batch b1 (UB-16, UB-19, UB-150, UB-20, UB-21,
 UB-22, UB-24; fixed in Rust 2026-12-25, 0b9f0660c): strict comparison
 against the patched OCaml ("Patched KaSim fixes of batch b1" below).
-Current combined patched oracle: runs/11/patched-b1/bin.
+Batch b2 (UB-33, UB-34, UB-38, UB-39, UB-63, UB-64, UB-65, UB-68, UB-72,
+UB-75, UB-77, UB-78, UB-79; KaStor, story compression, the agents' CLI
+texts; fixed in Rust 2026-12-25, uncommitted): strict comparison against
+the patched OCaml ("Patched KaStor fixes of batch b2" below).
+Current combined patched oracle: runs/11/patched-b2/bin.
 
 ## Problem
 
@@ -938,6 +942,68 @@ tests (`cflows/abc` error.log: UB-22; `compiler/counters_everywhere`,
 `compiler/counters_signature_with_contact_map` counter_perturbation.ka:
 UB-150), examples 0 of 202 runs, interactive sessions 63 of 124 (62 UB-21,
 `m_bond` UB-24), kafuzz (KaSim mode, 1500 models from seed 7210000, 3172 runs): 480 runs differ, every one explained by the batch (runs/11/b1/classify.py: UB-20 153 runs / 68 models, UB-16 157 / 101 (with `trace.json`, which holds the compiled intervention), UB-22 109 / 56, UB-150 98 / 50, UB-21 71 / 33; none unexplained). Of these, the kafuzz reach of each bug is quoted in its UPSTREAM_BUGS.md entry. Split gate runs/11/b1 ({build,tests,rest1,rest2}.sh, PBS 349268, 349276, 349273, 349274, every part under 1 h, `KNOWN_DIFFS_PATCHED_BIN` = runs/11/patched-b1/bin): release build and clippy 0 warnings; 107 test binaries 0 failures (261 tests); fuzz_regressions 20/20 under load; integration 159 OK and 264 OK with the Rust KaSim/KaStor/KaSa/KaDE; kasa cli 124 OK; kade compare fuzz SAME 2369 SKIP 239 KNOWN 92, DIFF 0; kasa agent SAME 2010; lockstep 57 OK; kamoha 3841 SAME + 3 KNOWN(UB-151); agents cli 80/82 identical + 2 KNOWN(UB-152) (timing-dependent OCaml side, as before); agent stack (all-Rust) direct 453/453, switchman 39/39, tests/kappy OK, malformed 540/540, AST mutants 2000/2000 x 2; switchman 1496 SAME + 3 SAME(timeout); no stray files.
+
+### Patched KaStor fixes of batch b2 (UB-33, UB-34, UB-38, UB-39, UB-63, UB-64, UB-65, UB-68, UB-72, UB-75, UB-77, UB-78, UB-79)
+
+**Status: Fixed in Rust (uncommitted, 2026-12-25).** One patch per bug,
+each entry with `"oracle_patch"` and `"rules": []`, compared **strictly
+against the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN`:
+
+- `UB-33.patch` (trace.ml): `fold_trace` and `get_headers_from_file` read
+  the top-level fields in any order (a `trace` before `model` is buffered);
+  a field given twice, a missing `model`/`trace` and a non-array `trace`
+  are errors with their own texts.
+- `UB-34.patch` (storyProfiling.ml): the "Interrupted" cell on the
+  profiler.
+- `UB-38.patch` (exception_without_parameter.ml): `Scanf.Scan_failure(`,
+  `Stream.Error(` ... `)`.
+- `UB-39.patch` (graph_json.ml): "Not a correct linestyle".
+- `UB-63.patch` (causal.ml): story depth is the largest event depth.
+- `UB-64.patch` (dag.ml): `Graph_conversion` closed on an empty grid.
+- `UB-65.patch` (causal.ml): one `Build_configuration` task per call
+  (removes 7 lines after the file's only `assert`).
+- `UB-68.patch` (kappa_instantiation.ml): `Init` steps with `Bind`/`Remove`
+  are split by the created agents they mention.
+- `UB-72.patch` (propagation_heuristics.ml): readable error messages.
+- `UB-75.patch` (utilities.ml): `Neutral` stages keep the trace's
+  ambiguity flag (fewer `alpha-conversion` steps on stdout).
+- `UB-77.patch` (KaStor.ml): a bad `-format` value is an `Arg.Bad` usage
+  error.
+- `UB-78.patch` (KaStor.ml after UB-77.patch, agent_args.ml,
+  kasim_args.ml): a second trace file is an `Arg.Bad` usage error,
+  "delimiter", the `--time-independent` help text.
+- `UB-79.patch` (kastor_mpi.ml): `CONFIG` keeps the levels in force for
+  missing keys; a non-boolean is a `Json_error`.
+
+UB-38 and UB-78 say `"patched_kasa": true` (KaSa and KaSaAgent print the
+changed texts). UB-66 (Rust only: the dead statistics block is deleted) has
+no entry: it changes no output. All patches but UB-33, UB-65 and UB-79 are
+line-neutral; trace.ml and kastor_mpi.ml have no `assert` or `__POS__`.
+KaStor, KaSim and the agents come from the patched directory through
+`patched_bin.sh` and kafuzz; `dev/oracle/interactive_compare.sh` now passes
+its OCaml directory through `patched_bin.sh` too (the Rust KaSim runs next to
+OCaml's KaStor there). The KaStor Layer-2 tests (`oracle_trace`,
+`oracle_kastor`, `oracle_cflow`, `oracle_heuristics`, `oracle_blackboard`,
+`oracle_causal`, kastor `compare_ocaml`) already use the patched oracles of
+`$KNOWN_DIFFS_PATCHED_BIN` (they need it, as for UB-61/UB-62). `build_patched.sh`
+now also builds `oracle_infra`, which `kappa-params/tests/oracle_params.rs`
+(UB-34, UB-38) and `kappa-logging/tests/oracle_graph.rs` (UB-39) use when
+`PATCHES` lists the UB; with the unpatched one they skip (counted) the
+affected values/rounds or map the text back. Current combined patched
+oracle: /data/fengs/kappa-hpc/runs/11/patched-b2/bin (patched-b1 set + the
+13 patches); gate scripts runs/11/b2/{build,tests,rest1,rest2}.sh.
+
+Reach (patched-b1 vs patched-b2 OCaml, strict): integration 26 of 159 tests
+(`cflows/*` `LOG`: one or two `- alpha-conversion` lines less, UB-75; no
+story, `*_Summary.dat` or other file changes, so UB-63 has no reach on the
+corpus), examples 0 of 202 runs, interactive sessions 0 of 124, kafuzz
+KaSim mode 0 of 3228 runs (1500 models from seed 7220000; KaStor's progress
+output is masked, stories unchanged), `agents_cli_compare.py` 31 of 82
+(every `--delimiter` error case, UB-78). Probes runs/11/b2/probes (22
+cases): all the bug cases change as intended; Rust = patched-b2 on all 22.
+`kasim/tests/non_utf8.rs` (KaSim usage message) now takes the patched KaSim
+when `PATCHES` lists UB-78 (else it maps the text back). Checks and gate
+numbers: UPSTREAM_BUGS.md, after UB-79.
 
 ## Option alias substitution (UB-141)
 

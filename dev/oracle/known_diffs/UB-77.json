@@ -1,0 +1,15 @@
+{
+  "ub": "UB-77",
+  "status": "fixed",
+  "commit": "",
+  "summary": "KaStor -format <bad value> died with an uncaught Malformed_Decl (exit 2, no message), and the -format doc said 'Print stories in html format'. Now a usage error (Arg.Bad '-format: value <v> should be dot, html or json': message, usage, exit 2) and the doc 'Output format of the stories: dot (default), html or json (true/yes = dot, false/no = html)'. Rust: kastor/src/lib.rs. OCaml: UB-77.patch (KaStor.ml, line-neutral); strict against the patched KaStor.",
+  "oracle_patch": "UB-77.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

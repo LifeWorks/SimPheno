@@ -7,11 +7,15 @@
 //! Faithfulness points:
 //! - `Arg.parse` semantics: options are handled in command-line order with
 //!   their side effects (`-d` creates the directory or exits, `--version`
-//!   prints and exits, `-format` with a bad value raises
-//!   `Malformed_Decl` out of `Arg.parse`, a second file prints "Deals only
-//!   with 1 file" and exits 2 at once), `-opt=value` is accepted, errors
-//!   print `argv0: message.` and the usage on stderr (exit 2), `-help`/
-//!   `--help` the usage on stdout (exit 0).
+//!   prints and exits), `-opt=value` is accepted, errors print `argv0:
+//!   message.` and the usage on stderr (exit 2), `-help`/`--help` the usage
+//!   on stdout (exit 0).
+//! - Fixed upstream bugs (dev/oracle/known_diffs/UB-77.patch, UB-78.patch):
+//!   a bad `-format` value and a second trace file are usage errors
+//!   (`Arg.Bad`: message, usage, exit 2) instead of an uncaught
+//!   `Malformed_Decl` (UB-77) and an unterminated "Deals only with 1 file"
+//!   (UB-78); the `-format`/`--time-independent` docs and the `--delimiter`
+//!   errors are corrected.
 //! - The standard channels are OCaml's buffered ones
 //!   (`kappa_logging::channel::init_ocaml_channels`); at the end, on
 //!   `exit n` and before `Fatal error: exception ...` (exit 2) the
@@ -101,8 +105,8 @@ const DOCS: &[(&str, &str)] = &[
     ("--none", "Outputs uncompressed stories"),
     ("--weak", "Outputs weakly compressed stories"),
     ("--strong", "Outputs strongly compressed stories"),
-    ("-format", "Print stories in html format"),
-    ("--time-independent", "Disable the use of time is story heuritics (for test suite)"),
+    ("-format", "Output format of the stories: dot (default), html or json (true/yes = dot, false/no = html)"),
+    ("--time-independent", "Disable the use of time in story heuristics (for the test suite)"),
 ];
 
 /// `Arg.usage_string options usage_msg`
@@ -199,8 +203,6 @@ enum ArgError {
     Missing(String),
     Wrong(String, String, &'static str),
     Message(String),
-    /// an exception other than `Arg.Bad` escaping from a spec function
-    Fatal(Fatal),
 }
 
 fn spec(key: &str) -> Option<Spec> {
@@ -225,13 +227,13 @@ fn spec(key: &str) -> Option<Spec> {
         "--delimiter" => Spec::Str(|o, d| {
             let b = ocaml_compat::ostr::to_bytes(d);
             match unescaped(&b) {
-                None => Err(ArgError::Message(format!("failed to parse delimeter '{d}'"))),
+                None => Err(ArgError::Message(format!("failed to parse delimiter '{d}'"))),
                 Some(u) if u.len() == 1 => {
                     o.delimiter = u[0];
                     Ok(())
                 }
                 Some(u) => Err(ArgError::Message(format!(
-                    "delimeter has multiple characters '{}'",
+                    "delimiter has multiple characters '{}'",
                     ocaml_compat::ostr::of_bytes(&u)
                 ))),
             }
@@ -261,12 +263,8 @@ fn spec(key: &str) -> Option<Spec> {
                 "true" | "yes" | "dot" => FormatCflow::Dot,
                 "false" | "no" | "html" => FormatCflow::Html,
                 "json" => FormatCflow::Json,
-                // ExceptionDefn.Malformed_Decl escapes from Arg.parse
-                _ => {
-                    return Err(ArgError::Fatal(Fatal::Exn(
-                        "Kappa_data_structures.ExceptionDefn.Malformed_Decl(_)".into(),
-                    )))
-                }
+                // Arg.Bad (UB-77)
+                _ => return Err(ArgError::Message(format!("-format: value {s} should be dot, html or json"))),
             };
             Ok(())
         }),
@@ -296,7 +294,6 @@ pub fn parse(argv: &[String]) -> Result<Options, Fatal> {
         let mut b = String::new();
         let help = matches!(&e, ArgError::Unknown(s) if s == "-help" || s == "--help");
         match e {
-            ArgError::Fatal(f) => return f,
             ArgError::Unknown(s) if s == "-help" || s == "--help" => {}
             ArgError::Unknown(s) => b.push_str(&format!("{progname}: unknown option '{s}'.\n")),
             ArgError::Missing(s) => b.push_str(&format!("{progname}: option '{s}' needs an argument.\n")),
@@ -353,8 +350,10 @@ pub fn parse(argv: &[String]) -> Result<Options, Fatal> {
         } else if o.file.is_empty() {
             o.file = s.clone();
         } else {
-            stdio::with_err(|f| f.print_string("Deals only with 1 file"));
-            return Err(Fatal::Exit(2));
+            // Arg.Bad raised by the anonymous-argument function (UB-78)
+            return Err(convert(ArgError::Message(format!(
+                "only one trace file is accepted, '{s}' is a second one"
+            ))));
         }
         cur += 1;
     }

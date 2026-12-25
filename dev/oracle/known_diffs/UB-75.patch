@@ -1,0 +1,11 @@
+--- a/core/cflow/utilities.ml
++++ b/core/cflow/utilities.ml
+@@ -275,7 +275,7 @@
+         parameters ~shall_we_compute ~shall_we_compute_profiling_information
+         ~print_if_zero kappa_handler profiling_info error trace
+     in
+-    let trace = set_ambiguity_level trace (handle_ambiguities effect true) in
++    let trace = set_ambiguity_level trace (handle_ambiguities effect (may_initial_sites_be_ambiguous trace)) (* UB-75 *) in
+     error, log_info, trace
+   ) else
+     error, profiling_info, trace

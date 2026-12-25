@@ -259,11 +259,13 @@ pub fn stringlist_of_exception(x: &Exn, out: &mut Vec<String>) {
         Exn::SysBreak => p(&["Sys.Break"]),
         Exn::StackEmpty => p(&["Stack.Empty"]),
         Exn::QueueEmpty => p(&["Queue.Empty"]),
-        Exn::StreamError(x) => p(&["Stream.Error", x]),
+        Exn::StreamError(x) => p(&["Stream.Error(", x, ")"]),
         Exn::StreamFailure => p(&["Stream.Failure"]),
         Exn::ArgHelp(x) => p(&["Arg.Help(", x, ")"]),
         Exn::ParseError => p(&["Parsing.Parse_error"]),
-        Exn::ScanFailure(x) => p(&["Scanf.Scan.failure(", x, ")"]),
+        // UB-38 (fixed; dev/oracle/known_diffs/UB-38.patch): the exception's
+        // name, and parentheses around the Stream.Error payload
+        Exn::ScanFailure(x) => p(&["Scanf.Scan_failure(", x, ")"]),
         Exn::LazyUndefined => p(&["Lazy.Undefined"]),
         Exn::UnixError(..) => p(&["UnixLabels.Unix_error"]),
         Exn::Failure(x) => p(&["Failure(", x, ")"]),

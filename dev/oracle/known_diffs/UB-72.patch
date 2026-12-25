@@ -1,0 +1,20 @@
+--- a/core/cflow/propagation_heuristics.ml
++++ b/core/cflow/propagation_heuristics.ml
+@@ -225,7 +225,7 @@
+       | Some x -> error, x
+       | None ->
+         warn parameter error __POS__
+-          ~message:"Compression mode has to been selected"
++          ~message:"Compression mode has not been selected" (* UB-72 *)
+           (Failure "Compression mode has not been selected") Priority.causal
+     in
+     let n_p_id = B.get_npredicate_id blackboard in
+@@ -306,7 +306,7 @@
+                 let error, () =
+                   warn parameter error __POS__
+                     ~message:
+-                      ("An empty wire has been selected" ^ string_of_int n)
++                      (Printf.sprintf "No unresolved event found on wire %i although %i were counted at level %s" p_id n (Priority.string_of_level level)) (* UB-72 *)
+                     (Failure "An empty wire has been selected") ()
+                 in
+                 let () =

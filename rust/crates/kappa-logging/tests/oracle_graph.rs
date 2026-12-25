@@ -6,6 +6,11 @@
 //!
 //! `INFRA_ORACLE_ROUNDS` (default 20) rounds per mode of
 //! `INFRA_ORACLE_OPS` (default 60) ops.
+//!
+//! UB-39 (fixed): a bad line style is "Not a correct linestyle"; strict
+//! against the patched `oracle_infra` of `$KNOWN_DIFFS_PATCHED_BIN`; with
+//! the unpatched oracle the Rust text is mapped back to OCaml's
+//! "Not a correct headkind" before the comparison.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use kappa_ds::json::{esc_bytes, Json};
@@ -16,6 +21,17 @@ use kappa_logging::graph_loggers_sig::{self as gs, Linestyle, Options};
 use kappa_logging::loggers::{self, Encoding};
 use oracle_client::Oracle;
 use serde_json::{json, Value};
+
+/// The `oracle_infra` executable: the patched one of
+/// `$KNOWN_DIFFS_PATCHED_BIN` when its `PATCHES` lists `ub` (fixes of
+/// batch b2: UB-34, UB-38, UB-39; dev/oracle/known_diffs/build_patched.sh),
+/// else the unpatched one; the flag says which
+fn infra_oracle(ub: &str) -> (Oracle, bool) {
+    match oracle_client::patched_oracle_path("oracle_infra", ub) {
+        Some(p) => (Oracle::spawn_path(p).expect("patched oracle_infra"), true),
+        None => (Oracle::spawn_named("oracle_infra").expect("oracle"), false),
+    }
+}
 
 struct Rng(u64);
 impl Rng {
@@ -354,7 +370,7 @@ fn graph_vs_oracle() {
     if oracle_client::skip_requested() {
         return;
     }
-    let mut oracle = Oracle::spawn_named("oracle_infra").expect("oracle");
+    let (mut oracle, patched) = infra_oracle("UB-39");
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let n = env_usize("INFRA_ORACLE_OPS", 60);
     let mut total = 0;
@@ -372,6 +388,11 @@ fn graph_vs_oracle() {
                 let o = oracle.call(&req).unwrap_or_else(|e| panic!("{e}: {req}"));
                 let Json::List(ops) = to_json(&ops_text) else { panic!() };
                 let rr = run_rust(mode, inf, &ops);
+                let rr = if patched {
+                    rr
+                } else {
+                    serde_json::from_str(&rr.to_string().replace("Not a correct linestyle", "Not a correct headkind")).unwrap()
+                };
                 if o != rr {
                     for (i, t) in texts.iter().enumerate() {
                         eprintln!("op {i}: {t}");
@@ -397,4 +418,12 @@ fn graph_vs_oracle() {
 
 fn a_len(o: &Value) -> usize {
     o["buf"].as_str().map_or(0, str::len)
+}
+
+#[test]
+fn ub39_bad_linestyle_message() {
+    let e = graph_json::linestyle_of_json(&Json::String("Wavy".into())).unwrap_err();
+    assert!(e.contains("Not a correct linestyle"), "{e}");
+    let e = graph_json::headkind_of_json(&Json::String("Wavy".into())).unwrap_err();
+    assert!(e.contains("Not a correct headkind"), "{e}");
 }

@@ -1,0 +1,17 @@
+{
+  "ub": "UB-72",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Propagation_heuristics.next_choice warning texts: 'Compression mode has to been selected' and 'An empty wire has been selected<n>' (no separator, n is the non-zero count of unresolved events). Now 'Compression mode has not been selected' and 'No unresolved event found on wire <p_id> although <n> were counted at level <level>'. Error situations only. Rust: kappa-cflow/src/propagation_heuristics.rs next_choice. OCaml: UB-72.patch (line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-72.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_heuristics"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

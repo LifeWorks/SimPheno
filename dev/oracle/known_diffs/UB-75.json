@@ -1,0 +1,18 @@
+{
+  "ub": "UB-75",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Utilities.lift_to_care_about_ambiguities set the ambiguity flag after every stage (handle_ambiguities effect true, and Neutral -> b), so each simplification iteration re-ran the alpha-conversion (an extra '- alpha-conversion' stdout line and Agent_ids_disambiguation profiling events). Now a Neutral stage keeps its input's flag. Stories unchanged. Rust: kappa-cflow/src/utilities.rs lift_to_care_about_ambiguities. OCaml: UB-75.patch (line-neutral: utilities.ml has __POS__ after it); strict against the patched oracle.",
+  "oracle_patch": "UB-75.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_cflow1",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -5,6 +5,12 @@
 //!
 //! `INFRA_ORACLE_ROUNDS` (default 20) rounds of `INFRA_ORACLE_OPS` ops
 //! (default 500).
+//!
+//! Fixed upstream bugs: UB-38 (`Scanf.Scan_failure(x)`, `Stream.Error(x)`
+//! in `stringlist_of_exception`), UB-34 (the "Interrupted" cell of
+//! `close_event` on the profiler). Strict against the patched `oracle_infra`
+//! of `$KNOWN_DIFFS_PATCHED_BIN`; with the unpatched oracle the values and
+//! rounds that show either bug in OCaml's output are skipped (counted).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use kappa_ds::json::{esc_bytes, Json};
@@ -21,6 +27,17 @@ use oracle_client::Oracle;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// The `oracle_infra` executable: the patched one of
+/// `$KNOWN_DIFFS_PATCHED_BIN` when its `PATCHES` lists `ub` (fixes of
+/// batch b2: UB-34, UB-38, UB-39; dev/oracle/known_diffs/build_patched.sh),
+/// else the unpatched one; the flag says which
+fn infra_oracle(ub: &str) -> (Oracle, bool) {
+    match oracle_client::patched_oracle_path("oracle_infra", ub) {
+        Some(p) => (Oracle::spawn_path(p).expect("patched oracle_infra"), true),
+        None => (Oracle::spawn_named("oracle_infra").expect("oracle"), false),
+    }
+}
 
 struct Rng(u64);
 impl Rng {
@@ -207,10 +224,11 @@ fn exn_vs_oracle() {
     if oracle_client::skip_requested() {
         return;
     }
-    let mut oracle = Oracle::spawn_named("oracle_infra").expect("oracle");
+    let (mut oracle, patched) = infra_oracle("UB-38");
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let n = env_usize("INFRA_ORACLE_OPS", 500);
     let mut total = 0;
+    let mut skipped = 0;
     for round in 0..rounds {
         let mut r = Rng(0x1234_5678 + round as u64 * 7919);
         let exns: Vec<Value> = (0..n).map(|_| rand_exn(&mut r, 3)).collect();
@@ -259,6 +277,11 @@ fn exn_vs_oracle() {
             })
             .collect();
         for (i, (a, b)) in o["exns"].as_array().unwrap().iter().zip(rex.iter()).enumerate() {
+            let spec = exns[i].to_string();
+            if !patched && (spec.contains("\"Scan_failure\"") || spec.contains("\"Stream.Error\"")) {
+                skipped += 1; // UB-38 in the unpatched oracle
+                continue;
+            }
             assert_eq!(a, b, "exn {}", exns[i]);
         }
         for (i, (a, b)) in o["jsons"].as_array().unwrap().iter().zip(rjs.iter()).enumerate() {
@@ -266,7 +289,7 @@ fn exn_vs_oracle() {
         }
         total += exns.len() + jsons.len();
     }
-    eprintln!("exn_vs_oracle: {total} values compared");
+    eprintln!("exn_vs_oracle: {total} values compared ({skipped} skipped: KNOWN(UB-38), unpatched oracle)");
 }
 
 /// Parameters as the oracle's `buffer_parameters`: logger (TXT), profiler
@@ -444,21 +467,27 @@ fn errors_vs_oracle() {
     if oracle_client::skip_requested() {
         return;
     }
-    let mut oracle = Oracle::spawn_named("oracle_infra").expect("oracle");
+    let (mut oracle, patched) = infra_oracle("UB-38");
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let n = env_usize("INFRA_ORACLE_OPS", 500);
     let mut total = 0;
+    let mut skipped = 0;
     for round in 0..rounds {
         let mut r = Rng(0xABCD_0001 + round as u64 * 104_729);
         let ops = gen_error_ops(&mut r, n);
         let o = oracle.call(&json!({"cmd": "errors", "ops": ops})).unwrap();
+        let os = o.to_string();
+        if !patched && (os.contains("Scanf.Scan.failure(") || os.contains("Stream.Error")) {
+            skipped += 1; // UB-38 in the unpatched oracle
+            continue;
+        }
         let rr = run_errors_rust(&ops);
         assert_eq!(o["outs"], rr["outs"], "round {round}: outs");
         assert_eq!(o["saves"], rr["saves"], "round {round}: saves");
         assert_eq!(o["bufs"], rr["bufs"], "round {round}: bufs");
         total += ops.len();
     }
-    eprintln!("errors_vs_oracle: {total} ops compared");
+    eprintln!("errors_vs_oracle: {total} ops compared ({skipped} rounds skipped: KNOWN(UB-38), unpatched oracle)");
 }
 
 // ---------------- profiling ----------------
@@ -776,14 +805,19 @@ fn profiling_vs_oracle() {
     if oracle_client::skip_requested() {
         return;
     }
-    let mut oracle = Oracle::spawn_named("oracle_infra").expect("oracle");
+    let (mut oracle, patched) = infra_oracle("UB-34");
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let n = env_usize("INFRA_ORACLE_OPS", 500);
     let mut total = 0;
+    let mut skipped = 0;
     for round in 0..rounds {
         let mut r = Rng(0x5EED_0003 + round as u64 * 15_485_863);
         let ops = gen_prof_ops(&mut r, n);
         let o = mask_value(&oracle.call(&json!({"cmd": "profiling", "ops": ops})).unwrap());
+        if !patched && o["bufs"][0].as_str().is_some_and(|l| l.contains("Interrupted")) {
+            skipped += 1; // UB-34 in the unpatched oracle: the cell on the logger
+            continue;
+        }
         let rr = mask_value(&run_prof_rust(&ops));
         for k in ["outs", "saves", "phases", "errors", "bufs"] {
             if o[k] != rr[k] {
@@ -795,5 +829,31 @@ fn profiling_vs_oracle() {
         }
         total += ops.len();
     }
-    eprintln!("profiling_vs_oracle: {total} ops compared");
+    eprintln!("profiling_vs_oracle: {total} ops compared ({skipped} rounds skipped: KNOWN(UB-34), unpatched oracle)");
+}
+
+#[test]
+fn ub38_exception_names() {
+    let mut sl = Vec::new();
+    ewp::stringlist_of_exception(&Exn::ScanFailure("bad input".into()), &mut sl);
+    assert_eq!(sl, ["Scanf.Scan_failure(", "bad input", ")"]);
+    let mut sl = Vec::new();
+    ewp::stringlist_of_exception(&Exn::StreamError("x".into()), &mut sl);
+    assert_eq!(sl, ["Stream.Error(", "x", ")"]);
+}
+
+#[test]
+fn ub34_interrupted_cell_on_the_profiler() {
+    let bp = buffer_parameters();
+    let p = &bp.p;
+    let error = ex::empty_exceptions_caught_and_uncaught();
+    let log = sp::init_log_info();
+    let (error, log) = sp::add_event(p, error, sp::StepKind::GraphConversion, None, log);
+    let (error, log) = sp::add_event(p, error, sp::StepKind::BuildConfiguration, None, log);
+    let (_, log) = sp::close_event(p, error, sp::StepKind::GraphConversion, None, log);
+    assert_eq!(log.next_depth(), sp::init_log_info().next_depth());
+    let bufs = finish_buffers(&bp.bufs);
+    assert_eq!(bufs[0], json!(""), "main logger");
+    let prof = bufs[1].as_str().unwrap();
+    assert!(prof.contains("<TD>Interrupted</TD><TD>Build configuration</TD>"), "{prof}");
 }

@@ -1,0 +1,18 @@
+{
+  "ub": "UB-34",
+  "status": "fixed",
+  "commit": "",
+  "summary": "StoryProfiling.close_event printed the 'Interrupted' cell of an interrupted inner task on the main logger (stdout) instead of the profiler (profiling.html), shifting that row one column left. Now on the profiler. Rust: kappa-params/src/story_profiling.rs close_event. OCaml: UB-34.patch (line-neutral); strict against the patched oracle (KaStor/KaSim stories; the Layer-2 oracle_infra profiling ops, which build_patched.sh now builds).",
+  "oracle_patch": "UB-34.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_infra",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

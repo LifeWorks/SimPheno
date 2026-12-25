@@ -1,0 +1,11 @@
+--- a/core/profiling/storyProfiling.ml
++++ b/core/profiling/storyProfiling.ml
+@@ -409,7 +409,7 @@
+           in
+           let () =
+             Loggers.print_cell
+-              (Remanent_parameters.get_logger parameter)
++              (Remanent_parameters.get_profiler parameter) (* UB-34 *)
+               "Interrupted"
+           in
+           let () = print_task parameter terminated_task in

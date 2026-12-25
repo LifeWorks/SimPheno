@@ -7,7 +7,8 @@
 //!   readers (`JsonUtil.to_list`/`to_assoc`) read the last element first,
 //!   tuples are read right to left (`edges` before `nodes`, `directives`
 //!   before the ids), so the first error raised is OCaml's;
-//! - `linestyle_of_json` reports "Not a correct headkind" (sic);
+//! - `linestyle_of_json` reports "Not a correct linestyle" (fixed upstream
+//!   bug UB-39: OCaml said "headkind");
 //! - `Position` locations are `Loc.yojson_of_annoted JsonUtil.of_unit`
 //!   without file table (`{"val":null,"loc":...}`, `{"val":null}` for a
 //!   dummy location).
@@ -131,7 +132,7 @@ pub fn linestyle_of_json(x: &Json) -> JResult<Linestyle> {
         Some("Plain") => Ok(Linestyle::Plain),
         Some("Dotted") => Ok(Linestyle::Dotted),
         Some("Dashed") => Ok(Linestyle::Dashed),
-        _ => Err(type_error("Not a correct headkind", x)),
+        _ => Err(type_error("Not a correct linestyle", x)),
     }
 }
 

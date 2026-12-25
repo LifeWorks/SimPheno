@@ -23,10 +23,11 @@
 //!   the callback may stop the fold (`Stop::Stop`) or raise `Sys.Break`
 //!   (`Err(Exn::SysBreak)`), which interrupts the fold keeping the
 //!   accumulator from before that call. Other exceptions propagate.
-//! - The "Transitive closure (%i nodes, %i edges)" statistics are guarded
-//!   by `config.max_index > 300` (always false with the three configs,
-//!   as in OCaml); the progress bar needs more than 300 nodes and
-//!   `do_tick`.
+//! - Fixed upstream bug UB-66: OCaml's "Transitive closure (%i nodes, %i
+//!   edges)" statistics print was dead code (guarded by `config.max_index
+//!   > 300`, always false); it is deleted with the config field
+//!   `stat_trans_closure_for_big_graphs` (no output change). The progress
+//!   bar needs more than `config.max_index` (300) nodes and `do_tick`.
 //! - `closure_check` prints its timings (`NEW: %f OLD: %f`) and the
 //!   differences on the `stderr` channel (`Printf.fprintf stderr`).
 
@@ -36,7 +37,6 @@ use kappa_ds::set::Set;
 use kappa_grammar::configuration::Configuration;
 use kappa_logging::channel::{sys_time, OutChannel};
 use kappa_logging::exn::Exn;
-use kappa_logging::lfprintf;
 use kappa_logging::loggers::{self, Logger};
 use kappa_params::exception_without_parameter::Errors;
 use kappa_params::plist::PList;
@@ -73,7 +73,7 @@ pub struct Config {
     pub do_tick: bool,
     pub keep_all_nodes: bool,
     pub cut_transitive_path: bool,
-    pub stat_trans_closure_for_big_graphs: bool,
+    /// the graph size above which the progress bar is shown
     pub max_index: i64,
     pub algo: AlgoType,
 }
@@ -83,7 +83,6 @@ pub const CONFIG_BIG_GRAPH_WITH_PROGRESS_BAR: Config = Config {
     do_tick: true,
     keep_all_nodes: false,
     cut_transitive_path: true,
-    stat_trans_closure_for_big_graphs: true,
     max_index: 300,
     algo: AlgoType::BottomUp,
 };
@@ -97,7 +96,6 @@ pub const CONFIG_SMALL_GRAPH: Config = Config {
     do_tick: false,
     keep_all_nodes: true,
     cut_transitive_path: false,
-    stat_trans_closure_for_big_graphs: true,
     algo: AlgoType::BottomUp,
     max_index: 300,
 };
@@ -365,8 +363,8 @@ fn max_index_of(prec: &Map<i64, Set<i64>>) -> i64 {
 type Ticker<'a> = (Box<dyn Fn(ProgressBar) -> Result<ProgressBar, Exn> + 'a>, ProgressBar, Box<dyn Fn() + 'a>);
 
 /// the `do_tick, tick, close_tick` triple of the closures
-fn ticker<'a>(parameter: &'a Parameters, err_logger: &'a Logger, max_index: i64, do_tick: bool) -> Result<Ticker<'a>, Exn> {
-    if max_index > 300 && do_tick {
+fn ticker<'a>(parameter: &'a Parameters, err_logger: &'a Logger, max_index: i64, config: &Config) -> Result<Ticker<'a>, Exn> {
+    if max_index > config.max_index && config.do_tick {
         let conf = Configuration::default();
         let spb = |b: ProgressBar| save_progress_bar(parameter, b);
         let tick = tick_stories(err_logger, &conf, &spb, (false, 0, 0, max_index))?;
@@ -406,13 +404,7 @@ pub fn closure_bottom_up_with_fold<H, A: Clone, B>(
     let keep_all = config.keep_all_nodes;
     let is_obs = |i: i64| keep_all || is_obs(i);
     let max_index = max_index_of(prec);
-    if config.stat_trans_closure_for_big_graphs && config.max_index > 300 {
-        let n_edges = prec.fold(0i64, &mut |_, s, n| s.fold(|_, n| n + 1, n));
-        loggers::print_newline(err_logger);
-        lfprintf!(err_logger, "\t\tTransitive closure (%i nodes, %i edges)", max_index, n_edges);
-        loggers::print_newline(err_logger);
-    }
-    let (do_tick, tick, close_tick) = ticker(parameter, err_logger, max_index, config.do_tick)?;
+    let (do_tick, tick, close_tick) = ticker(parameter, err_logger, max_index, config)?;
     let size = usize::try_from(max_index + 1).map_err(|_| oob())?;
     let mut s_pred_star: Vec<PList<i64>> = vec![PList::new(); size];
     // max_succ and is_last_succ_of
@@ -614,7 +606,7 @@ fn closure_top_down_lists<H>(
     let size = usize::try_from(max_index + 1).map_err(|_| oob())?;
     // stored reversed (OCaml prepends): flipped at the end
     let mut s_pred_star: Vec<Vec<i64>> = vec![Vec::new(); size];
-    let (do_tick, mut tick, close_tick) = ticker(parameter, err_logger, max_index, config.do_tick)?;
+    let (do_tick, mut tick, close_tick) = ticker(parameter, err_logger, max_index, config)?;
     let mut tainting: Vec<Vec<Set<i64>>> = vec![Vec::new(); size];
     for (i, s_pred) in prec_l {
         let iu = idx(i, size)?;

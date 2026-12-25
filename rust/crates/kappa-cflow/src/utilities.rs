@@ -18,8 +18,11 @@
 //! - `transform_trace_gen` compares `trace == trace'` physically: `trace'`
 //!   is a fresh record, so the result is always the new pretrace with the
 //!   input's ambiguity flag (and no compressed trace).
-//! - `lift_to_care_about_ambiguities` always ends with the ambiguity flag
-//!   set (`handle_ambiguities effect true` is `true` for both kinds).
+//! - `lift_to_care_about_ambiguities` ends with the ambiguity flag set
+//!   after a `May_add_ambiguities` stage and keeps the stage's input flag
+//!   after a `Neutral` one: fixed upstream bug UB-75 (OCaml used
+//!   `handle_ambiguities effect true`, i.e. always set, so every iteration
+//!   re-ran the alpha-conversion).
 //! - The folds count the "failed" calls with `inc_fails a a'`, a physical
 //!   comparison of the accumulators: the callbacks return a flag saying
 //!   whether they returned their input unchanged (OCaml's `a == a'`).
@@ -392,7 +395,10 @@ pub fn lift_to_care_about_ambiguities(
         error,
         trace,
     )?;
-    let trace = set_ambiguity_level(trace, handle_ambiguities(stage.effect, true));
+    // UB-75 (fixed; dev/oracle/known_diffs/UB-75.patch): `trace` carries the
+    // stage's input flag (`transform_trace_gen`); a Neutral stage keeps it
+    let b = may_initial_sites_be_ambiguous(&trace);
+    let trace = set_ambiguity_level(trace, handle_ambiguities(stage.effect, b));
     Ok((error, log_info, trace))
 }
 

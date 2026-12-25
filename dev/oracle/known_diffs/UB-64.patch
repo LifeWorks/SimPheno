@@ -1,0 +1,11 @@
+--- a/core/cflow/dag.ml
++++ b/core/cflow/dag.ml
+@@ -290,7 +290,7 @@
+       handler log_info error ids grid
+   in
+   match Mods.IntMap.max_key config.Causal.prec_1 with
+-  | None -> error, log_info, dummy_graph
++  | None -> let error, log_info = StoryProfiling.StoryStats.close_event (S.PH.B.PB.CI.Po.K.H.get_kasa_parameters parameter) error StoryProfiling.Graph_conversion None log_info in error, log_info, dummy_graph (* UB-64 *)
+   | Some size ->
+     let succ_size = succ size in
+     let labels = A.make succ_size (FICTITIOUS, "") in

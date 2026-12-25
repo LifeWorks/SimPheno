@@ -1,0 +1,19 @@
+{
+  "ub": "UB-68",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kappa_instantiation.convert_init raised Failure 'Problematic initial event' on any Init step with a creation and a Bind or Remove (the partition predicate met the whole soup). Now a Bind goes with the agents of both its sites and a Remove with its agent: an action goes with the first created agent it is about; an agent with a Bind/Bind_to/Remove is not standalone; actions on no created agent stay in the trailing Init. KaSim writes bonds of initial events as Bind_to pairs, so only traces of other producers were affected. Rust: kappa-cflow/src/kappa_instantiation.rs convert_init. OCaml: UB-68.patch (line-neutral: asserts at lines 520/556 follow); strict against the patched oracle.",
+  "oracle_patch": "UB-68.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_cflow1",
+      "oracle_kastor",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}
