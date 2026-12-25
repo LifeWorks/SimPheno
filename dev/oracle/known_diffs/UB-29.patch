@@ -1,0 +1,36 @@
+--- a/core/cli/kappa_files.ml
++++ b/core/cli/kappa_files.ml
+@@ -36,12 +36,12 @@
+   open_out x
+ 
+ let rec aux_open_out_fresh base v ext =
+-  try
++  let name = base ^ "~" ^ string_of_int v ^ ext in try
+     open_out_gen
+       [ Open_wronly; Open_creat; Open_excl; Open_text ]
+       0o666
+-      (base ^ "~" ^ string_of_int v ^ ext)
+-  with Sys_error _ -> aux_open_out_fresh base (succ v) ext
++      name (* UB-29: retry only when the file exists *)
++  with Sys_error _ as e -> if Sys.file_exists name then aux_open_out_fresh base (succ v) ext else raise e
+ 
+ let open_out_fresh name concat_list facultative ext =
+   let name = path name in
+@@ -56,7 +56,7 @@
+   in
+   let flags = [ Open_wronly; Open_creat; over_flag; Open_text ] in
+   try open_out_gen flags 0o666 (base ^ ext)
+-  with Sys_error _ ->
++  with Sys_error _ as e -> if not (Sys.file_exists (base ^ ext)) then raise e; (* UB-29 *)
+     let base' =
+       if facultative <> "" then
+         base ^ "_" ^ facultative
+@@ -64,7 +64,7 @@
+         base
+     in
+     (try open_out_gen flags 0o666 (base' ^ ext)
+-     with Sys_error _ -> aux_open_out_fresh base' 0 ext)
++     with Sys_error _ as e -> if Sys.file_exists (base' ^ ext) then aux_open_out_fresh base' 0 ext else raise e)
+ 
+ let set name ext_opt =
+   if !name <> "" then (

@@ -1,0 +1,18 @@
+{
+  "ub": "UB-27",
+  "status": "fixed",
+  "commit": "",
+  "summary": "State_interpreter.perturbate_until_first_backtrack: when the next alarm lies past the -u time limit and before the next event, Counter.one_time_advance moved the clock to the alarm and failed, the stop flag was returned into an unconditional recursive call that found the same alarm first (dti = 0) and failed again: an infinite loop without output. The failure branch now returns at once (stop); the run ends as at the regular 'next event past the limit' (same plot lines as the run without the alarm). Rust: kappa-sim/src/state_interpreter.rs (return Ok((true, dt2, false))). The entry's second change (drop a non-finite stopping time) is not needed: that branch is unreachable. OCaml: UB-27.patch (line-neutral: an extra 'again' flag in the tuple, so the Assertion-failed lines later in state_interpreter.ml do not move); compared strictly against the patched oracle (fuzz_regressions case 07, kafuzz 'OCaml and Rust hang: -u time and an alarm (UB-27)' skips become comparisons).",
+  "oracle_patch": "UB-27.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

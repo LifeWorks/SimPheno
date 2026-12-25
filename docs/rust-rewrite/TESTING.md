@@ -41,8 +41,9 @@ Three switches control this:
 The details are in [KNOWN_DIFFS.md](KNOWN_DIFFS.md).
 
 **Current patched oracle** (2026-12-24):
-`/data/fengs/kappa-hpc/runs/11/patched-ub14/bin`. Its `PATCHES` file lists
-UB-142, UB-148, UB-18, UB-1, UB-61, UB-3, UB-7, UB-11, UB-15 and UB-14. UB-8, UB-9,
+`/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`. Its `PATCHES` file lists
+UB-142, UB-148, UB-18, UB-1, UB-61, UB-3, UB-7, UB-11, UB-15, UB-14, UB-23,
+UB-27, UB-28 and UB-29. UB-8, UB-9,
 UB-62, UB-4, UB-5, UB-6 and UB-12 are part of these patches.
 
 **Current lockstep reference**:
@@ -55,7 +56,7 @@ Both paths change whenever a new fix is added (section 5).
 
 Each change is tested by one gate run of three parts. Since 2026-12-22 the
 parts are split into PBS jobs of under an hour each. The template is
-`/data/fengs/kappa-hpc/runs/11/ub14/{build,tests,rest}.sh`. To make the
+`/data/fengs/kappa-hpc/runs/11/ub29/{build,tests,rest}.sh`. To make the
 gate for a new change, copy the three scripts to a new run directory.
 Then change `V=` (the output directory), `KNOWN_DIFFS_PATCHED_BIN`, and
 the lockstep reference.
@@ -146,13 +147,6 @@ patched reference, as `rest.sh` does.
 Random-model fuzzing is run separately, in jobs of one hour or more:
 `dev/fuzz/kafuzz.py run|kasa|kade --out DIR --budget SECONDS --jobs N --seed0 N`,
 or `dev/fuzz/nightly.sh` ([FUZZ.md](FUZZ.md)).
-
-### Known flake
-
-`kasim/tests/fuzz_regressions.rs` case 08 is the UB-29 hang case, with a
-3 s timeout. It can fail on a loaded node: OCaml makes less progress than
-Rust within the timeout. When it is rerun alone, it passes. Making it
-independent of load is still a TODO.
 
 ## 3. Running the gates on the PBS cluster
 

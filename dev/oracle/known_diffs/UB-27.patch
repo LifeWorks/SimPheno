@@ -1,0 +1,34 @@
+--- a/core/simulation/state_interpreter.ml
++++ b/core/simulation/state_interpreter.ml
+@@ -484,11 +484,11 @@
+     if Nbr.is_smaller ti (Nbr.F (Counter.current_time counter +. dt)) then (
+       let pert = Model.get_perturbation env pe in
+       if not pert.Primitives.needs_backtrack then (
+-        let stop', graph', state', dt' =
++        let stop', graph', state', dt', again =
+           match
+             Nbr.to_float (Nbr.sub ti (Nbr.F (Counter.current_time counter)))
+           with
+-          | None -> false, graph, state, dt
++          | None -> false, graph, state, dt, true
+           | Some dti ->
+             let dt' = dt -. dti in
+             (*set time for perturbate *)
+@@ -511,13 +511,13 @@
+               (* Argument to reset only pe and not all perts is "if
+                  you're not backtracking, nothing depends upon
+                  you"... We'd better get sure of that :-) *)
+-              stop', graph', state', dt'
++              stop', graph', state', dt', true
+             ) else
+-              true, graph, state, dt'
++              true, graph, state, dt', false (* UB-27: stop, do not retry *)
+         in
+ 
+-        perturbate_until_first_backtrack ~debug_mode env counter ~outputs
+-          (stop', graph', state', dt')
++        if again then perturbate_until_first_backtrack ~debug_mode env counter ~outputs
++          (stop', graph', state', dt') else stop', graph', state', dt', false
+         (* if some perturbation needs backtrack, return the perturbation *)
+       ) else
+         stop, graph, state, dt, true

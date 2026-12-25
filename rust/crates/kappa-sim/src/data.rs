@@ -181,8 +181,8 @@ impl CounterWarning {
 pub type Outputs<'a> = dyn FnMut(Data) + 'a;
 
 thread_local! {
-    /// An exception escaping `Outputs.go` (a file that cannot be opened,
-    /// `assert false` in `Outputs.plot_now`), set by the output callback.
+    /// An exception escaping `Outputs.go` (e.g. the `Sys_error` of a file
+    /// that cannot be opened), set by the output callback.
     static OUTPUT_ERROR: RefCell<Option<KappaError>> = const { RefCell::new(None) };
 }
 

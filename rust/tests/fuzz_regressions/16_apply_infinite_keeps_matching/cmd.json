@@ -1,0 +1,1 @@
+{"args": ["-mode", "batch", "-seed", "1", "-u", "event", "-l", "10", "-syntax", "4"], "patched_oracle": "UB-28", "note": "UB-28: $APPLY inf A(), . -> A(), B() (LHS kept, an agent created) never runs out of matches either: the same error, raised in an alarm (the later $PRINT is not run). Needs KNOWN_DIFFS_PATCHED_BIN with UB-28."}

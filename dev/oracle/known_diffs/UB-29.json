@@ -1,0 +1,19 @@
+{
+  "ub": "UB-29",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kappa_files.open_out_fresh / aux_open_out_fresh fell back on the next name (f_E.ka, f_E~0.ka, f_E~1.ka, ...) on any Sys_error, so when the open failed for another reason than an existing file (no file descriptor left, no write permission) the search never ended. A failed open now tries the next name only when the file exists (Sys.file_exists, i.e. stat), else re-raises the Sys_error (KaSim: e.g. 'Sys_error(\"out/f_26.ka: Too many open files\")', exit 3; KaStor: 'Fatal error: exception Sys_error(...)', exit 2). With -overwrite an existing unwritable file still falls through to the ~N names (terminates). Callers: $SNAPSHOT and deadlock snapshots, inputs.ka, story files (with_cflow_file: KaSim/KaStor). Rust: kasim/src/kappa_files.rs, kappa-params/src/kappa_files.rs (open_out_fresh -> Result, with_cflow_file propagates). The eventfd that kasim/src/main.rs holds (OCaml's Lwt_unix one) stays: it keeps the descriptor count, hence the failing event, equal. OCaml: UB-29.patch (core/cli/kappa_files.ml, line-neutral); compared strictly against the patched oracle (fuzz_regressions case 08, now deterministic: both exit at the same event; kafuzz 'no file descriptor left (UB-29)' skips become comparisons).",
+  "oracle_patch": "UB-29.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaStor",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

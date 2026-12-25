@@ -1,0 +1,15 @@
+{
+  "ub": "UB-23",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Outputs.plot_now died on `assert false` (outputs.ml line 156, exit 3) when $PLOTENTRY ran in a model without observables (no plot is opened, plotDescr = None), so the rest of the intervention ($PRINTF, $DIN, ...) and the run were lost. plot_now now ignores None (no data file, nothing printed); the interpreter is unchanged, so the API (Kappa_facade keeps a time-only plot line in memory) and the agents do not move. Rust: kasim/src/outputs.rs Outputs::plot_now returns Ok(()). OCaml: UB-23.patch (one line in core/cli/outputs.ml, line-neutral); compared strictly against the patched oracle $KNOWN_DIFFS_PATCHED_BIN (fuzz_regressions cases 01-03 and 14, kafuzz KaSim mode, messages_fuzz, integration).",
+  "oracle_patch": "UB-23.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

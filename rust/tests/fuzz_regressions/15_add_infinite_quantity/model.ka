@@ -1,0 +1,3 @@
+%agent: C()
+%init: 1 C()
+%mod: [E] = 0 do $ADD (19 / 0.0) C();

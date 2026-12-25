@@ -140,6 +140,10 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-11, UB-12 | KaSim, KaDE and agents (compiler) | Counter values, tests or maxima below the counter minimum crashed (`Stack overflow`, or an internal error). Models without `%agent` lines now take the smallest counter value as the minimum, so KaSim's own snapshots of counter models compile and run; the other cases are located errors. |
 | UB-14 | KaStor (and KaSim stories) | The trace of a model with a unary-rate radius (`@ k {k_un : r}`) could not be read (`Invalid_argument "index out of bounds"`), so KaStor crashed instead of printing stories. It now reads it. |
 | UB-15 | KaSim, KaDE and agents (compiler) | A rule or pattern such as `A(x[_]), B(y[s.C])`, where `A.x` can bind several agent types, stopped with an internal error ("Link N is problematic"); the same rule with the agents swapped compiled. It now compiles. |
+| UB-23 | KaSim | `$PLOTENTRY` in a model without observables died on `assert false` (exit 3) and the rest of the intervention was lost. It now does nothing. |
+| UB-27 | KaSim and agents | With `-u time -l L`, an alarm past `L` reached before the next event made the run loop forever. The run now stops at the limit, with the same output as without the alarm. |
+| UB-28 | KaSim and agents | `$ADD`, `$DEL` or `$APPLY` of an infinite quantity (or a float of at least 2^53) never ended when every application leaves a match (`$ADD inf A()` ran out of memory). It is now the error "Cannot apply an intervention an infinite number of times", unless the rule removes more agents than it creates (`$DEL inf` still works). |
+| UB-29 | KaSim and KaStor | A snapshot, `inputs.ka` or story file that could not be opened for another reason than an existing file (no file descriptor left, no write permission) made the search for a fresh name loop forever. It is now a `Sys_error`. |
 | UB-142 | KaDE | `Alg_expr_extra.simplify` rewrote four expression shapes wrongly, for example `6*'k'/3` printed as `0`. ODE files of every backend change on such expressions. |
 | UB-148 | KaDE | DOTNET observable groups lost a division by an integer constant. |
 
@@ -269,7 +273,7 @@ silently. Set `KAPPA_SKIP_ORACLE=1` to skip them, or `KAPPA_ORACLE` to
 point at `kappa_oracle.exe`. Some tests compare with OCaml binaries
 patched for the fixed upstream bugs. They take them from
 `KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md; the gates currently use
-`/data/fengs/kappa-hpc/runs/11/patched-ub14/bin`, see TESTING.md).
+`/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`, see TESTING.md).
 
 ### Comparison scripts
 

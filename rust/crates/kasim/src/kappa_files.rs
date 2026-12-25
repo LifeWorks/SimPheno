@@ -218,20 +218,27 @@ impl KappaFiles {
             base.push('_');
             base.push_str(c);
         }
-        if let Ok(f) = open_gen(&format!("{base}{ext}"), self.overwrite) {
+        // a failed open falls back on the next name only when the file
+        // exists; any other error (no file descriptor left, no write
+        // permission, ...) is raised (OCaml retried forever: UB-29)
+        let try_open = |name: &str, truncate: bool| -> Result<Option<File>, FileError> {
+            match open_gen(name, truncate) {
+                Ok(f) => Ok(Some(f)),
+                Err(_) if ocaml_compat::ostr::path(name).exists() => Ok(None),
+                Err(e) => Err(FileError::Sys(sys_error(name, &e))),
+            }
+        };
+        if let Some(f) = try_open(&format!("{base}{ext}"), self.overwrite)? {
             return Ok(f);
         }
         let base2 = if facultative.is_empty() { base } else { format!("{base}_{facultative}") };
-        if let Ok(f) = open_gen(&format!("{base2}{ext}"), self.overwrite) {
+        if let Some(f) = try_open(&format!("{base2}{ext}"), self.overwrite)? {
             return Ok(f);
         }
-        // `aux_open_out_fresh`: retries on *any* `Sys_error`, so when the
-        // error is not "file exists" (no file descriptor left, no write
-        // permission, ...) it never ends, as in OCaml (UB-29). `v` is an
-        // OCaml int (63 bits, wraps).
+        // `aux_open_out_fresh`; `v` is an OCaml int (63 bits, wraps)
         let mut v: i64 = 0;
         loop {
-            if let Ok(f) = open_gen(&format!("{base2}~{v}{ext}"), false) {
+            if let Some(f) = try_open(&format!("{base2}~{v}{ext}"), false)? {
                 return Ok(f);
             }
             v = ocaml_compat::int63::add(v, 1);

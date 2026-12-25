@@ -27,6 +27,7 @@ use kappa_terms::alg_expr::{has_progress_dep, BoolExpr};
 use kappa_terms::instantiation::Action;
 use kappa_terms::model::Model;
 use kappa_terms::pattern::DepSet;
+use kappa_terms::primitives::transformation::Transformation;
 use kappa_terms::primitives::{DinKind, ElementaryRule, Modification, PAlgExpr, PBoolExpr, PPrintExpr, PrintExpr};
 use ocaml_compat::format::Formatter;
 use ocaml_compat::random::State as RandomState;
@@ -237,9 +238,18 @@ impl<'m> Sim<'m> {
         let env = self.env;
         let dm = self.debug_mode;
         match m {
-            Modification::IterRule((v, _), r) => {
+            Modification::IterRule((v, vloc), r) => {
                 let ek = EventKind::Pert(modification_text(env, dm, m)?);
                 let mut n = self.graph.value_alg(&self.counter, v)?;
+                // an infinite (or >= 2^53: `n - 1 = n`) number of applications
+                // ends only if each application removes more agents than it
+                // creates (`$DEL inf`); OCaml looped until out of memory (UB-28)
+                if let Nbr::F(x) = n {
+                    let nb_agents = |l: &[Transformation<_>]| l.iter().filter(|t| matches!(t, Transformation::Agent(_))).count();
+                    if x >= 9007199254740992. && nb_agents(&r.removed) <= nb_agents(&r.inserted) {
+                        return Err(KappaError::malformed("Cannot apply an intervention an infinite number of times", vloc));
+                    }
+                }
                 while n.is_strictly_positive() {
                     if !self.graph.force_rule(dm, outputs, env, &mut self.counter, None, &ek, r)? {
                         break;
@@ -572,8 +582,8 @@ impl<'m> Sim<'m> {
             }
             let tail: Vec<(Nbr, usize)> = self.state.stopping_times[1..].to_vec();
             match ti.sub(Nbr::F(self.counter.current_time())).map_err(nbr_error)?.to_float() {
-                // as OCaml (which then loops forever; unreachable: a non-finite `ti`
-                // is never smaller than `t + dt`)
+                // as OCaml (unreachable: a non-finite `ti` is never smaller
+                // than `t + dt`)
                 None => stop = false,
                 Some(dti) => {
                     let dt2 = dt - dti;
@@ -594,8 +604,9 @@ impl<'m> Sim<'m> {
                         stop = s2;
                         dt = dt2;
                     } else {
-                        stop = true;
-                        dt = dt2;
+                        // the alarm lies past the time limit: stop here
+                        // (OCaml retried the same alarm forever: UB-27)
+                        return Ok((true, dt2, false));
                     }
                 }
             }

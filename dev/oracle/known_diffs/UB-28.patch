@@ -1,0 +1,26 @@
+--- a/core/simulation/state_interpreter.ml
++++ b/core/simulation/state_interpreter.ml
+@@ -96,19 +96,19 @@
+     Kappa_printer.print_expr_val (Rule_interpreter.value_alg counter graph)
+   in
+   match modification with
+-  | Primitives.ITER_RULE ((v, _), r) ->
++  | Primitives.ITER_RULE ((v, vloc), r) ->
+     let text =
+       Format.asprintf "@[<h>%a@]"
+         (Kappa_printer.modification ~noCounters:debug_mode ~env)
+         modification
+     in
+-    let graph' =
++    let n = Rule_interpreter.value_alg counter graph v in let nb_agents l = List.length (List.filter (function Primitives.Transformation.Agent _ -> true | Primitives.Transformation.(Freed _ | Linked _ | NegativeWhatEver _ | PositiveInternalized _ | NegativeInternalized _) -> false) l) in (* UB-28 *)
++    let () = match n with Nbr.F x when x >= 9007199254740992. && nb_agents r.Primitives.removed <= nb_agents r.Primitives.inserted -> raise (ExceptionDefn.Malformed_Decl ("Cannot apply an intervention an infinite number of times", vloc)) | Nbr.F _ | Nbr.I _ | Nbr.I64 _ -> () in let graph' =
+       Nbr.maybe_iteri
+         (fun _ g ->
+           Rule_interpreter.force_rule ~debug_mode ~outputs env counter g
+             (Trace.PERT text) r)
+-        graph
+-        (Rule_interpreter.value_alg counter graph v)
++        graph n
+     in
+     let graph'', extra' =
+       Rule_interpreter.update_outdated_activities ~debug_mode

@@ -21,8 +21,7 @@ Remaining wrap-up items:
   - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
     `integration_compare.sh`;
   - make `interactive_compare.sh` use the patched KaStor;
-  - cross-check the UB-61 fix against `ListTable`;
-  - make `fuzz_regressions` case 08 independent of node load.
+  - cross-check the UB-61 fix against `ListTable`.
 - **Upstream `.ref` files:** three integration tests no longer match their
   `.ref` files after UB-1 (`simulation/{distance_unary_a_bn_c,
   mixture_and_intervention,overlapping_unaries}`). They are deliberately

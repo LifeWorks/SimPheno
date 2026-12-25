@@ -10,8 +10,9 @@
 //! * `set_dir` prints `'d' is not a directory` on `err_formatter` (`@.`)
 //!   and exits 1 when `d` exists and is not a directory.
 //! * `open_out_fresh` tries `base^ext`, then `base_facultative^ext`, then
-//!   `base~0^ext`, `base~1^ext`, ... retrying on *any* `Sys_error`
-//!   (never ends when the error is not "file exists", UB-29).
+//!   `base~0^ext`, `base~1^ext`, ..., trying the next name only when the
+//!   open fails on an existing file; any other `Sys_error` is raised
+//!   (OCaml retried on any `Sys_error` and never ended: UB-29).
 //! * `with_cflow_file`: if the printer fails, the channel is left open
 //!   (flushed at exit) and the formatter's pending output is lost, as when
 //!   the OCaml exception escapes.
@@ -104,19 +105,30 @@ pub fn open_out(f: &str) -> Result<OutChannel, Exn> {
     OutChannel::open_out(&x)
 }
 
-fn aux_open_out_fresh(base: &str, ext: &str) -> OutChannel {
+/// `open_out_gen flags 0o666 name`, `Ok(None)` when it fails on an
+/// existing file (the caller tries the next name); any other error is
+/// raised (OCaml retried forever on any `Sys_error`: UB-29)
+fn open_fresh_gen(flags: OpenFlags, name: &str) -> Result<Option<OutChannel>, Exn> {
+    match OutChannel::open_out_gen(flags, 0o666, name) {
+        Ok(c) => Ok(Some(c)),
+        Err(_) if ocaml_compat::ostr::path(name).exists() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn aux_open_out_fresh(base: &str, ext: &str) -> Result<OutChannel, Exn> {
     let flags = OpenFlags { creat: true, excl: true, ..Default::default() };
     let mut v: i64 = 0;
     loop {
-        if let Ok(c) = OutChannel::open_out_gen(flags, 0o666, &format!("{base}~{v}{ext}")) {
-            return c;
+        if let Some(c) = open_fresh_gen(flags, &format!("{base}~{v}{ext}"))? {
+            return Ok(c);
         }
         v = ocaml_compat::int63::add(v, 1);
     }
 }
 
 /// `open_out_fresh name concat_list facultative ext`
-pub fn open_out_fresh(name: &str, concat_list: &[String], facultative: &str, ext: &str) -> OutChannel {
+pub fn open_out_fresh(name: &str, concat_list: &[String], facultative: &str, ext: &str) -> Result<OutChannel, Exn> {
     let name = path(name);
     mk_dir_r(&dirname(&name));
     let mut base = chop_suffix_or_extension(&name, ext);
@@ -126,12 +138,12 @@ pub fn open_out_fresh(name: &str, concat_list: &[String], facultative: &str, ext
     }
     let over = STATE.with(|s| s.borrow().overwrite_permission);
     let flags = OpenFlags { creat: true, trunc: over, excl: !over, ..Default::default() };
-    if let Ok(c) = OutChannel::open_out_gen(flags, 0o666, &format!("{base}{ext}")) {
-        return c;
+    if let Some(c) = open_fresh_gen(flags, &format!("{base}{ext}"))? {
+        return Ok(c);
     }
     let base2 = if facultative.is_empty() { base } else { format!("{base}_{facultative}") };
-    if let Ok(c) = OutChannel::open_out_gen(flags, 0o666, &format!("{base2}{ext}")) {
-        return c;
+    if let Some(c) = open_fresh_gen(flags, &format!("{base2}{ext}"))? {
+        return Ok(c);
     }
     aux_open_out_fresh(&base2, ext)
 }
@@ -191,10 +203,11 @@ pub fn wrap_formatter<E>(f: impl FnOnce(&Fmt) -> Result<(), E>, desc: &OutChanne
 
 /// `with_cflow_file l e f`: open a fresh story file (`!cflowFileName`
 /// with `_l1_l2...` appended, extension `e`), print with `f` on a new
-/// formatter, flush, close. On an error of `f` the channel stays open.
-pub fn with_cflow_file<E>(l: &[String], e: &str, f: impl FnOnce(&Fmt) -> Result<(), E>) -> Result<(), E> {
+/// formatter, flush, close. On an error of `f` the channel stays open;
+/// the `Sys_error` of the open is raised (UB-29).
+pub fn with_cflow_file<E: From<Exn>>(l: &[String], e: &str, f: impl FnOnce(&Fmt) -> Result<(), E>) -> Result<(), E> {
     let name = get_cflow();
-    let desc = open_out_fresh(&name, l, "", e);
+    let desc = open_out_fresh(&name, l, "", e)?;
     wrap_formatter(f, &desc)?;
     desc.close_out();
     Ok(())

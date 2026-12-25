@@ -245,11 +245,10 @@ impl Outputs {
             self.plot = Some(p);
         }
         match &mut self.plot {
-            // OCaml: `assert false`, reached by `$PLOTENTRY` when the model
-            // has no observable (no plot is opened): UB-23
-            None | Some(Plot::StandBy(..)) => Err(FileError::Exn(
-                "File \"core/cli/outputs.ml\", line 156, characters 12-18: Assertion failed".into(),
-            )),
+            // `$PLOTENTRY` in a model without observables (no plot is
+            // opened): nothing to print. OCaml died on `assert false`
+            // (UB-23). `StandBy` cannot occur here (launched just above).
+            None | Some(Plot::StandBy(..)) => Ok(()),
             Some(Plot::Raw(c, is_tsv)) => {
                 let is_tsv = *is_tsv;
                 c.print(|f| {

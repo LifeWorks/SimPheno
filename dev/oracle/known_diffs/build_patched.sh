@@ -29,7 +29,7 @@
 # Gates: export KNOWN_DIFFS_PATCHED_BIN=OUT/bin.
 # Usage: build_patched.sh OUT [UB-n ...]
 #   default UBs: every fixed registry entry with an "oracle_patch"
-set -eu
+set -eu -o pipefail  # pipefail: a failing dune build must stop the script (it is piped into tail)
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 KD=$R/dev/oracle/known_diffs
 OUT=${1:?usage: build_patched.sh OUT [UB-n ...]}; shift

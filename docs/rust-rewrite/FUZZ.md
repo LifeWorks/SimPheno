@@ -171,7 +171,10 @@ file descriptor left (UB-29)" (it holds nearly `ulimit -n` descriptors),
 "allocating (UB-28 or many multi-cc instances)" (more than 1 GB
 resident), else "-u time and an alarm (UB-27)" when the run has both, else
 "hang or stall" (also single iterations or initial states that take more
-than 10 s in both, e.g. big corpus models). The other OCaml timeouts (trace still growing) are models that
+than 10 s in both, e.g. big corpus models). With a patched oracle holding
+UB-27, UB-28 and UB-29 (`KNOWN_DIFFS_PATCHED_BIN`) those runs end on both
+sides and are compared; the classes stay for the unpatched oracle, and
+"allocating" also covers the enumeration of many multi-cc instances. The other OCaml timeouts (trace still growing) are models that
 grow without bound (e.g. a creation rule at 1e6 in one of the 5% of the
 models without `$STOP` guards). Each KaSim also runs under an
 address-space cap (`KAFUZZ_MEM_GB`, 16 GB) and an 8 MB stack limit (as on
@@ -218,23 +221,26 @@ removing them makes OCaml fail with a different kind); lowers the limit
 build; compares as the fuzzer does). `cmd.json` holds `args` (the KaSim
 options), a `note`, and optionally `timeout` (seconds) for a model on
 which OCaml never ends: both KaSims are killed after it, OCaml must not
-have ended and Rust must not have either (cases 07, 08), and `nofile`
-(both run under `prlimit --nofile=N`).
+have ended and Rust must not have either (no case since the group 9
+fixes), `nofile` (both run under `prlimit --nofile=N`), and
+`patched_oracle: "UB-n"` (the case needs the patched OCaml oracle with
+UB-n, `KNOWN_DIFFS_PATCHED_BIN`, and is skipped without it).
 
 | case | found by | what |
 |---|---|---|
-| 01–03 | fuzz | `$PLOTENTRY` without plot (UB-23): the `Assert_failure` text, and the exception escaping at the call site (rest of the effects, the event and its lockstep line not done) |
+| 01–03 | fuzz | `$PLOTENTRY` without plot (UB-23): was the `Assert_failure` text and the exception escaping at the call site; since the UB-23 fix (patched oracle) the `$PLOTENTRY` does nothing and the later effects run (case 02 now runs with `-u time -l 10`: the model has no rule) |
 | 04 | oracle_parse on the grown corpus | non-UTF-8 names in syntax errors |
 | 05 | oracle_compile | an observable that deletes an agent: OCaml's `assert false` text |
 | 06 | fuzz (long run case101855) | raw `$SNAPSHOT` of many species was quadratic (Rust timed out); raw bucket order |
-| 07 | fuzz (f4 case1581) | UB-27: alarm past the time limit, both loop forever |
-| 08 | fuzz (case401035) | UB-29: no file descriptor left, `open_out_fresh` retries forever (Rust gave up after 10^6 names); Rust also holds OCaml's Lwt eventfd so the limit is hit at the same event (`nofile`: run under `prlimit --nofile=N`) |
+| 07 | fuzz (f4 case1581) | UB-27: alarm past the time limit, both looped forever; fixed (patched oracle): both stop at the limit |
+| 08 | fuzz (case401035) | UB-29: no file descriptor left, `open_out_fresh` retried forever; fixed (patched oracle): both exit with the same `Sys_error` at the same event, no timeout (deterministic); Rust also holds OCaml's Lwt eventfd so the limit is hit at the same event (`nofile`: run under `prlimit --nofile=N`) |
 | 09 | fuzz (case614726) | the flux warning "An infinite (or NaN) activity variation has been ignored" of a rule updated before another rule's activity turns negative: Rust collected the warnings and dropped them when the error escaped |
 | 10 | fuzz (case617325) | `$SPECIES_OF` added at every event: each addition copied the whole tracked list (quadratic, Rust timed out); the lists (`species`, `story_machinery`) are now deques, read in place; species lines in list order |
 | 11 | fuzz (case322474) | an `assert false` of `Edges.remove_internal`: Rust printed a made-up `Assert_failure(edges.ml:375)` instead of OCaml's `File "core/siteGraphs/edges.ml", line 417, characters 14-20: Assertion failed`; every such site of edges, navigation, lKappa, renaming, pattern and pattern_compiler now has OCaml's text (line and column of the `assert`) |
 | 12 | fuzz (case325184) | `$TRACK` added at every event with `-trace`: `store_obs` copied the whole tracked-pattern map at every event (quadratic, Rust timed out); same fix as 10 |
 | 13 | fuzz (6c run, case900755178) | no descriptor left: the `$PRINT` fails (printed by KaSim's last handler), then the handler's `Outputs.close` fails opening the SVG plot; that exception escapes the handler (OCaml runtime: `Fatal error: exception Sys_error(...)`, exit 2, rest of the handler skipped); Rust printed it as handled, exit 3 |
-| 14 | fuzz (Phase 7 story run, case976005275) | `--compile` with a `$DIN` opened and closed by the perturbations applied while building the initial state: `Fluxmap.stop_flux` prints the rule names from the environment (`"din_rules":["Interventions"]`); Rust filled them only outside compile mode and wrote `[]` |
+| 14 | fuzz (Phase 7 story run, case976005275) | `--compile` with a `$DIN` opened and closed by the perturbations applied while building the initial state: `Fluxmap.stop_flux` prints the rule names from the environment (`"din_rules":["Interventions"]`); Rust filled them only outside compile mode and wrote `[]`; the model's `$PLOTENTRY` has no observable, so the case needs the UB-23 patched oracle |
+| 15–17 | UB-28 fix | `$ADD (19 / 0.0) C()` (15) and `$APPLY inf A(), . -> A(), B()` (16): the error "Cannot apply an intervention an infinite number of times" (patched oracle); 17: `$DEL inf`, `$DEL 1e16` still run, NaN applies nothing |
 
 ## Story mode (Phase 7)
 

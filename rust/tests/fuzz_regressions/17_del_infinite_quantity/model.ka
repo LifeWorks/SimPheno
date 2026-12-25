@@ -1,0 +1,7 @@
+%agent: A(x)
+%agent: C()
+%init: 5 C()
+%init: 3 A(x[.])
+%obs: 'c' |C()|
+A(x[.]) -> A(x[.]) @ 1
+%mod: alarm 0.5 do $DEL inf C(); $DEL 1e16 A(x[.]); $ADD 2 C(); $ADD (0.0 / 0.0) C();

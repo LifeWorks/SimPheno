@@ -1,0 +1,5 @@
+%agent: A()
+%agent: B()
+%init: 1 A()
+A() -> A() @ 1
+%mod: alarm 0.5 do $APPLY inf A(), . -> A(), B(); $PRINT "not reached";

@@ -1,0 +1,11 @@
+--- a/core/cli/outputs.ml
++++ b/core/cli/outputs.ml
+@@ -153,7 +153,7 @@
+ 
+ let rec plot_now l =
+   match !plotDescr with
+-  | None -> assert false
++  | None -> () (* UB-23: $PLOTENTRY in a model without observables *)
+   | Some (StandBy p) ->
+     let () = launch_plot p in
+     plot_now l

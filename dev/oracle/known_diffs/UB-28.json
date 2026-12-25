@@ -1,0 +1,18 @@
+{
+  "ub": "UB-28",
+  "status": "fixed",
+  "commit": "",
+  "summary": "An ITER_RULE intervention ($ADD/$DEL/$APPLY) with an infinite quantity, or a float >= 2^53 (n - 1 = n), never ended (Nbr.maybe_iteri) when every application leaves a match for the next one: $ADD inf allocated agents until 'Out of memory'. Now, for a float quantity >= 2^53 (NaN unchanged: never applied), the intervention raises a located Malformed_Decl 'Cannot apply an intervention an infinite number of times' (KaSim: 'File \"model.ka\", line L, characters C1-C2: Cannot apply an intervention an infinite number of times' at the quantity, exit 2) unless the elementary rule removes more agents than it creates (count of Transformation.Agent in removed > inserted: the agent count then strictly decreases, e.g. $DEL inf, which keeps working). Decision (user): error, not warn-and-skip; condition widened from 'no LHS' to the agent count ($APPLY inf A() -> A(), B() looped as well). Rust: kappa-sim/src/state_interpreter.rs IterRule arm. OCaml: UB-28.patch (line-neutral); compared strictly against the patched oracle (fuzz_regressions cases 15-16, control 17, kafuzz 'allocating (UB-28 ...)' skips and some 'OCaml out of memory' skips become comparisons).",
+  "oracle_patch": "UB-28.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

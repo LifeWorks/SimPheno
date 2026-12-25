@@ -206,10 +206,12 @@ UBs with a kade_compare hook, from the copy `OUT/src` (dune builds there
 incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
 UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62) + UB-3 (with UB-4, UB-5,
-UB-6) + UB-7 + UB-11 (with UB-12) + UB-15 + UB-14, 2026-12-24):
-`/data/fengs/kappa-hpc/runs/11/patched-ub14/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub14/bin`
-(older builds: `runs/11/patched-ub15/bin` has everything but the trace
+UB-6) + UB-7 + UB-11 (with UB-12) + UB-15 + UB-14 + UB-23 + UB-27 + UB-28 +
+UB-29, 2026-12-24):
+`/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`; gates
+export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`
+(older builds: `runs/11/patched-ub14/bin` has everything but the KaSim
+run-time fixes UB-23, UB-27, UB-28 and UB-29, `runs/11/patched-ub15/bin` has everything but the trace
 reader fix UB-14 (its trace oracles are built without it),
 `runs/11/patched-ub11/bin` has everything but UB-14 and the pattern
 compiler fix UB-15, `runs/11/patched-ub7/bin` has everything but UB-15 and the counters
@@ -478,6 +480,43 @@ compared **strictly against the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN`
   `_build/install/default/bin/KaStor` directly, as for UB-61).
 - KaSim trajectories are unchanged (KaSim only writes the radius): the
   lockstep reference stays /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched.
+
+### Patched KaSim run-time fixes (UB-23, UB-27, UB-28, UB-29)
+
+**Status: Fixed in Rust (2026-12-24).** Four KaSim run-time
+crashes and hangs, one patch each (`UB-23.patch`: core/cli/outputs.ml;
+`UB-27.patch`, `UB-28.patch`: core/simulation/state_interpreter.ml;
+`UB-29.patch`: core/cli/kappa_files.ml). All four are line-neutral, so the
+`Assertion failed` locations that Rust reproduces (e.g. state_interpreter.ml
+line 529) do not move. Each entry has `"oracle_patch"` and `"rules": []`:
+compared **strictly against the patched OCaml** of
+`$KNOWN_DIFFS_PATCHED_BIN` (the four ids in its `PATCHES`). What changes:
+`$PLOTENTRY` without observables does nothing (was `assert false`); an
+alarm past the `-u time` limit stops the run (was an endless loop); an
+intervention applied an infinite number of times (float >= 2^53) is the
+located error "Cannot apply an intervention an infinite number of times"
+unless its rule removes more agents than it creates (was an endless loop
+or `Out of memory`); a fresh output file name is searched only while the
+names exist (any other `Sys_error` is raised; was an endless loop).
+
+- KaSim, KaStor and the agents come from the patched directory through
+  `patched_bin.sh` and kafuzz, as for UB-18: nothing new to wire.
+- `kasim/tests/fuzz_regressions.rs`: cases 01-03 and 14 need UB-23, 07
+  UB-27, 08 UB-29, 15-16 UB-28 (`"patched_oracle"` in `cmd.json`; skipped
+  without it); 17 (`$DEL inf`, unchanged) runs with any oracle. Cases 07
+  and 08 have no `"timeout"` any more: case 08 (no descriptor left) now
+  ends with the same `Sys_error` at the same event on both sides, so it
+  no longer depends on the node load (the former flake).
+- `kasim/tests/messages_fuzz.rs` skips a mismatch where an oracle without
+  UB-23 dies on `outputs.ml", line 156`.
+- kafuzz KaSim mode: with the patched oracle the runs that it used to skip
+  as "OCaml and Rust hang: -u time and an alarm (UB-27)", "no file
+  descriptor left (UB-29)" and (the `$ADD inf` part of) "allocating (UB-28
+  ...)" end and are compared; the skip classes stay for the unpatched
+  oracle.
+- Lockstep reference unchanged (no corpus model reaches these paths;
+  checked: the patched-ub29 OCaml traces equal
+  /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched).
 
 ## Option alias substitution (UB-141)
 
