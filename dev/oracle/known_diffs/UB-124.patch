@@ -1,0 +1,39 @@
+--- a/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
+@@ -1345,7 +1345,7 @@
+                   (context rule_id agent_id_mod
+                      (match pos with
+                      | Fst -> site_type'_x
+-                     | Snd -> site_type'_x))
++                     | Snd -> site_type'_y))
+                 __POS__ Exit
+             in
+             let error', dynamic, precondition, state_list_other =
+--- a/core/KaSa_rep/reachability_analysis/site_across_bonds_domain_static.ml
++++ b/core/KaSa_rep/reachability_analysis/site_across_bonds_domain_static.ml
+@@ -351,12 +351,12 @@
+             .empty store_result
+         in
+         let error =
+-          Exception.check_point Exception.warn parameters error error __POS__
++          Exception.check_point Exception.warn parameters error error' __POS__
+             Exit
+         in
+         let error'', new_set =
+           Site_across_bonds_domain_type.PairAgentSitesState_map_and_set.Set
+-          .union parameters error' old_set tuple_set
++          .union parameters error old_set tuple_set
+         in
+         let error =
+           Exception.check_point Exception.warn parameters error error'' __POS__
+--- a/core/KaSa_rep/reachability_analysis/agent_trace.ml
++++ b/core/KaSa_rep/reachability_analysis/agent_trace.ml
+@@ -1531,7 +1531,7 @@
+               let error, graph =
+                 Graphs.create parameters error node_label nodes edges
+               in
+-              let error, pre, low, on_stack, scc, bridges =
++              let error, low, pre, on_stack, scc, bridges =
+                 Graphs.add_bridges ~low ~pre ~on_stack ~scc add_bridge
+                   parameters error
+                   (fun n -> n)

@@ -19,6 +19,23 @@
 #                             kappa-cflow oracle_kastor/oracle_blackboard/
 #                             oracle_heuristics/oracle_cflow.rs; unary-rate
 #                             radius, UB-14)
+#   OUT/bin/{oracle_kasa_frontend,oracle_kasa_influence,oracle_kasa_numerical,
+#            oracle_kasa_mvbdu,oracle_kasa_reachability,oracle_kasa_symmetries}
+#                             the KaSa stage oracles on the patched sources
+#                             (oracle_kasa_reachability is a copy of KaSa's
+#                             main: kasa_reachability_oracle.sh, kasa crate
+#                             oracle_reachability.rs; the others: the Rust
+#                             oracle tests of kappa-kasa, kappa-numerical,
+#                             kappa-mvbdu, kappa-symmetries)
+#   OUT/bin/KASA_PATCHES      the UBs given whose registry entry has
+#                             "patched_kasa": true, one per line (may be
+#                             empty): when it is not empty, the KaSa gates run
+#                             the patched KaSa, KaSaAgent and KaSa stage
+#                             oracles of OUT/bin (patched_bin.sh,
+#                             known_diffs.patched_kasa_bin, oracle-client
+#                             kasa_oracle_path; KNOWN_DIFFS.md "Patched KaSa
+#                             oracle"); when it is empty or missing, they keep
+#                             the unpatched KaSa
 #   OUT/bin/only/UB-n/KaDE    sources + UB-n.patch alone, for the KaDE hooks'
 #                             attribution (patched_kade.py), when more than
 #                             one UB is given and UB-n has a KaDE hook
@@ -56,8 +73,10 @@ fi
 echo "== version string: ${PATCHED_VERSION:-unkown}"
 TOOLS="KaSim KaStor KaDE KaSa KaSimAgent KaSaAgent KaMoHa KappaSwitchman"
 # Layer-2 oracles of fixed code (kappa_oracle: ValMap UB-1/UB-9, compiler;
-# oracle_causal: Dag story table UB-61/UB-62; the trace readers: UB-14)
-ORACLES="kappa_oracle oracle_causal oracle_trace oracle_kastor oracle_blackboard oracle_heuristics oracle_cflow1"
+# oracle_causal: Dag story table UB-61/UB-62; the trace readers: UB-14;
+# the KaSa stage oracles: the patched-KaSa path, KASA_PATCHES below)
+ORACLES="kappa_oracle oracle_causal oracle_trace oracle_kastor oracle_blackboard oracle_heuristics oracle_cflow1
+  oracle_kasa_frontend oracle_kasa_influence oracle_kasa_numerical oracle_kasa_mvbdu oracle_kasa_reachability oracle_kasa_symmetries"
 target() {
   case $1 in
     KaSim) echo core/main/KaSim.exe ;;
@@ -84,7 +103,7 @@ reset_src() {
     cp "$R/dev/oracle/$o.ml" "$W/dev/oracle/"
     [ ! -f "$R/dev/oracle/$o.mli" ] || cp "$R/dev/oracle/$o.mli" "$W/dev/oracle/"
   done
-  awk -v want=" $ORACLES " '/^\(executable/{keep=0; s=1; buf=$0; next}
+  awk -v want=" $(echo $ORACLES) " '/^\(executable/{keep=0; s=1; buf=$0; next}
     s==1 && /^ \(name /{n=$2; sub(/\)$/,"",n); keep=index(want," " n " ")>0; s=0; if(keep) print buf}
     keep{print}' "$R/dev/oracle/dune" > "$W/dev/oracle/dune.new"
   cmp -s "$W/dev/oracle/dune.new" "$W/dev/oracle/dune" 2>/dev/null \
@@ -125,5 +144,11 @@ for o in $ORACLES; do
   cp -f "$W/_build/default/dev/oracle/$o.exe" "$BIN/$o"
 done
 printf '%s\n' "$@" > "$BIN/PATCHES"
+python3 -I - "$KD" "$@" > "$BIN/KASA_PATCHES" <<'PY'
+import json, os, sys
+for ub in sys.argv[2:]:
+    if json.load(open(os.path.join(sys.argv[1], ub + ".json"))).get("patched_kasa"):
+        print(ub)
+PY
 reset_src  # leave the copy unpatched
-ls -la "$BIN"; cat "$BIN/PATCHES"
+ls -la "$BIN"; cat "$BIN/PATCHES"; echo "== KASA_PATCHES: $(tr '\n' ' ' < "$BIN/KASA_PATCHES")"

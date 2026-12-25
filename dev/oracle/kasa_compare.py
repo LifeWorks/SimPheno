@@ -14,6 +14,12 @@ replaced (the two builds may describe different git states), so is the
 time of --print-efficiency's "CPU time: T s."; the content
 of profiling.html (timings) is not compared, only its existence.
 
+--ocaml defaults to _build/install/default/bin/KaSa, or to the patched
+KaSa of $KNOWN_DIFFS_PATCHED_BIN when its KASA_PATCHES file lists a fix
+(docs/rust-rewrite/KNOWN_DIFFS.md, "Patched KaSa oracle"); the callers that
+pass an OCaml stage oracle (kasa_reachability_oracle.sh) choose it the same
+way (known_diffs/patched_bin.sh --kasa).
+
 Case sources (--sources, default all four):
   integration  every "${KAPPABIN}"KaSa command of tests/integration/*/*/README,
                run in a copy of its test directory (symlinks), with
@@ -374,7 +380,10 @@ def ocaml_parses(binary, files, syn, work):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--ocaml", default=os.path.join(REPO, "_build/install/default/bin/KaSa"))
+    # default: the patched KaSa of $KNOWN_DIFFS_PATCHED_BIN when its
+    # KASA_PATCHES lists a fix (KNOWN_DIFFS.md, "Patched KaSa oracle")
+    pk = known_diffs.patched_kasa_bin()
+    ap.add_argument("--ocaml", default=os.path.join(pk, "KaSa") if pk else os.path.join(REPO, "_build/install/default/bin/KaSa"))
     ap.add_argument("--rust", default=os.path.join(REPO, "rust/target/release/KaSa"))
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("JOBS", "4")))
     ap.add_argument("--timeout", type=int, default=300)

@@ -816,7 +816,7 @@ fn run_all() {
     // (the oracle dies at start-up when output/ is missing)
     std::fs::create_dir_all(dir.join("output")).unwrap();
     std::env::set_current_dir(&dir).unwrap();
-    let mut oracle = match Oracle::spawn_named("oracle_kasa_mvbdu") {
+    let mut oracle = match Oracle::spawn_kasa("oracle_kasa_mvbdu") {
         Ok(o) => o,
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -846,7 +846,7 @@ fn run_all() {
                 Ok(v) => v,
                 Err(e) => {
                     failures.push(format!("seed {seed} {mode}: oracle failed: {e}"));
-                    oracle = Oracle::spawn_named("oracle_kasa_mvbdu").unwrap();
+                    oracle = Oracle::spawn_kasa("oracle_kasa_mvbdu").unwrap();
                     continue;
                 }
             };

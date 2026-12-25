@@ -260,6 +260,23 @@ def load(directory=None, strict=False):
     return Registry(rules, directory, errors)
 
 
+def patched_kasa_bin():
+    """The patched-KaSa directory (docs/rust-rewrite/KNOWN_DIFFS.md, "Patched
+    KaSa oracle"): $KNOWN_DIFFS_PATCHED_BIN (build_patched.sh OUT/bin) when
+    its KASA_PATCHES file lists a UB (a fix whose registry entry says
+    "patched_kasa": true) and KNOWN_DIFFS is not 0; None otherwise (the KaSa
+    gates then keep the unpatched OCaml KaSa, as patched_bin.sh does)."""
+    if os.environ.get("KNOWN_DIFFS", "1") == "0":
+        return None
+    d = os.environ.get("KNOWN_DIFFS_PATCHED_BIN") or ""
+    try:
+        with open(os.path.join(d, "KASA_PATCHES")) as fh:
+            listed = any(line.strip() for line in fh)
+    except OSError:
+        return None
+    return os.path.abspath(d) if d and listed else None
+
+
 def ocaml_argv(args, directory=None):
     """The OCaml-side argv for a gate whose OCaml binary is unpatched: each
     fixed registry entry may give "ocaml_argv_subst": [[FLAG, FROM, TO], ...],

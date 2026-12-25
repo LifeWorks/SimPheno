@@ -1,0 +1,18 @@
+{
+  "ub": "UB-124",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Three slips with no output effect: (a) Agent_trace.agent_trace bound Graphs.add_bridges' (low, pre, ...) result as (pre, low, ...) (scratch arrays, freed by compute_scc); (b) Site_across_bonds_domain_static.collect_rule_partition_aux checked `error error` (no-op) and went on with error'; (c) apply_rule_modified_explicity_gen's error context named site_type'_x for the Snd side too. Fixed: (a) `error, low, pre, ...`; (b) `check_point ... error error'` and Set.union on the checked error; (c) `| Snd -> site_type'_y`. OCaml UB-124.patch (agent_trace.ml, site_across_bonds_domain_static.ml, site_across_bonds_domain.ml; line-neutral); Rust agent_trace.rs, site_across_bonds_domain_static.rs, site_across_bonds_domain.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-124.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

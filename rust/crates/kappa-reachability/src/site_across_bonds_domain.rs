@@ -107,21 +107,25 @@ fn scan_rule(
     local: &mut BasicStaticInformation,
 ) -> Errors {
     let views = &mut local.store_potential_tuple_pair_views;
-    let (error, r) = st::collect_potential_tuple_pair(
+    // UB-121: the rule's own tuples (upstream folded them into the global
+    // set and mapped the rule to the cumulative set of the rules scanned so
+    // far, a wake-up relation that depends on the order of the rules)
+    let (error, rule_tuple_pair) = st::collect_potential_tuple_pair(
         parameters,
         error,
         kappa_handler,
         rule_id,
         ah::get_bonds_rhs(static_),
         ah::get_views_rhs(static_),
-        views.store_potential_tuple_pair.clone(),
+        PairAgentSitesStateSet::empty(),
     );
+    let (error, r) = set::union(parameters, error, &views.store_potential_tuple_pair, &rule_tuple_pair);
     views.store_potential_tuple_pair = r;
     let (error, r) = st::collect_potential_tuple_pair_rule_rhs(
         parameters,
         error,
         rule_id,
-        views.store_potential_tuple_pair.clone(),
+        rule_tuple_pair,
         &views.store_potential_tuple_pair_rule_rhs,
     );
     views.store_potential_tuple_pair_rule_rhs = r;
@@ -197,9 +201,9 @@ fn scan_rules(static_: &GlobalStatic, local: &mut BasicStaticInformation, error:
         created.store_rule_partition_created_bonds_map_1.clone(),
     );
     created.store_rule_partition_created_bonds_map_1 = r;
-    // upstream computes map_2 with collect_rule_partition_created_bonds_map_1
+    // UB-122: upstream computed map_2 with collect_rule_partition_created_bonds_map_1
     // (no observable difference: both re-union the partition of each rule)
-    let (error, r) = st::collect_rule_partition_created_bonds_map_1(
+    let (error, r) = st::collect_rule_partition_created_bonds_map_2(
         parameters,
         error,
         &rule_rhs,
@@ -606,8 +610,9 @@ fn get_state_of_site_in_postcondition_gen(
             site,
         },
     };
-    // upstream: in the `Any` case, the states of `site_in` (not of `site`)
-    state_list_of_path(error, static_, dynamic, &path, precondition, agent_type_in, site_in, 1192)
+    // in the `Any` case, the states of the path's site (UB-120: upstream
+    // listed the states of the bond site `site_in`)
+    state_list_of_path(error, static_, dynamic, &path, precondition, agent_type_in, site, 1192)
 }
 
 /// `get_state_of_site_in_precondition_2`
@@ -715,7 +720,15 @@ fn apply_rule_modified_explicity_gen(
                         error,
                         error2,
                         pos(1349),
-                        &context(rule_id, agent_id_mod, site_type_x2),
+                        // the modified site of the side (UB-124 (c): upstream named site_type'_x for Snd too)
+                        &context(
+                            rule_id,
+                            agent_id_mod,
+                            match pos_sel {
+                                PosSel::Fst => site_type_x2,
+                                PosSel::Snd => site_type_y2,
+                            },
+                        ),
                         Exn::Exit,
                     );
                     let (error2, state_list_other) = {
@@ -1048,6 +1061,27 @@ impl Domain for SiteAcrossBondsDomain {
             add_rules_tuples_into_wake_up_relation(parameters, error, &modif.store_rule_partition_modified_map_1, wake_up);
         let (error, wake_up) =
             add_rules_tuples_into_wake_up_relation(parameters, error, &modif.store_rule_partition_modified_map_2, wake_up);
+        // UB-121: the tuples of each rule's lhs too (`is_enabled` reads them:
+        // a rule that tests a tuple it does not keep in its rhs, e.g. one
+        // that breaks the bond, must be woken up when that tuple's relation
+        // grows; upstream relied on the cumulative tuple sets, which miss it
+        // when the rule comes first, so with --no-views-domain the rule was
+        // reported dead)
+        let lhs = &self.store_basic_static_information.store_potential_tuple_pair_views.store_potential_tuple_pair_lhs;
+        let (error, wake_up) = lhs.fold((error, wake_up), &mut |rule_id, tuple_pairs, (error, wake_up)| {
+            tuple_pairs.fold(
+                |(x, y), (error, wake_up)| {
+                    let (agent_type, site_type1, site_type2, _, _) = *x;
+                    let (agent_type2, site_type12, site_type22, _, _) = *y;
+                    [(agent_type, site_type1), (agent_type, site_type2), (agent_type2, site_type12), (agent_type2, site_type22)]
+                        .into_iter()
+                        .fold((error, wake_up), |(error, wake_up), (agent_type, site_type)| {
+                            common_static::add_dependency_site_rule(parameters, error, agent_type, site_type, *rule_id, wake_up)
+                        })
+                },
+                (error, wake_up),
+            )
+        });
         ah::get_potential_side_effects_per_rule(static_).fold((error, wake_up), &mut |rule_id, list, (error, wake_up)| {
             list.iter().fold((error, wake_up), |(error, wake_up), (_, (agent_type, site_type, _))| {
                 common_static::add_dependency_site_rule(parameters, error, *agent_type, *site_type, *rule_id, wake_up)

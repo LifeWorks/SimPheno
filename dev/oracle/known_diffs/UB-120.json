@@ -1,0 +1,18 @@
+{
+  "ub": "UB-120",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Site_across_bonds_domain.get_state_of_site_in_pre_post_condition_2 listed, when the precondition answers Any (always with --no-views-domain), the states of the bond site (site_type_y, a binding site: its binding-state indices) instead of the tracked site site_type'_y, so a rule modifying one site of a tuple recorded the partner's states as 0..|binding states of the bond site|-1. With --no-views-domain this drops reachable pairs (and can record indices past the tracked site's states): probes runs/11/ub120/probes p120d (Snd side) and p120f (Fst side) report a reachable rule 'will never be applied'; severity raised to High. Fixed: Handler.state_list ... agent_type_y site_type'_y (OCaml UB-120.patch, site_across_bonds_domain.ml l.1198, line-neutral; Rust site_across_bonds_domain.rs get_state_of_site_in_postcondition_gen passes the path's site). The KaSa gates compare strictly against the patched KaSa, KaSaAgent and oracle_kasa_reachability of $KNOWN_DIFFS_PATCHED_BIN (patched_kasa: KASA_PATCHES; KNOWN_DIFFS.md 'Patched KaSa oracle'); kasa_reachability_oracle.sh sets 24/25 (--no-views-domain) cover it.",
+  "oracle_patch": "UB-120.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

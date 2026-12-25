@@ -1,0 +1,18 @@
+{
+  "ub": "UB-121",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Site_across_bonds_domain.scan_rule mapped each rule to the cumulative tuple set of the rules scanned so far (perf: spurious wake-ups), and the wake-up relation had no entry for the tuples of a rule's lhs that its rhs does not keep (e.g. a rule that breaks the bond), although is_enabled reads them: with --no-views-domain such a rule was never re-examined when the tuple's relation grew, unless an earlier rule's rhs happened to hold the tuple (order-dependent; probe p121d: a reachable rule reported dead by the unpatched KaSa; severity raised from Low to High). The entry's proposed fix alone (per-rule rhs sets) would lose that accidental cover too (probe p121e: dead with it). Fixed: per-rule rhs set = collect_potential_tuple_pair on Set.empty, unioned into the global set, AND the sites of every lhs tuple of the rule (store_potential_tuple_pair_lhs, restricted to the tuples of interest) are added to the wake-up relation in complete_wake_up_relation. OCaml UB-121.patch (site_across_bonds_domain.ml, line-neutral: the new code shares existing lines); Rust site_across_bonds_domain.rs scan_rule and complete_wake_up_relation. Compared strictly against the patched KaSa (patched_kasa).",
+  "oracle_patch": "UB-121.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

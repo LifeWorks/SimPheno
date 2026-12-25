@@ -567,6 +567,99 @@ patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-32 in its `PATCHES`),
   entry), so the AST JSON readers (KaSimAgent, KaSaAgent, `kappa_oracle`)
   do not move.
 
+### Patched KaSa oracle (the KaSa gates; UB-120, UB-121, UB-122, UB-124)
+
+**Harness: added 2026-12-24.** Until group 12 every KaSa gate
+compared the Rust KaSa with the **unpatched** OCaml KaSa (KaSa fixes were
+output-only rules or the UB-141 argv substitution). A KaSa fix that changes
+the analysis itself (the fixpoint, dead rules, relations) needs the patched
+KaSa as the reference, like KaSim. The switch is per fix, in the registry:
+
+- `"patched_kasa": true` in `UB-<n>.json` means "the KaSa gates must run
+  the patched KaSa". `build_patched.sh` writes the UBs of the build with
+  that flag to `OUT/bin/KASA_PATCHES` (always created, possibly empty) and
+  also builds the KaSa stage oracles into `OUT/bin` (`oracle_kasa_frontend`,
+  `oracle_kasa_influence`, `oracle_kasa_numerical`, `oracle_kasa_mvbdu`,
+  `oracle_kasa_reachability`, `oracle_kasa_symmetries`, no `.exe` suffix).
+- The patched-KaSa path is **active** when `$KNOWN_DIFFS_PATCHED_BIN/KASA_PATCHES`
+  lists a UB and `KNOWN_DIFFS` is not 0. A patched oracle without that file
+  (every build before group 12, e.g. `patched-ub31`) or with an empty one
+  leaves every KaSa gate on the unpatched KaSa, exactly as before. The flag
+  is deliberately not derived from `"oracle_patch"` or
+  `"patched_oracle.tools"`: UB-3, UB-7 and UB-11 list KaSa among their
+  tools and are in every current `PATCHES`, and switching KaSa for them
+  would be a decision, not a side effect.
+- Consumers, all through one predicate:
+  - `patched_bin.sh OCAMLBIN DIR`: when active, KaSa and KaSaAgent
+    (`PATCHED_KASA_TOOLS`) are taken from the patched directory too, so
+    `integration_compare.sh` (both passes, incl. the `.bin-rust-nokasa`
+    one) gets the patched KaSa; `kasa_cli_compare.sh` and
+    `kasa_agent_compare.sh` now run their OCAMLBIN through it.
+    `patched_bin.sh --kasa NAME DEFAULT` prints the patched stage oracle
+    `NAME` when active, else `DEFAULT`.
+  - `kasa_reachability_oracle.sh`: `OCAML_BIN` defaults to
+    `patched_bin.sh --kasa oracle_kasa_reachability ...`;
+    `kasa/tests/oracle_reachability.rs` asks the same.
+  - `kasa_compare.py`: `--ocaml` defaults to the patched KaSa when active
+    (`known_diffs.patched_kasa_bin()`).
+  - `kafuzz.py kasa`: the OCaml KaSa copy comes from the patched directory
+    when active (the copy's source is recorded in `.bin-kasa-ocaml.src`, so
+    a run directory made with another KaSa is refreshed).
+  - The Rust KaSa stage-oracle tests (kappa-kasa `oracle_frontend`,
+    `oracle_influence`; kappa-numerical, kappa-mvbdu, kappa-symmetries):
+    `Oracle::spawn_kasa(NAME)` = oracle-client `kasa_oracle_path(NAME)`.
+- KaDE stays unpatched (its KaSa part is the contact map at High accuracy
+  with the views domain on, which group 12 does not change: kade_compare
+  stays at DIFF 0 against the unpatched KaDE). The kafuzz KaDE mode's
+  helper KaSa (`--compute-contact-map` only) stays unpatched too.
+- Side effect, wanted: the patched KaSa also holds the earlier compiler and
+  lexer fixes (UB-3, UB-7, UB-11, UB-15) that the Rust KaSa already has.
+  `--compute-symmetries` compiles with the KaSim pattern compiler, so UB-15
+  reaches KaSa: kafuzz KaSa case 9930002 (HEAD binaries) was a DIFF against
+  the unpatched KaSa (`Internal_Error`) and is identical against
+  `patched-ub120` (UB-15 entry, note).
+- The UB-141 argv substitution is kept: the patched KaSa does not hold
+  UB-141 (it is not in `PATCHES`), and the substitution would be harmless if
+  it did (the fixed `octagons` is the unpatched `octo`).
+- OCaml patches of KaSa must stay **line-neutral** (no line added or removed
+  before a `__POS__`): the Rust port hard-codes the unpatched `__POS__`
+  numbers, which the patched KaSa must print too. This also holds for the
+  earlier patches the patched KaSa now contains: `UB-18.patch` added 20
+  lines before setMap.ml's only `__POS__` (l.1360, `Map.add`'s "Attempt to
+  add an association over a former one in a map", which KaSa prints in its
+  error summary, e.g. kafuzz models 9720019/9720029 with
+  `--no-views-domain`), so the first strict run against `patched-ub120`
+  showed `line: 1380` vs `line: 1360` on 4 cases; its four `disjoint_union`
+  / `union_gen` hunks were rewritten line-neutral (same code, joined lines;
+  the `Map.union` hunks after l.1360 still remove lines, harmless). Every
+  other patch of the combined set is line-neutral or has no `__POS__` /
+  `__LOC__` after its first line-changing hunk (checked 2026-12-24).
+
+Group 12 (**Fixed in Rust (2026-12-24)**): `UB-120.patch`,
+`UB-121.patch`, `UB-122.patch`, `UB-124.patch` (site_across_bonds_domain.ml,
+site_across_bonds_domain_static.ml, agent_trace.ml; all line-neutral), each
+entry with `"patched_kasa": true` and `"rules": []`: the KaSa gates compare
+**strictly against the patched KaSa** of `$KNOWN_DIFFS_PATCHED_BIN`
+(`runs/11/patched-ub120/bin`, KASA_PATCHES = UB-120 UB-121 UB-122 UB-124).
+UB-120 and UB-121 change the analysis with `--no-views-domain` (wrong
+"will never be applied" before), covered by the new
+`kasa_reachability_oracle.sh` sets 24/25; UB-121 also moves the
+working-list traces of the High/Full verbosity sets; UB-122 and UB-124 have
+no output effect. `kasa/tests/ub120_121_site_across.rs`: Rust-only
+regressions (no oracle).
+
+Checks (2026-12-24/25, runs/11/ub120): with no KaSa patch in the patched
+oracle (`patched-ub31`, HEAD binaries; partA/) the KaSa gates are unchanged:
+integration with Rust KaSa 264 OK, kasa cli 117 OK, kasa agent SAME 2010,
+`kasa_reachability_oracle.sh` 0/3 integration 0 DIFF, `kasa_compare.py`
+cli 59 SAME with the unpatched default `--ocaml`, kafuzz KaSa run on the
+unpatched KaSa (its one DIFF is the UB-15 case above). With
+`patched-ub120` (active path): every `kasa_reachability_oracle.sh` set
+0-25 on integration + examples, and sets 24/25 also on 300 kafuzz models,
+0 DIFF; `kasa_compare.py` default sources 2484 SAME / 0 DIFF; kafuzz KaSa
+37911 runs identical, 0 DIFF (295 OCaml timeouts; 861 runs with
+`--no-views-domain`); gate runs/11/ub120 all green.
+
 ## Option alias substitution (UB-141)
 
 Some fixes make an option behave exactly like another option does in the

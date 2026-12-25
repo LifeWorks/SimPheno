@@ -1,0 +1,18 @@
+{
+  "ub": "UB-122",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Site_across_bonds_domain.scan_rules built store_rule_partition_created_bonds_map_2 with collect_rule_partition_created_bonds_map_1 (copy-paste); both end in collect_rule_partition_aux, which unions every class of the rule, so the maps were equal: no observable effect. Fixed: the _2 collector (OCaml UB-122.patch l.595, line-neutral; Rust scan_rules). Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-122.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

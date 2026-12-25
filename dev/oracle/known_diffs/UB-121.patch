@@ -1,0 +1,31 @@
+--- a/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
+@@ -436,15 +436,15 @@
+     let store_views_rhs = get_views_rhs static in
+     let store_bonds_rhs = get_bonds_rhs static in
+     let store_potential_tuple_pair = get_potential_tuple_pair static in
+-    let error, store_potential_tuple_pair =
++    let error, rule_potential_tuple_pair =
+       Site_across_bonds_domain_static.collect_potential_tuple_pair parameters
+         error kappa_handler rule_id store_bonds_rhs store_views_rhs
+-        store_potential_tuple_pair
+-    in
++        Site_across_bonds_domain_type.PairAgentSitesState_map_and_set.Set.empty
++    in let error, store_potential_tuple_pair = Site_across_bonds_domain_type.PairAgentSitesState_map_and_set.Set.union parameters error store_potential_tuple_pair rule_potential_tuple_pair in
+     let static = set_potential_tuple_pair store_potential_tuple_pair static in
+     (*------------------------------------------------------------*)
+     (*potential tuple pair on the rhs depend on rule_id*)
+-    let store_potential_tuple_pair = get_potential_tuple_pair static in
++    let store_potential_tuple_pair = rule_potential_tuple_pair in
+     let store_potential_tuple_pair_rule_rhs =
+       get_potential_tuple_pair_rule_rhs static
+     in
+@@ -736,7 +736,7 @@
+     let error, wake_up =
+       add_rules_tuples_into_wake_up_relation parameters error
+         store_rule_partition_modified_map_2 wake_up
+-    in
++    in let error, wake_up = Ckappa_sig.Rule_map_and_set.Map.fold (fun rule_id tuple_pairs (error, wake_up) -> Site_across_bonds_domain_type.PairAgentSitesPStates_map_and_set.Set.fold (fun ((agent_type, site_type1, site_type2, _, _), (agent_type', site_type1', site_type2', _, _)) (error, wake_up) -> List.fold_left (fun (error, wake_up) (agent_type, site_type) -> Common_static.add_dependency_site_rule parameters error agent_type site_type rule_id wake_up) (error, wake_up) [ agent_type, site_type1; agent_type, site_type2; agent_type', site_type1'; agent_type', site_type2' ]) tuple_pairs (error, wake_up)) (get_potential_tuple_pair_lhs static) (error, wake_up) in (* UB-121: the tuples of the lhs too *)
+     (*----------------------------------------------------*)
+     (*dealing with side effects*)
+     let error, wake_up =

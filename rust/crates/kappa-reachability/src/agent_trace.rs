@@ -1186,7 +1186,8 @@ pub fn agent_trace(
                     &nodes,
                     &edges,
                 ));
-                let (error, pre2, low2, on_stack2, scc2, bridges2) = ok(graphs::add_bridges(
+                // UB-124 (a): add_bridges returns (low, pre, ...) in that order
+                let (error, low2, pre2, on_stack2, scc2, bridges2) = ok(graphs::add_bridges(
                     Some(low.clone()),
                     Some(pre.clone()),
                     Some(on_stack.clone()),

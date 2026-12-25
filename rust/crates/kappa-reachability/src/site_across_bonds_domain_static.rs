@@ -290,9 +290,9 @@ fn collect_rule_partition_aux(
             PairAgentSitesStateSet::empty(),
             &store_result,
         );
-        // upstream: `check_point ... error error` (always the same log)
-        let error = check_point(parameters, error.clone(), error, pos(354), "", Exn::Exit);
-        let (error2, new_set) = set::union(parameters, error1, &old_set, tuple_set);
+        // UB-124 (b): upstream checked `error error` (a no-op) and went on with error1
+        let error = check_point(parameters, error, error1, pos(354), "", Exn::Exit);
+        let (error2, new_set) = set::union(parameters, error.clone(), &old_set, tuple_set);
         let error = check_point(parameters, error, error2, pos(362), "", Exn::Exit);
         map::add_or_overwrite(parameters, error, rule_id, new_set, &store_result)
     })

@@ -527,7 +527,7 @@ fn n_nodes(syntax: &str, files: &[String]) -> i64 {
 }
 
 fn run_all() {
-    let mut oracle = match Oracle::spawn_named("oracle_kasa_influence") {
+    let mut oracle = match Oracle::spawn_kasa("oracle_kasa_influence") {
         Ok(o) => o,
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -577,7 +577,7 @@ fn run_all() {
                 Ok(v) => cut(v, &selected),
                 Err(e) => {
                     failures.push(format!("{files:?} variant {v}: oracle failed: {e}"));
-                    oracle = Oracle::spawn_named("oracle_kasa_influence").unwrap();
+                    oracle = Oracle::spawn_kasa("oracle_kasa_influence").unwrap();
                     continue;
                 }
             };

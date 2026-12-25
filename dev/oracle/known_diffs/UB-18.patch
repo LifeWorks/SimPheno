@@ -1,78 +1,58 @@
 --- a/core/dataStructures/setMap.ml
 +++ b/core/dataStructures/setMap.ml
-@@ -829,10 +829,14 @@
+@@ -829,10 +829,10 @@
              else
                Some out
            ) else (
 -            let left2, _, right2 = split value1 set2 in
 -            match disjoint_union left1 left2, disjoint_union right1 right2 with
--            | Some left', Some right' -> Some (join left' value1 right')
--            | _, _ -> None
 +            let left2, mem, right2 = split value1 set2 in
-+            if mem then
-+              None
-+            else (
-+              match disjoint_union left1 left2, disjoint_union right1 right2 with
-+              | Some left', Some right' -> Some (join left' value1 right')
-+              | _, _ -> None
-+            )
++            if mem then None else (match disjoint_union left1 left2, disjoint_union right1 right2 with
+             | Some left', Some right' -> Some (join left' value1 right')
+-            | _, _ -> None
++            | _, _ -> None)
            )
          else if height1 = 1 then (
            let out = add value1 set2 in
-@@ -841,10 +845,14 @@
+@@ -841,10 +841,10 @@
            else
              Some out
          ) else (
 -          let left1, _, right1 = split value2 set1 in
 -          match disjoint_union left1 left2, disjoint_union right1 right2 with
--          | Some left', Some right' -> Some (join left' value2 right')
--          | _, _ -> None
 +          let left1, mem, right1 = split value2 set1 in
-+          if mem then
-+            None
-+          else (
-+            match disjoint_union left1 left2, disjoint_union right1 right2 with
-+            | Some left', Some right' -> Some (join left' value2 right')
-+            | _, _ -> None
-+          )
++          if mem then None else (match disjoint_union left1 left2, disjoint_union right1 right2 with
+           | Some left', Some right' -> Some (join left' value2 right')
+-          | _, _ -> None
++          | _, _ -> None)
          )
  
      let rec union_gen add_gen warn parameters error set1 set2 =
-@@ -857,9 +865,15 @@
+@@ -857,9 +857,9 @@
            if height2 = 1 then
              add_gen warn parameters error value2 set1
            else (
 -            let error, (left2, _, right2) =
 +            let error, (left2, mem, right2) =
                split_with_logs warn parameters error value1 set2
-             in
-+            let error =
-+              if mem then
-+                fst (add_gen warn parameters error value1 (singleton value1))
-+              else
-+                error
-+            in
+-            in
++            in let error = if mem then fst (add_gen warn parameters error value1 (singleton value1)) else error in
              let error, left' =
                union_gen add_gen warn parameters error left1 left2
              in
-@@ -871,9 +885,15 @@
+@@ -871,9 +871,9 @@
          else if height1 = 1 then
            add_gen warn parameters error value1 set2
          else (
 -          let error, (left1, _, right1) =
 +          let error, (left1, mem, right1) =
              split_with_logs warn parameters error value2 set1
-           in
-+          let error =
-+            if mem then
-+              fst (add_gen warn parameters error value2 (singleton value2))
-+            else
-+              error
-+          in
+-          in
++          in let error = if mem then fst (add_gen warn parameters error value2 (singleton value2)) else error in
            let error, left' =
              union_gen add_gen warn parameters error left1 left2
            in
-@@ -1597,12 +1617,8 @@
+@@ -1597,12 +1597,8 @@
              | Some d2 -> d2)
              (union right1 right2)
          ) else (
@@ -87,7 +67,7 @@
          )
  
      let rec union_with_logs warn parameters error map1 map2 =
-@@ -1627,7 +1643,7 @@
+@@ -1627,7 +1623,7 @@
              | Some d2 -> d2)
              right'
          ) else (
@@ -96,7 +76,7 @@
              split_with_logs warn parameters error value2 map1
            in
            let error, left' =
-@@ -1636,11 +1652,7 @@
+@@ -1636,11 +1632,7 @@
            let error, right' =
              union_with_logs warn parameters error right1 right2
            in

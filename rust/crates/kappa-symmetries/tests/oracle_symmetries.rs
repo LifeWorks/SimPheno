@@ -382,7 +382,7 @@ fn run_all() {
     std::fs::create_dir_all(dir.join("output")).unwrap();
     std::env::set_current_dir(&dir).unwrap();
     channel::init_ocaml_channels();
-    let mut oracle = match Oracle::spawn_named("oracle_kasa_symmetries") {
+    let mut oracle = match Oracle::spawn_kasa("oracle_kasa_symmetries") {
         Ok(o) => o,
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -403,7 +403,7 @@ fn run_all() {
                     Ok(v) => v,
                     Err(e) => {
                         failures.push(format!("{file} {rate} {trace}: oracle failed: {e}"));
-                        oracle = Oracle::spawn_named("oracle_kasa_symmetries").unwrap();
+                        oracle = Oracle::spawn_kasa("oracle_kasa_symmetries").unwrap();
                         continue;
                     }
                 };

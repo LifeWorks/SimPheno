@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
+@@ -592,7 +592,7 @@
+       get_rule_partition_created_bonds_map_2 static
+     in
+     let error, store_rule_partition_created_bonds_map_2 =
+-      Site_across_bonds_domain_static.collect_rule_partition_created_bonds_map_1
++      Site_across_bonds_domain_static.collect_rule_partition_created_bonds_map_2
+         parameters error store_potential_tuple_pair_rule_rhs
+         store_rule_partition_created_bonds_map_2
+     in

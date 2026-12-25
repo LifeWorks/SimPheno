@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/site_across_bonds_domain.ml
+@@ -1195,7 +1195,7 @@
+         in
+         let kappa_handler = get_kappa_handler static in
+         Handler.state_list parameter kappa_handler error agent_type_y
+-          site_type_y
++          site_type'_y
+     in
+     let dynamic = set_global_dynamic_information global_dynamic dynamic in
+     error, dynamic, precondition, state_list

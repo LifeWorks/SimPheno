@@ -362,7 +362,7 @@ fn numerical_vs_oracle_kasa_numerical() {
         .map_or_else(|_| std::env::temp_dir().join("kappa-numerical-oracle"), std::path::PathBuf::from);
     std::fs::create_dir_all(dir.join("output")).unwrap();
     std::env::set_current_dir(&dir).unwrap();
-    let mut oracle = match Oracle::spawn_named("oracle_kasa_numerical") {
+    let mut oracle = match Oracle::spawn_kasa("oracle_kasa_numerical") {
         Ok(o) => o,
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");

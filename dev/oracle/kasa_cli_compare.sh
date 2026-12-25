@@ -18,6 +18,8 @@
 # bug (docs/rust-rewrite/KNOWN_DIFFS.md; artifacts stdout, stderr, exit and
 # the file paths) makes the case "KNOWN(UB-n)" instead of FAIL when it is
 # the only kind of difference (env KNOWN_DIFFS=0: strict).
+# With KNOWN_DIFFS_PATCHED_BIN holding a patched KaSa (its KASA_PATCHES
+# lists a fix), the OCaml KaSa is the patched one (patched_bin.sh).
 # Exit status 0 iff every case matches.
 set -u
 [ $# -ge 3 ] || { echo "usage: $0 OCAMLBIN RUSTBIN OUTDIR [CASEFILE]" >&2; exit 2; }
@@ -26,6 +28,10 @@ RUSTBIN=$(cd "$2" && pwd)
 mkdir -p "$3"
 OUTDIR=$(cd "$3" && pwd)
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# patched oracle (KNOWN_DIFFS_PATCHED_BIN whose KASA_PATCHES lists a fix):
+# the OCaml KaSa comes from there (docs/rust-rewrite/KNOWN_DIFFS.md,
+# "Patched KaSa oracle"); otherwise the given OCAMLBIN's KaSa
+OCAMLBIN=$("$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
 CASES=${4:-$ROOT/dev/oracle/kasa_cli_cases.txt}
 MODELS=$ROOT/dev/oracle/kasa_cli_models
 

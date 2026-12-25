@@ -1937,7 +1937,8 @@ def cmd_check(args):
 # --reset-all macros, enable/disable-every-domain, the choice aliases, the
 # --no- forms, repeated options), all decided by the case number.  Both
 # KaSa binaries (OCAMLBIN/KaSa, RUSTBIN/KaSa: private copies under
-# DIR/.bin-kasa-*) run in fresh directories with a time limit (killed by
+# DIR/.bin-kasa-*; the OCaml one is the patched KaSa of
+# $KNOWN_DIFFS_PATCHED_BIN when its KASA_PATCHES lists a fix) run in fresh directories with a time limit (killed by
 # process group after --timeout s, plus a `timeout -s KILL` backstop) and an
 # address-space cap (KAFUZZ_MEM_GB, default 16); exit code, stdout, stderr
 # and every file left behind are compared after the masking of
@@ -2054,12 +2055,27 @@ class KasaEnv:
         ob = os.environ.get("OCAMLBIN", os.path.join(ROOT, "_build/install/default/bin"))
         rb = os.environ.get("RUSTBIN", os.path.join(ROOT, "rust/target/release"))
         # private copies: other builds may replace the binaries during a run
+        # patched oracle ($KNOWN_DIFFS_PATCHED_BIN whose KASA_PATCHES lists a
+        # fix; docs/rust-rewrite/KNOWN_DIFFS.md, "Patched KaSa oracle"): the
+        # OCaml KaSa comes from there (a stale private copy of another
+        # binary is replaced: the source is recorded next to the copy)
+        pk = known_diffs.patched_kasa_bin()
+        if pk:
+            ob = pk
+            sys.stderr.write("kafuzz: OCaml KaSa from %s\n" % pk)
         self.bins = {}
         for side, d in (("ocaml", ob), ("rust", rb)):
             p = os.path.join(self.out, ".bin-kasa-" + side)
-            if not os.path.exists(p) or recopy or os.environ.get("KAFUZZ_RECOPY"):
-                shutil.copy(os.path.realpath(os.path.join(d, "KaSa")), p + ".tmp")
+            src = os.path.realpath(os.path.join(d, "KaSa"))
+            try:
+                stale = open(p + ".src").read() != src
+            except OSError:
+                stale = side == "ocaml" and bool(pk)  # a copy made before this record: patched now
+            if not os.path.exists(p) or stale or recopy or os.environ.get("KAFUZZ_RECOPY"):
+                shutil.copy(src, p + ".tmp")
                 os.replace(p + ".tmp", p)
+                with open(p + ".src", "w") as fh:
+                    fh.write(src)
             self.bins[side] = p
         base = os.environ.get("KAFUZZ_WORK") or os.environ.get("TMPDIR") or self.out
         os.makedirs(base, exist_ok=True)

@@ -417,7 +417,7 @@ fn frontend_vs_oracle_kasa_frontend() {
 }
 
 fn run_all() {
-    let mut oracle = match Oracle::spawn_named("oracle_kasa_frontend") {
+    let mut oracle = match Oracle::spawn_kasa("oracle_kasa_frontend") {
         Ok(o) => o,
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -451,7 +451,7 @@ fn run_all() {
                 Ok(v) => v,
                 Err(e) => {
                     failures.push(format!("{files:?} variant {v}: oracle failed: {e}"));
-                    oracle = Oracle::spawn_named("oracle_kasa_frontend").unwrap();
+                    oracle = Oracle::spawn_kasa("oracle_kasa_frontend").unwrap();
                     continue;
                 }
             };

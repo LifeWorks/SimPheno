@@ -88,6 +88,32 @@ pub fn patched_or_named(name: &str, ub: &str) -> PathBuf {
     patched_oracle_path(name, ub).unwrap_or_else(|| named_oracle_path(name))
 }
 
+/// The patched-KaSa directory `$KNOWN_DIFFS_PATCHED_BIN`
+/// (docs/rust-rewrite/KNOWN_DIFFS.md, "Patched KaSa oracle") when its
+/// `KASA_PATCHES` file lists a fix (a registry entry with
+/// `"patched_kasa": true`) and `KNOWN_DIFFS` is not `0`; `None` otherwise
+/// (the KaSa oracle tests then keep the unpatched oracles, as
+/// dev/oracle/known_diffs/patched_bin.sh does for the KaSa gates).
+pub fn patched_kasa_dir() -> Option<PathBuf> {
+    let d = PathBuf::from(std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")?);
+    let ok = !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0")
+        && std::fs::read_to_string(d.join("KASA_PATCHES")).is_ok_and(|l| l.lines().any(|l| !l.trim().is_empty()));
+    ok.then_some(d)
+}
+
+/// The KaSa stage oracle `name` (e.g. `oracle_kasa_reachability`): the
+/// patched `$KNOWN_DIFFS_PATCHED_BIN/NAME` when [`patched_kasa_dir`] is set
+/// and holds it, else [`named_oracle_path`].
+pub fn kasa_oracle_path(name: &str) -> PathBuf {
+    match patched_kasa_dir().map(|d| d.join(name)) {
+        Some(p) if p.exists() => {
+            eprintln!("patched KaSa oracle: {}", p.display());
+            p
+        }
+        _ => named_oracle_path(name),
+    }
+}
+
 /// True when the trace (or model) JSON `bytes` has a rule with a unary-rate
 /// radius (`"unary_rate":{"first":RATE,"second":RADIUS}`, the
 /// `JsonUtil.of_pair` form, with a non-null `RADIUS`). The unpatched OCaml
@@ -142,6 +168,13 @@ impl Oracle {
     /// The oracle executable `dev/oracle/NAME.exe` ([`named_oracle_path`]).
     pub fn spawn_named(name: &str) -> Result<Oracle, OracleError> {
         Self::spawn_at(named_oracle_path(name))
+    }
+
+    /// The KaSa stage oracle `NAME` ([`kasa_oracle_path`]: the patched one
+    /// of `$KNOWN_DIFFS_PATCHED_BIN` when its `KASA_PATCHES` lists a fix,
+    /// else `dev/oracle/NAME.exe`).
+    pub fn spawn_kasa(name: &str) -> Result<Oracle, OracleError> {
+        Self::spawn_at(kasa_oracle_path(name))
     }
 
     /// An oracle executable at an explicit path (e.g. the patched

@@ -9,7 +9,10 @@
 //! `KASA_REACH_EXTRA` (flags appended to every set), `KASA_REACH_OUT`
 //! (default a directory under the target dir), `JOBS`. Skipped (with a
 //! message) when the OCaml oracle is not built
-//! (`dune build dev/oracle/oracle_kasa_reachability.exe`).
+//! (`dune build dev/oracle/oracle_kasa_reachability.exe`). With
+//! `KNOWN_DIFFS_PATCHED_BIN` holding a patched KaSa (its `KASA_PATCHES`
+//! lists a fix), the OCaml side is its `oracle_kasa_reachability`
+//! (dev/oracle/known_diffs/patched_bin.sh `--kasa`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -18,7 +21,17 @@ use std::path::PathBuf;
 #[test]
 fn reachability_vs_oracle_kasa_reachability() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
-    let ocaml = repo.join("_build/default/dev/oracle/oracle_kasa_reachability.exe");
+    // the patched oracle of $KNOWN_DIFFS_PATCHED_BIN when its KASA_PATCHES
+    // lists a fix (docs/rust-rewrite/KNOWN_DIFFS.md, "Patched KaSa oracle")
+    let default = repo.join("_build/default/dev/oracle/oracle_kasa_reachability.exe");
+    let chosen = std::process::Command::new(repo.join("dev/oracle/known_diffs/patched_bin.sh"))
+        .args(["--kasa", "oracle_kasa_reachability"])
+        .arg(&default)
+        .output()
+        .expect("patched_bin.sh");
+    assert!(chosen.status.success(), "patched_bin.sh --kasa failed");
+    let ocaml = PathBuf::from(String::from_utf8(chosen.stdout).unwrap().trim_end());
+    eprintln!("OCaml oracle: {}", ocaml.display());
     if !ocaml.exists() {
         eprintln!("skipped: {} is not built", ocaml.display());
         return;

@@ -24,8 +24,8 @@ side comes from one of three places:
 
 | Oracle | Where | Used for |
 |---|---|---|
-| **Unpatched OCaml** | `_build/install/default/bin`, built with `dune build @install` in the opam switch `kappa-oracle` (OCaml 4.14.2; [ORACLE.md](ORACLE.md)). The Layer-2 module oracles are `dev/oracle/*.exe` (`dune build dev/oracle/<name>.exe`). | KaSa, KaDE (with hooks), and everything no fixed bug touches |
-| **Patched OCaml** | The OCaml sources plus the `oracle_patch` of every fixed upstream bug, built by `dev/oracle/known_diffs/build_patched.sh OUT` into `OUT/bin`. The gates find it through `KNOWN_DIFFS_PATCHED_BIN=OUT/bin`. | Fixes that change trajectories or stories: the OCaml KaSim, KaStor, KaSimAgent, KaMoHa and KappaSwitchman. Also the hooks of the KaDE fixes, and the patched Layer-2 oracles `kappa_oracle` (ValMap) and `oracle_causal` (story table). |
+| **Unpatched OCaml** | `_build/install/default/bin`, built with `dune build @install` in the opam switch `kappa-oracle` (OCaml 4.14.2; [ORACLE.md](ORACLE.md)). The Layer-2 module oracles are `dev/oracle/*.exe` (`dune build dev/oracle/<name>.exe`). | KaDE (with hooks), KaSa when the patched oracle's `KASA_PATCHES` is empty or missing, and everything no fixed bug touches |
+| **Patched OCaml** | The OCaml sources plus the `oracle_patch` of every fixed upstream bug, built by `dev/oracle/known_diffs/build_patched.sh OUT` into `OUT/bin`. The gates find it through `KNOWN_DIFFS_PATCHED_BIN=OUT/bin`. | Fixes that change trajectories or stories: the OCaml KaSim, KaStor, KaSimAgent, KaMoHa and KappaSwitchman. Also the hooks of the KaDE fixes, and the patched Layer-2 oracles `kappa_oracle` (ValMap) and `oracle_causal` (story table). KaSa, KaSaAgent and the KaSa stage oracles (`oracle_kasa_*`) only when `OUT/bin/KASA_PATCHES` lists a fix (registry `"patched_kasa": true`; since group 12). |
 | **Known-diff registry** | `dev/oracle/known_diffs/UB-<n>.json` (with `.py` hooks and `.patch` files), read by `dev/oracle/known_diffs.py` | Output-only fixes. A difference is reported as `KNOWN(UB-n)` only when a rule of a fixed bug explains it. Any other difference still fails. |
 
 Three switches control this:
@@ -35,16 +35,25 @@ Three switches control this:
   unpatched OCaml. That is how the reach of a bug is measured: run
   unpatched OCaml against patched OCaml.
 - `dev/oracle/known_diffs/patched_bin.sh OCAMLBIN DIR` builds a bin
-  directory with the five simulation tools taken from the patched oracle.
-  The gates that take OCaml binaries as arguments use it.
+  directory with the five simulation tools taken from the patched oracle,
+  plus KaSa and KaSaAgent when its `KASA_PATCHES` lists a fix (the
+  patched-KaSa path, KNOWN_DIFFS.md "Patched KaSa oracle"). The gates that
+  take OCaml binaries as arguments use it (since group 12 also
+  `kasa_cli_compare.sh` and `kasa_agent_compare.sh`). The KaSa stage
+  oracles follow the same switch: `patched_bin.sh --kasa NAME DEFAULT`
+  (kasa_reachability_oracle.sh), `known_diffs.patched_kasa_bin()`
+  (kasa_compare.py, kafuzz KaSa mode), oracle-client `kasa_oracle_path`
+  (the Rust stage-oracle tests).
 
 The details are in [KNOWN_DIFFS.md](KNOWN_DIFFS.md).
 
 **Current patched oracle** (2026-12-24):
-`/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`. Its `PATCHES` file lists
+`/data/fengs/kappa-hpc/runs/11/patched-ub120/bin`. Its `PATCHES` file lists
 UB-142, UB-148, UB-18, UB-1, UB-61, UB-3, UB-7, UB-11, UB-15, UB-14, UB-23,
-UB-27, UB-28, UB-29, UB-25, UB-26 and UB-32. UB-8, UB-9,
-UB-62, UB-4, UB-5, UB-6, UB-12 and UB-31 are part of these patches.
+UB-27, UB-28, UB-29, UB-25, UB-26, UB-32, UB-120, UB-121, UB-122 and
+UB-124. UB-8, UB-9, UB-62, UB-4, UB-5, UB-6, UB-12 and UB-31 are part of
+these patches. Its `KASA_PATCHES` lists UB-120, UB-121, UB-122 and UB-124:
+the KaSa gates use its KaSa, KaSaAgent and KaSa stage oracles.
 
 **Current lockstep reference**:
 `/data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched`. It was made
@@ -56,7 +65,7 @@ Both paths change whenever a new fix is added (section 5).
 
 Each change is tested by one gate run of three parts. Since 2026-12-22 the
 parts are split into PBS jobs of under an hour each. The template is
-`/data/fengs/kappa-hpc/runs/11/ub31/{build,tests,rest}.sh`. To make the
+`/data/fengs/kappa-hpc/runs/11/ub120/{build,tests,rest}.sh`. To make the
 gate for a new change, copy the three scripts to a new run directory.
 Then change `V=` (the output directory), `KNOWN_DIFFS_PATCHED_BIN`, and
 the lockstep reference.
