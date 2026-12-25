@@ -19,7 +19,7 @@ Remaining wrap-up items:
   UB-140 and UB-144 are fixed, remove or reword DV-3, DV-4 and DV-5
   (all three reworded 2026-12-25: emulation removed; DV-5 with group 17,
   UB-144/145/146/147 fixed and UB-151, UB-152 filed and fixed in Rust).
-  Batch b1 (2026-12-25, uncommitted): UB-16, UB-19, UB-150, UB-20,
+  Batch b1 (2026-12-25, 0b9f0660c): UB-16, UB-19, UB-150, UB-20,
   UB-21, UB-22, UB-24 fixed in Rust (patched oracle runs/11/patched-b1),
   UB-30 not a bug any more (cause UB-18); the snapshot's `STACK_LIMIT`
   emulation is gone. Left: the counters compiler's `MAX_CHAIN` /

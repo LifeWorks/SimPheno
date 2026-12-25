@@ -13,7 +13,7 @@ comparison against the patched OCaml KaStor ("Patched KaStor oracle"
 below). UB-3 with UB-4, UB-5, UB-6 (syntax-4/3 lexers; fixed in Rust
 2026-12-22): strict comparison against the patched lexers
 ("Patched lexers" below). Batch b1 (UB-16, UB-19, UB-150, UB-20, UB-21,
-UB-22, UB-24; fixed in Rust, uncommitted, 2026-12-25): strict comparison
+UB-22, UB-24; fixed in Rust 2026-12-25, 0b9f0660c): strict comparison
 against the patched OCaml ("Patched KaSim fixes of batch b1" below).
 Current combined patched oracle: runs/11/patched-b1/bin.
 
