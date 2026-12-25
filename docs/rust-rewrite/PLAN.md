@@ -1803,3 +1803,85 @@ malformed 540/540, AST 2000/2000 × 2; no stray files.
   jobs are split into parts of under an hour (TESTING.md). The last green
   gate, on the UB-61 tree, was jobs 319326 (build), 319327 (tests: 89
   binaries, 205 passed) and 319328 (comparisons).
+
+  Later fixes (2026-12-22 to 2026-12-25): UB-3/4/5/6 `f0a93b017`, UB-7
+  `3cc11f49f`, UB-141 `c937c145c` + `315ca0d79`, UB-11/12 `0b81b9cb7`,
+  UB-15/14 `4a1d874d8`, UB-23/27/28/29 `80d359c0d`, UB-25/26/31/32
+  `59f481abf`, patched-KaSa harness + UB-120/121/122/124 `ce5b96d1f`.
+  UPSTREAM_BUGS.md has the fix order and the status of every entry.
+
+## 12. Dropping OCaml (user decision 2026-12-25)
+
+The user decided to add these phases, and to keep emulating the remaining
+non-reproducible OCaml behaviour (DV-3, DV-4, DV-5) after the probes of
+groups 13, 17 and 18 have narrowed them. Order: finish the upstream fixes
+first (fix order in UPSTREAM_BUGS.md), then phases 11–16. **No OCaml file
+is deleted without asking the user** (phase 16).
+
+### Phase 11: freeze the oracle (golden files)
+Today every gate runs the OCaml binaries (unpatched and patched). Record
+their outputs once, so the gates can run without OCaml:
+- Golden directories for each gate: integration (`tests/integration`
+  READMEs and outputs), kasa/kade/kastor CLI compares, the agent and
+  switchman sessions, lockstep traces, the Layer-2 stage oracles (the
+  `oracle_*` tests: freeze their request/response pairs), and fixed
+  fuzz corpora (kafuzz seeds, astfuzz, malformed) with their OCaml
+  outputs. Both flavours: unpatched (for KNOWN rules) and the final
+  combined patched oracle.
+- A `--golden` mode in every harness (and an env var for the Rust tests)
+  that reads the frozen outputs instead of spawning OCaml; the live
+  oracle mode stays available while OCaml exists.
+- Size budget: store compressed, out of the main tree if large (a
+  separate data repo or release asset); record checksums.
+- Exit: every gate green in golden mode on a machine with no opam
+  switch.
+
+### Phase 12: parser without ocamlyacc
+The Rust parsers (`kappa-grammar`, the KaSa/KaDE/agent front ends) were
+written to reproduce ocamlyacc/ocamllex behaviour, including error
+positions and messages. Some code or tables may still be generated from
+or checked against the OCaml grammar files. Make them self-contained:
+- Inventory anything generated from `core/grammar/*.mly`/`*.mll` or
+  produced by an OCaml tool at build time; replace it with hand-written
+  or Rust-generated code checked into `rust/`.
+- Keep the error messages bit-exact (golden files of phase 11, plus the
+  grammar fuzzers).
+- Exit: `cargo build` needs no OCaml tool; grammar gates green in golden
+  mode.
+
+### Phase 13: cargo build and release
+- One workspace build producing every binary (KaSim, KaSa, KaDE,
+  KaStor, KaMoHa, KappaSwitchman, the agents), `cargo install` support,
+  version string per DV-2.
+- Release profile and CI: Linux x86_64/aarch64, macOS, Windows;
+  golden-mode gates in CI; tagged releases with binaries.
+- Replace the OCaml `Makefile`/dune targets users rely on with
+  equivalents (or document the mapping in `rust/README.md`).
+
+### Phase 14: kappy packaging
+`kappy` (Python client) drives the agents. Package it against the Rust
+binaries:
+- Wheels that bundle the Rust agents (maturin or a binary-in-wheel
+  layout), per platform; `setup.py`/`MANIFEST.in` updated or replaced by
+  `pyproject.toml`.
+- `tests/kappy` runs against the bundled Rust agents (it already passes
+  with them through the gates).
+
+### Phase 15: GUI in Rust (Tauri 2 + Leptos)
+The OCaml/js_of_ocaml web UI (`gui/`, `js/`, the JS workers) was out of
+scope for the rewrite. Replace it, without Electron:
+- Tauri 2 desktop app with a Leptos (WASM) front end; the simulation
+  runs in the Rust core (native in Tauri; optionally the same crates
+  compiled to WASM for a browser build).
+- Feature parity with the current UI, in steps: editor with syntax
+  highlighting and errors, simulation with plots, contact and influence
+  maps (KaSa), stories (KaStor), snapshots, the multi-project
+  workspace; then the KaMoHa/switchman protocol for remote engines.
+- Tests: Playwright (already used by the current UI) against both the
+  old and the new UI for the shared scenarios.
+
+### Phase 16: remove OCaml (ask first)
+When phases 11–15 are done and the user agrees: remove the OCaml sources,
+opam files, dune files and the js_of_ocaml UI; keep the golden files and
+the harnesses' golden mode; update README, CHANGES and the docs. Merging
+`rust-rewrite` into `main` is also a user decision.
