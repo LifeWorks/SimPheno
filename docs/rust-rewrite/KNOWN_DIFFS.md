@@ -26,9 +26,9 @@ comparison against the patched OCaml ("Patched KaStor fixes of batch b3"
 below).
 Batch b4 (UB-83, UB-100, UB-102, UB-105, UB-106, UB-107, UB-108, UB-109,
 UB-110, UB-118, UB-123, UB-125, UB-127, UB-129, UB-149; KaSa (b4,
-uncommitted)): strict comparison against the patched OCaml KaSa ("Patched
+18b3c5336)): strict comparison against the patched OCaml KaSa ("Patched
 KaSa fixes of batch b4" below). Current combined patched oracle:
-runs/11/patched-b4/bin (b4, uncommitted; before: runs/11/patched-b3/bin).
+runs/11/patched-b4/bin (b4, 18b3c5336; before: runs/11/patched-b3/bin).
 
 ## Problem
 
@@ -1072,7 +1072,7 @@ checks").
 
 ### Patched KaSa fixes of batch b4 (UB-83, UB-100, UB-102, UB-105, UB-106, UB-107, UB-108, UB-109, UB-110, UB-118, UB-123, UB-125, UB-127, UB-129, UB-149)
 
-**Status: Fixed in Rust (b4, uncommitted).** One patch per bug, each entry
+**Status: Fixed in Rust (b4, 18b3c5336).** One patch per bug, each entry
 with `"patched_kasa": true` and `"rules": []`: the KaSa side of every gate
 (kasa_compare, kasa_cli_compare, kasa_agent_compare, integration, the
 reachability oracle, kafuzz kasa, the `oracle_kasa_*` stage tests) runs
