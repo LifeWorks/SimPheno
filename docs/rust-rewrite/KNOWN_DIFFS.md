@@ -21,10 +21,10 @@ texts; fixed in Rust 2026-12-25, 21b04e4a2): strict comparison against
 the patched OCaml ("Patched KaStor fixes of batch b2" below).
 Batch b3 (UB-53, UB-54, UB-55, UB-56, UB-57, UB-58, UB-59, UB-67, UB-70,
 UB-71; story compression: strong pre-blackboard, event levels, the
-pseudo-inverse cut, the solver's counters (b3, uncommitted)): strict
+pseudo-inverse cut, the solver's counters (b3, 8773dd929)): strict
 comparison against the patched OCaml ("Patched KaStor fixes of batch b3"
 below). Current combined patched oracle: runs/11/patched-b3/bin (b3,
-uncommitted; before: runs/11/patched-b2/bin).
+8773dd929; before: runs/11/patched-b2/bin).
 
 ## Problem
 
@@ -1012,7 +1012,7 @@ numbers: UPSTREAM_BUGS.md, after UB-79.
 
 ### Patched KaStor fixes of batch b3 (UB-53, UB-54, UB-55, UB-56, UB-57, UB-58, UB-59, UB-67, UB-70, UB-71)
 
-**Status: Fixed in Rust (b3, uncommitted).** One patch per bug or per
+**Status: Fixed in Rust (b3, 8773dd929).** One patch per bug or per
 coupled group, each entry with `"rules": []`, compared **strictly against
 the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN`; all patches line-neutral
 and applied in this order:
