@@ -330,7 +330,8 @@ impl<'m> Sim<'m> {
             Modification::Din(rel, s) => {
                 let file = print_expr_val(&self.graph, &self.counter, s)?;
                 if self.state.flux.iter().any(|(name, k)| *name == file && k.kind == *rel) {
-                    outputs(Data::CounterWarning(CounterWarning::DinAlreadyOn(file.clone())));
+                    let w = CounterWarning::DinAlreadyOn(file.clone());
+                    outputs(Data::Warning(w.render(self.counter.current_time(), self.counter.current_event())));
                 }
                 let d = DinData::create(env.ast_rules.len(), self.counter.current_time(), *rel);
                 self.state.flux.insert(0, (file, d));
@@ -675,7 +676,8 @@ impl<'m> Sim<'m> {
                     let s = self.graph.snapshot(self.debug_mode, false, env, &self.counter)?;
                     crate::data::emit(outputs, Data::Snapshot("deadlock.ka".into(), s))?;
                 }
-                outputs(Data::CounterWarning(CounterWarning::Deadlock(activity)));
+                let w = CounterWarning::Deadlock(activity);
+                outputs(Data::Warning(w.render(self.counter.current_time(), self.counter.current_event())));
                 true
             }
         } else {

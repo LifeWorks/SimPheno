@@ -1,0 +1,21 @@
+--- a/core/simulation/generic_rule_interpreter.ml
++++ b/core/simulation/generic_rule_interpreter.ml
+@@ -919,14 +919,14 @@
+         raise
+           (ExceptionDefn.Malformed_Decl
+              ( Format.asprintf
+-                 "At t=%.2f %sctivity of rule %a has become negative (%f)"
++                 "At t=%.2f %s of rule %a has become negative (%f)" (* UB-21 *)
+                  (Counter.current_time counter)
+                  (if unary then
+-                    "Unary "
++                    "Unary activity"
+                   else
+-                    "")
++                    "Activity")
+                  (Model.print_rule ~noCounters:debug_mode ~env)
+-                 id act,
++                 (id / 2) act,
+                Model.get_ast_rule_rate_pos ~unary env syntax_id ))
+       )
+     in

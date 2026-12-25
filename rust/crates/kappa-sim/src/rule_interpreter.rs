@@ -1161,16 +1161,17 @@ impl Graph {
             } else {
                 ast.2 .0.r_rate.1.clone()
             };
-            // UB-21: the rule is printed with the activity id `id`
-            // (2 * rule (+ 1)) as rule id
+            // the rule `id / 2` of the activity slot `id` (2 * rule (+ 1)),
+            // "Activity"/"Unary activity" (UB-21 fixed: OCaml printed the
+            // rule `id`, or died on `index out of bounds`, and "ctivity")
             let mut r = Ok(());
             let msg = ocaml_compat::format::asprint(|f| {
                 f.print_string(format!(
-                    "At t={} {}ctivity of rule ",
+                    "At t={} {} of rule ",
                     ocaml_compat::printf::format_f(counter.current_time(), 2),
-                    if unary { "Unary " } else { "" }
+                    if unary { "Unary activity" } else { "Activity" }
                 ));
-                r = kappa_terms::model::print_rule(f, self.debug_mode, Some(env), id);
+                r = kappa_terms::model::print_rule(f, self.debug_mode, Some(env), id / 2);
                 f.print_string(format!(" has become negative ({})", ocaml_compat::printf::format_f(act, 6)));
             });
             r?;
@@ -1478,7 +1479,9 @@ impl Graph {
                     &rule.connected_components,
                 )?;
                 if l.is_empty() {
-                    outputs(Data::CounterWarning(crate::data::CounterWarning::NotApply(trace::print_event_kind(ek))));
+                    // the time of the moment it is emitted (UB-22 fixed)
+                    let w = crate::data::CounterWarning::NotApply(trace::print_event_kind(ek));
+                    outputs(Data::Warning(w.render(counter.current_time(), counter.current_event())));
                     Ok(false)
                 } else {
                     let k = l.random(&mut self.imp.random_state).map_err(rand_err)?;

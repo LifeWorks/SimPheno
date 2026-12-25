@@ -19,7 +19,7 @@ use kappa_grammar::eval::{self, Init};
 use kappa_grammar::lkappa_compiler;
 use kappa_ds::nbr::Nbr;
 use kappa_sim::counter::Counter;
-use kappa_sim::data::{CounterWarning, Data, DinData, Snapshot};
+use kappa_sim::data::{Data, DinData, Snapshot};
 use kappa_sim::rule_interpreter::Graph;
 use kappa_sim::state_interpreter::{build_initial_state_or_back, observables_values, State};
 use kappa_terms::alg_expr::BoolExpr;
@@ -68,12 +68,10 @@ fn parse_failure(o: kappa_grammar::driver::ParseOutcome) -> Result<Message, Kapp
     }
 }
 
-/// A log formatter's text, with the warnings whose OCaml printer reads the
-/// counter rendered at the end of the current simulation step
+/// A log formatter's text
 #[derive(Default)]
 pub struct LogBuf {
     pub bytes: Vec<u8>,
-    pending: Vec<(usize, CounterWarning)>,
 }
 
 impl LogBuf {
@@ -84,13 +82,6 @@ impl LogBuf {
     fn line(&mut self, s: &str) {
         self.bytes.extend(ocaml_compat::ostr::to_bytes(s).iter());
         self.bytes.push(b'\n');
-    }
-
-    fn render(&mut self, time: f64, event: i64) {
-        for (at, w) in std::mem::take(&mut self.pending).into_iter().rev() {
-            let r = w.render(time, event);
-            self.bytes.splice(at..at, r);
-        }
     }
 }
 
@@ -143,11 +134,6 @@ impl Sink {
             }
             Data::Log(s) => self.logbuf().line(&s),
             Data::Warning(w) => self.logbuf().push(&w),
-            Data::CounterWarning(c) => {
-                let b = self.logbuf();
-                let at = b.bytes.len();
-                b.pending.push((at, c));
-            }
             Data::TraceStep(st) => {
                 if !self.trace.is_empty() {
                     self.trace.push(b',');
@@ -454,10 +440,8 @@ impl Facade {
             self.dump_if_deadlocked,
         ) {
             Ok((sim, stop)) => {
-                let (t, e) = (sim.counter.current_time(), sim.counter.current_event());
                 let first = observables_values(env, &sim.graph, &sim.counter, None);
                 self.held = Held::new(Parts::of_sim(sim));
-                self.sink.log.render(t, e);
                 let first = first?;
                 self.sink.series.push(first.into_iter().map(Nbr::to_float).collect());
                 Ok(stop)
@@ -501,12 +485,10 @@ impl Facade {
                 let mut out = |d: Data| sink.go(env, d);
                 // OCaml: `set_graph t graph'` after `a_loop` and the pause
                 // test; an exception keeps the graph of before the step
-                let (stop, t, e) = self.held.with(env, |sim| {
+                let stop = self.held.with(env, |sim| {
                     sim.graph.checkpoint();
-                    let stop = sim.a_loop(&mut out);
-                    Ok::<_, KappaError>((stop, sim.counter.current_time(), sim.counter.current_event()))
+                    Ok::<_, KappaError>(sim.a_loop(&mut out))
                 })?;
-                self.sink.log.render(t, e);
                 let p = self.held.parts_mut()?;
                 let r = stop.and_then(|stop| Ok(stop || p.graph.value_bool(&p.counter, &self.pause_condition)?));
                 match r {
@@ -545,12 +527,7 @@ impl Facade {
         let env = &self.env;
         let sink = &mut self.sink;
         let mut out = |d: Data| sink.go(env, d);
-        let (r, t, e) = self.held.with(env, |sim| {
-            let r = sim.end_of_simulation(&mut out);
-            Ok::<_, KappaError>((r, sim.counter.current_time(), sim.counter.current_event()))
-        })?;
-        self.sink.log.render(t, e);
-        r
+        self.held.with(env, |sim| Ok::<_, KappaError>(sim.end_of_simulation(&mut out)))?
     }
 
     /// `Kappa_facade.pause`
@@ -600,10 +577,7 @@ impl Facade {
                     &e,
                 )
             };
-            let mut local = self.sink.redirect.take().unwrap_or_default();
-            if let Ok(p) = self.held.parts() {
-                local.render(p.counter.current_time(), p.counter.current_event());
-            }
+            let local = self.sink.redirect.take().unwrap_or_default();
             if let Ok(p) = self.held.parts_mut() {
                 if r.is_ok() {
                     p.graph.commit();

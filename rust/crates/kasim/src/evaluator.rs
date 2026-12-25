@@ -288,7 +288,6 @@ pub fn do_interactive_directives(
 ) -> KResult<(Vec<Modification>, Option<Model>, bool)> {
     let cc_preenv = PreEnv::of_env(env.domain());
     let mut contact_map2 = contact_map.clone();
-    let before = lkappa_compiler::contact_map_link_adds();
     let (e1, _) = {
         let mut w = warn(outputs);
         lkappa_compiler::modif_exprs_of_ast(
@@ -302,7 +301,10 @@ pub fn do_interactive_directives(
             e,
         )?
     };
-    if lkappa_compiler::contact_map_link_adds() != before {
+    // a link type that the contact map does not have (UB-24 fixed: OCaml
+    // compared the entries physically, and every bond of the interventions
+    // stores a fresh entry, even for a known link type)
+    if contact_map2.iter().zip(contact_map).any(|(a, b)| a.iter().zip(b).any(|(x, y)| x.1 != y.1)) {
         return Err(KappaError::malformed("Creating new link type is forbidden", &Loc::dummy()));
     }
     let (cc_preenv2, e2) = {

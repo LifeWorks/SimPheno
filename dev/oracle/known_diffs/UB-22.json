@@ -1,0 +1,15 @@
+{
+  "ub": "UB-22",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Three KaSim warnings (force_rule 'At t=%f, %a does not apply (anymore)', $DIN 'At t=%f, e=%i: tracking DIN into ... was already on', the deadlock warning) read the mutable counter in their printing closure; the KaSim CLI buffers warnings and prints them at Outputs.flush_warning (after the initial state and at the end), so they showed the time/event of the flush, not of the moment they were emitted. Now the values are taken when the warning is emitted (the agents, which print at once, are unchanged). Rust: the warnings are rendered at emission (kappa-sim data.rs CounterWarning::render, rule_interpreter.rs, state_interpreter.rs); Data::CounterWarning, Outputs::counter_now and the agents' deferred LogBuf rendering are deleted. OCaml: UB-22.patch (generic_rule_interpreter.ml, state_interpreter.ml; line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-22.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

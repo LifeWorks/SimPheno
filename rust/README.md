@@ -160,12 +160,23 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-147 | KappaSwitchman | `LOCAL_INFLUENCE_MAP` replies swapped `fwd` and `bwd`. |
 | UB-151 | KaMoHa | A huge file position made OCaml allocate its whole slot array (out of memory); Rust answers. OCaml not patched. |
 | UB-152 | KappaSwitchman | With an agent binary missing, OCaml's answers depended on timing (answered, refused, `SIGPIPE`, hang); Rust refuses every request. OCaml not patched. |
+| UB-16 | KaSim and agents | A `$SPECIES_OF` file name made of several pieces was written with the pieces reversed (`"sp_".[E].".ka"` gave `.ka10sp_`). The pieces are now in order. |
+| UB-150 (with UB-19) | KaSim and agents | Snapshots (`$SNAPSHOT`, `deadlock.ka`, the agents' snapshots) and `$SPECIES_OF` species printed a counter's value minus its declared minimum, so the snapshot of a counter declared `c{=5 / +=10}` could not be read back. They now print the value. A cycle of counter agents (UB-19, which only a raw site graph can have) is an error instead of an endless recursion. |
+| UB-20 | KaSim and agents | A token in a `%mod` condition was printed `\|\|t\|\|` in `inputs.ka`, which does not parse back. It is now `\|t\|`. |
+| UB-21 | KaSim and agents | The "activity has become negative" error named the wrong rule, or died with `index out of bounds`, and read "ctivity". It now names the rule ("Activity of rule r1 has become negative"). |
+| UB-22 | KaSim | Three warnings printed at the end of the run (`... does not apply (anymore)`, a `$DIN` already on, the deadlock warning) showed the time and event of the end of the run. They now show those of the moment they happened. |
+| UB-24 | KaSim interactive mode and agents | An intervention whose mixture holds a bond (`$ADD 2 A(x[1]), B(y[1])`) was refused as "Creating new link type is forbidden" even when the model has that link. It is now applied; a link the model does not have is still refused. |
 
 Because UB-1 is fixed, three upstream integration tests no longer match
 their `.ref` files when you run them with the Rust KaSim:
 `tests/integration/simulation/{distance_unary_a_bn_c,mixture_and_intervention,overlapping_unaries}`.
 Those `.ref` files record the trajectories of the OCaml KaSim, which still
 has the bug. They have been left unchanged on purpose for now.
+Likewise, because of UB-22 and UB-150,
+`tests/integration/cflows/abc/output/error.log.ref` (the time of a
+warning) and the `counter_perturbation.ka.ref` snapshots of
+`tests/integration/compiler/{counters_everywhere,counters_signature_with_contact_map}`
+(counter values) hold the outputs of the unfixed OCaml.
 
 [`docs/rust-rewrite/KNOWN_DIFFS.md`](../docs/rust-rewrite/KNOWN_DIFFS.md)
 explains how the test gates still check the fixed tools strictly. The

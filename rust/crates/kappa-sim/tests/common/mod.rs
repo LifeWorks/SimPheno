@@ -641,14 +641,17 @@ pub struct Rec<'a, 'm> {
 impl Rec<'_, '_> {
     pub fn emit(&mut self, op: Value) -> Value {
         let r = self.ctx.run(&op);
-        // UB-19: on a cyclic counter chain OCaml's `species`/`snapshot`
-        // recurse until the stack overflows, and the native oracle does not
-        // reliably turn that into `Stack_overflow` (it can die with SIGSEGV,
-        // losing the whole sequence). Keep such ops out of the oracle
-        // sequence. (Rust's `Stack overflow` answer on these cases was
-        // checked against the oracle built from 79bb5f82d, where OCaml did
-        // raise `Stack_overflow`.)
-        if matches!(op[0].as_str(), Some("species" | "snapshot")) && r[0][0] == "exn" && r[0][1] == "Stack overflow" {
+        // UB-19 (fixed in Rust): on a cyclic counter chain the unpatched
+        // OCaml `species`/`snapshot` recurse until the stack overflows, and
+        // the native oracle does not reliably turn that into
+        // `Stack_overflow` (it can die with SIGSEGV, losing the whole
+        // sequence); Rust raises `Internal_Error "Cyclic chain of counter
+        // agents"`, as the patched OCaml (dev/oracle/known_diffs/UB-19.patch)
+        // does. Keep such ops out of the oracle sequence.
+        if matches!(op[0].as_str(), Some("species" | "snapshot"))
+            && r[0][0] == "Internal_Error"
+            && r[0][1].as_str().is_some_and(|m| m.contains("Cyclic chain of counter agents"))
+        {
             UB19_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return r;
         }

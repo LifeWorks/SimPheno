@@ -1,0 +1,11 @@
+--- a/core/term/kappa_printer.ml
++++ b/core/term/kappa_printer.ml
+@@ -33,7 +33,7 @@
+ 
+ let bool_expr ~noCounters ?env =
+   Alg_expr.print_bool (cc_mix ~noCounters ?env)
+-    (fun f i -> Format.fprintf f "|%a|" (Model.print_token ?env) i)
++    (Model.print_token ?env) (* UB-20: Alg_expr.print adds the bars *)
+     (Model.print_alg ?env)
+ 
+ let print_expr ~noCounters ?env f =

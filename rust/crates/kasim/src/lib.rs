@@ -454,7 +454,6 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
         f.print_string("+ Building initial state");
         f.print_flush();
     });
-    ctx.outputs.counter_now = (c.counter.current_time(), c.counter.current_event());
     let Ctx { outputs, colors, .. } = ctx;
     let mut out = |d: Data| outputs.go(colors, d);
     let (mut sim, stop) = build_initial_state(
@@ -469,7 +468,6 @@ fn main(a: &Args, argv: &[String], ctx: &mut Ctx) -> Result<i32, Failure> {
         c.conf.max_consecutive_clash,
         c.conf.dump_if_deadlocked,
     )?;
-    ctx.outputs.counter_now = (sim.counter.current_time(), sim.counter.current_event());
     check_output(&mut ctx.outputs)?;
     with_out(|f| f.print_string(format!(" ({} agents)", sim.graph.edges.stats().nb_agents)));
     if a.show_efficiency {
@@ -549,9 +547,7 @@ struct RunCtx<'a> {
 fn a_step(ctx: &mut Ctx, run: &RunCtx<'_>, sim: &mut Sim<'_>) -> Result<bool, Failure> {
     let Ctx { outputs, colors, .. } = &mut *ctx;
     let mut out = |d: Data| outputs.go(colors, d);
-    let r = sim.a_loop(&mut out);
-    outputs.counter_now = (sim.counter.current_time(), sim.counter.current_event());
-    let stop = r?;
+    let stop = sim.a_loop(&mut out)?;
     check_output(&mut ctx.outputs)?;
     if run.check_invariants {
         if let Err(m) = kappa_sim::invariants::check(sim) {
@@ -632,9 +628,7 @@ fn finalize(ctx: &mut Ctx, run: &RunCtx<'_>, sim: &mut Sim<'_>, progress: &mut p
     {
         let Ctx { outputs, colors, .. } = &mut *ctx;
         let mut out = |d: Data| outputs.go(colors, d);
-        let r = sim.end_of_simulation(&mut out);
-        outputs.counter_now = (sim.counter.current_time(), sim.counter.current_event());
-        r?;
+        sim.end_of_simulation(&mut out)?;
     }
     check_output(&mut ctx.outputs)?;
     progress.complete(sim.counter.current_time(), sim.counter.current_event());
@@ -790,7 +784,7 @@ fn toplevel(ctx: &mut Ctx, run: &RunCtx<'_>, held: &mut Held, progress: &mut pro
                     let (e2, env2, stop) = {
                         let Ctx { outputs, colors, .. } = &mut *ctx;
                         let mut out = |d: Data| outputs.go(colors, d);
-                        let r = evaluator::do_interactive_directives(
+                        evaluator::do_interactive_directives(
                             a.debug,
                             &mut out,
                             a.sharing,
@@ -799,11 +793,7 @@ fn toplevel(ctx: &mut Ctx, run: &RunCtx<'_>, held: &mut Held, progress: &mut pro
                             &c.env,
                             held,
                             &e,
-                        );
-                        if let Ok(p) = held.parts() {
-                            outputs.counter_now = (p.counter.current_time(), p.counter.current_event());
-                        }
-                        r?
+                        )?
                     };
                     check_output(&mut ctx.outputs)?;
                     lwt::print("\u{2714} ".as_bytes());

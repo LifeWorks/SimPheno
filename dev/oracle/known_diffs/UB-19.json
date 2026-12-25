@@ -1,0 +1,19 @@
+{
+  "ub": "UB-19",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Snapshot.counter_value recursed (non-tail, no visited set): forever (Stack_overflow) on a cycle of counter agents, which only a raw Edges graph can have, and also on very long chains. Now iterative (explicit stack, same depth-first order) with a visited set: a node reached twice raises Internal_Error \"Cyclic chain of counter agents\". Rust: kappa-sitegraph/src/snapshot.rs (the STACK_LIMIT = 100 000 Stack-overflow emulation is deleted). Not reachable from a model: a chain long enough to overflow OCaml's snapshot overflows the counters compiler first (add_incr/link_incr, MAX_CHAIN in Rust). OCaml: UB-19.patch (snapshot.ml); strict against the patched oracle; kappa-sim oracle_edges (unpatched kappa_oracle) keeps the cyclic-chain species/snapshot ops out of the oracle sequences.",
+  "oracle_patch": "UB-19.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

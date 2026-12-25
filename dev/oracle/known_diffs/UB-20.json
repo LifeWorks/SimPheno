@@ -1,0 +1,19 @@
+{
+  "ub": "UB-20",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kappa_printer.bool_expr printed tokens with a second pair of bars (Alg_expr.print already prints TOKEN_ID as |t|): `%mod: |t| > 3 do ...` was written `%mod: (||t|| > 3) do ...` in inputs.ka and the compiled-model dumps, which does not parse back. Now the bare token printer, as Kappa_printer.alg_expr. Rust: kappa-terms/src/kappa_printer.rs bool_expr. OCaml: UB-20.patch (one line, line-neutral); strict against the patched oracle (KaSim inputs.ka, agents, kappa_oracle printers).",
+  "oracle_patch": "UB-20.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

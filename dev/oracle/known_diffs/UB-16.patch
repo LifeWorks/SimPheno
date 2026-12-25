@@ -1,0 +1,11 @@
+--- a/core/grammar/lKappa_compiler.ml
++++ b/core/grammar/lKappa_compiler.ml
+@@ -2549,7 +2549,7 @@
+     | DINOFF l -> DINOFF (List.rev_map map_print (List.rev l))
+     | SPECIES_OF (b, l, m) ->
+       SPECIES_OF
+-        (b, List.rev_map map_print l, Loc.map_annot replace_counter_by_invert m)
++        (b, List.rev_map map_print (List.rev l), Loc.map_annot replace_counter_by_invert m) (* UB-16 *)
+   in
+   let perturbations =
+     List.rev_map

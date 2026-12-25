@@ -7,7 +7,7 @@ use crate::cli_init::Failure;
 use crate::kappa_files::{check_suffix, FileError, KappaFiles};
 use crate::pp_svg;
 use kappa_ds::nbr::Nbr;
-use kappa_sim::data::{print_cc, print_snapshot, CounterWarning, Data, DinData, Snapshot};
+use kappa_sim::data::{print_cc, print_snapshot, Data, DinData, Snapshot};
 use kappa_sitegraph::user_graph::{CcNode, ConnectedComponent, Links, Site};
 use kappa_terms::primitives::DinKind;
 use ocaml_compat::format::{BoxType, Formatter};
@@ -42,12 +42,6 @@ impl Chan {
 /// `Model.print_ast_rule ~noCounters ~env`
 pub type ActsPrinter<'a> = &'a dyn Fn(&mut Formatter, usize) -> kappa_ds::error::KResult<()>;
 
-/// A buffered warning
-enum Pending {
-    Text(Vec<u8>),
-    Counter(CounterWarning),
-}
-
 /// `Outputs.format` of the plot
 enum Plot {
     StandBy(String, String, Vec<String>),
@@ -75,11 +69,8 @@ pub struct Outputs {
     plot: Option<Plot>,
     trace: Option<std::io::BufWriter<File>>,
     trace_not_empty: bool,
-    warning_buffer: Vec<Pending>,
-    /// `(Counter.current_time, Counter.current_event)` of the simulation
-    /// counter, kept up to date by the caller: what the lazily printed
-    /// warnings (`Data.CounterWarning`) read when they are flushed
-    pub counter_now: (f64, i64),
+    /// the rendered warnings, printed by `flush_warning`
+    warning_buffer: Vec<Vec<u8>>,
     inputs: Option<File>,
     /// the first error met while writing (OCaml raises it out of the
     /// simulation loop)
@@ -127,7 +118,6 @@ impl Outputs {
             trace: None,
             trace_not_empty: false,
             warning_buffer: Vec::new(),
-            counter_now: (0., 0),
             inputs: None,
             error: None,
         }
@@ -325,18 +315,14 @@ impl Outputs {
 
     /// `Outputs.flush_warning ()`
     pub fn flush_warning(&mut self) {
-        let (t, e) = self.counter_now;
         for w in self.warning_buffer.drain(..) {
-            match w {
-                Pending::Text(w) => ocaml_compat::stdio::print_err(&w),
-                Pending::Counter(c) => ocaml_compat::stdio::print_err(c.render(t, e)),
-            }
+            ocaml_compat::stdio::print_err(&w);
         }
     }
 
     /// Buffer a rendered warning (`Data.Warning`).
     pub fn warning(&mut self, w: Vec<u8>) {
-        self.warning_buffer.push(Pending::Text(w));
+        self.warning_buffer.push(w);
     }
 
     fn close_input(&mut self, event: Option<i64>) {
@@ -458,11 +444,7 @@ impl Outputs {
                 Ok(())
             }
             Data::Warning(w) => {
-                self.warning_buffer.push(Pending::Text(w));
-                Ok(())
-            }
-            Data::CounterWarning(c) => {
-                self.warning_buffer.push(Pending::Counter(c));
+                self.warning_buffer.push(w);
                 Ok(())
             }
             Data::TraceStep(step) => {

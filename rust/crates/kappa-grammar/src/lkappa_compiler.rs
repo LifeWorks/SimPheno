@@ -101,7 +101,6 @@ fn build_l_type(
 /// `add_link_contact_map ?contact_map sty sp dty dp`.
 pub fn add_link_contact_map(cm: Option<&mut ContactMap>, sty: usize, sp: usize, dty: usize, dp: usize) -> KResult<()> {
     let Some(cm) = cm else { return Ok(()) };
-    LINK_ADDS.with(|c| c.set(c.get() + 1));
     let get = |cm: &ContactMap, a: usize, s: usize| {
         cm.get(a).and_then(|x| x.get(s)).cloned().ok_or_else(KappaError::index_out_of_bounds)
     };
@@ -2244,12 +2243,9 @@ fn translate_clte_into_cgte(mut c: ParsingCompil) -> KResult<ParsingCompil> {
             ModifExpr::DinOff(l) => ModifExpr::DinOff(map_prints(l)?),
             ModifExpr::SpeciesOf(b, l, (mx, p)) => {
                 let m2 = replace_counter_by_invert(&conv, mx)?;
-                // OCaml: [List.rev_map map_print l]: the list is reversed (sic, UB-16)
-                let mut l2 = Vec::with_capacity(l.len());
-                for x in l {
-                    l2.insert(0, map_print(x)?);
-                }
-                ModifExpr::SpeciesOf(*b, l2, (m2, p.clone()))
+                // the file name pieces in order, as the other effects (UB-16
+                // fixed: OCaml's [List.rev_map map_print l] reversed them)
+                ModifExpr::SpeciesOf(*b, map_prints(l)?, (m2, p.clone()))
             }
         })
     };
@@ -2306,19 +2302,6 @@ fn inits_of_ast(
         }
     }
     Ok(init)
-}
-
-thread_local! {
-    static LINK_ADDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// How many times `add_link_contact_map` stored into a contact map so far
-/// (on this thread). OCaml stores a fresh pair each time, so a caller that
-/// compares the contact map entries physically (`Evaluator`'s "Creating new
-/// link type is forbidden") sees a change at each call, even when the link
-/// type was already there.
-pub fn contact_map_link_adds() -> u64 {
-    LINK_ADDS.with(|c| c.get())
 }
 
 /// `LKappa_compiler.bool_expr_of_ast ~warning ~syntax_version sigs

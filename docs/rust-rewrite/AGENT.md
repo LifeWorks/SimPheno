@@ -25,7 +25,8 @@ in `kappa_grammar::driver`. Upstream behaviours kept on purpose:
   at start* (`init_result.env`), and `finalize` uses it as well;
 - `Syntax_Error`/`Malformed_Decl` of a command are printed (`Pp.error`)
   and the toplevel goes on; other exceptions end the program;
-- an intervention that uses a bond is refused (UB-24).
+- an intervention that uses a bond was refused (UB-24); fixed in Rust
+  (batch b1): only a link type the model does not have is refused.
 
 ### stdout: `Lwt_io.stdout` and `Format`
 

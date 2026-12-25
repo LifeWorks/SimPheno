@@ -12,7 +12,10 @@ table; fixed in Rust 2026-12-22) change the stories KaStor finds: strict
 comparison against the patched OCaml KaStor ("Patched KaStor oracle"
 below). UB-3 with UB-4, UB-5, UB-6 (syntax-4/3 lexers; fixed in Rust
 2026-12-22): strict comparison against the patched lexers
-("Patched lexers" below).
+("Patched lexers" below). Batch b1 (UB-16, UB-19, UB-150, UB-20, UB-21,
+UB-22, UB-24; fixed in Rust, uncommitted, 2026-12-25): strict comparison
+against the patched OCaml ("Patched KaSim fixes of batch b1" below).
+Current combined patched oracle: runs/11/patched-b1/bin.
 
 ## Problem
 
@@ -893,6 +896,48 @@ Reach (OCaml vs OCaml, strict, seed 1111, runs/11/ub144/reach): UB-146 alone
 2000 random sessions: 200 with a negative position, 261 through taken slots
 only), switchman 111 / 1460 (22 with `fwd`/`bwd` differences, UB-147).
 Gate (runs/11/ub144 build.sh / tests.sh / rest1.sh / rest2.sh, PBS 348817, 348835, 348836, 348837, every part under 1 h, `KNOWN_DIFFS_PATCHED_BIN` = runs/11/patched-ub144/bin): release build and clippy 0 warnings; 105 test binaries 0 failures (252 tests); fuzz_regressions 20/20 under load; integration 159 OK and 264 OK with the Rust KaSim/KaStor/KaSa/KaDE; kasa cli 124 OK; kade compare integration SAME 67, cli SAME 112 KNOWN 8, fuzz SAME 2369 SKIP 239 KNOWN 92 (UB-15 1, UB-135 2, UB-137 37, UB-142 47, UB-143 13), DIFF 0; kasa agent SAME 2010; lockstep 57 OK; kamoha 3841 SAME + 3 KNOWN(UB-151) (huge0-2) of 3844; agents cli 81/82 identical + 1 KNOWN(UB-152) (`dir:KaMoHa,KaSimAgent`: OCaml answered the first request in its runs); agent stack (all-Rust) direct 453/453, switchman 39/39, tests/kappy OK, malformed 540/540, AST mutants 2000/2000 x 2; switchman 1496 SAME + 3 SAME(timeout) of 1499; no stray files (`kappa-mvbdu` tests now work in a temporary directory).
+
+### Patched KaSim fixes of batch b1 (UB-16, UB-19, UB-150, UB-20, UB-21, UB-22, UB-24)
+
+**Status: Fixed in Rust (2026-12-25).** One patch per bug,
+each entry with `"oracle_patch"` and `"rules": []`, i.e. compared **strictly
+against the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN`:
+
+- `UB-16.patch` (lKappa_compiler.ml, one line): `$SPECIES_OF` file name
+  pieces in order.
+- `UB-19.patch` (snapshot.ml): `counter_value` iterative with a visited set
+  (`Internal_Error "Cyclic chain of counter agents"`); `UB-150.patch`
+  (snapshot.ml, applied after UB-19.patch): snapshot/species counters are
+  the chain length plus the declared minimum.
+- `UB-20.patch` (kappa_printer.ml, one line): tokens of boolean
+  expressions printed `|t|`, not `||t||`.
+- `UB-21.patch` (generic_rule_interpreter.ml): the negative-activity error
+  names rule `id / 2`, "Activity"/"Unary activity".
+- `UB-22.patch` (generic_rule_interpreter.ml, state_interpreter.ml): three
+  warnings take the time/event when they are emitted, not when the CLI
+  flushes its warning buffer.
+- `UB-24.patch` (evaluator.ml, one line): interactive interventions compare
+  the contact map's link sets, not its entries physically.
+
+All but UB-19/UB-150 are line-neutral (snapshot.ml has no `assert` or
+`__POS__`), so the `Assertion failed` locations that Rust reproduces do not
+move. KaSim, KaStor and the agents come from the patched directory through
+`patched_bin.sh` and kafuzz (nothing new to wire); the Layer-2 tests that
+read `$KNOWN_DIFFS_PATCHED_BIN/kappa_oracle` (kappa-grammar `oracle_compile`,
+`oracle_lkappa_compiler`, `oracle_compiled_json`; kappa-sim `oracle_printers`)
+compare with the patched printers and compiler. `kappa-sim/tests/oracle_edges.rs`
+keeps the unpatched `kappa_oracle` and leaves the species/snapshot ops on a
+cyclic counter chain (UB-19) out of its oracle sequences. `fuzz_regressions`
+case 09 needs UB-21 (`"patched_oracle": "UB-21"`). Lockstep reference
+unchanged (no trajectory changes). Current combined patched oracle:
+/data/fengs/kappa-hpc/runs/11/patched-b1/bin (patched-ub144 set + the seven
+patches); gate template runs/11/b1/{build,tests,rest1,rest2}.sh.
+
+Reach (patched-ub144 vs patched-b1 OCaml, strict): integration 3 of 159
+tests (`cflows/abc` error.log: UB-22; `compiler/counters_everywhere`,
+`compiler/counters_signature_with_contact_map` counter_perturbation.ka:
+UB-150), examples 0 of 202 runs, interactive sessions 63 of 124 (62 UB-21,
+`m_bond` UB-24), kafuzz (KaSim mode, 1500 models from seed 7210000, 3172 runs): 480 runs differ, every one explained by the batch (runs/11/b1/classify.py: UB-20 153 runs / 68 models, UB-16 157 / 101 (with `trace.json`, which holds the compiled intervention), UB-22 109 / 56, UB-150 98 / 50, UB-21 71 / 33; none unexplained). Of these, the kafuzz reach of each bug is quoted in its UPSTREAM_BUGS.md entry. Split gate runs/11/b1 ({build,tests,rest1,rest2}.sh, PBS 349268, 349276, 349273, 349274, every part under 1 h, `KNOWN_DIFFS_PATCHED_BIN` = runs/11/patched-b1/bin): release build and clippy 0 warnings; 107 test binaries 0 failures (261 tests); fuzz_regressions 20/20 under load; integration 159 OK and 264 OK with the Rust KaSim/KaStor/KaSa/KaDE; kasa cli 124 OK; kade compare fuzz SAME 2369 SKIP 239 KNOWN 92, DIFF 0; kasa agent SAME 2010; lockstep 57 OK; kamoha 3841 SAME + 3 KNOWN(UB-151); agents cli 80/82 identical + 2 KNOWN(UB-152) (timing-dependent OCaml side, as before); agent stack (all-Rust) direct 453/453, switchman 39/39, tests/kappy OK, malformed 540/540, AST mutants 2000/2000 x 2; switchman 1496 SAME + 3 SAME(timeout); no stray files.
 
 ## Option alias substitution (UB-141)
 

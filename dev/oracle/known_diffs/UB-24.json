@@ -1,0 +1,18 @@
+{
+  "ub": "UB-24",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Evaluator.do_interactive_directives refused every intervention whose mixture holds a bond with 'Creating new link type is forbidden': it compared the contact-map entries physically (x != contact_map.(n).(s)), and LKappa_compiler.add_link_contact_map stores a fresh entry at each bond even for a known link type. Now the link sets are compared (Mods.Int2Set.equal); a really new link type is still refused with the same message. Rust: kasim/src/evaluator.rs do_interactive_directives (the LINK_ADDS counter of lkappa_compiler.rs is deleted). OCaml: UB-24.patch (line-neutral); strict against the patched oracle (KaSim interactive mode, KaSimAgent/KappaSwitchman interventions).",
+  "oracle_patch": "UB-24.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -1,0 +1,57 @@
+--- a/core/simulation/generic_rule_interpreter.ml
++++ b/core/simulation/generic_rule_interpreter.ml
+@@ -1176,13 +1176,13 @@
+            (Model.domain env) state.edges rule.Primitives.connected_components
+        with
+       | [] ->
+-        let () =
++        let t = Counter.current_time counter in let () = (* UB-22: the time of now *)
+           outputs
+             (Data.Warning
+                ( None,
+                  fun f ->
+                    Format.fprintf f "At t=%f, %a does not apply (anymore)"
+-                     (Counter.current_time counter)
++                     t
+                      (Trace.print_event_kind ~env)
+                      event_kind ))
+         in
+--- a/core/simulation/state_interpreter.ml
++++ b/core/simulation/state_interpreter.ml
+@@ -193,14 +193,14 @@
+           (fun (name, x) -> file = name && x.Data.din_kind = rel)
+           state.flux
+       then
+-        outputs
++        let t = Counter.current_time counter and e = Counter.current_event counter in outputs (* UB-22 *)
+           (Data.Warning
+              ( None,
+                fun f ->
+                  Format.fprintf f
+                    "At t=%f, e=%i: tracking DIN into \"%s\" was already on"
+-                   (Counter.current_time counter)
+-                   (Counter.current_event counter)
++                   t
++                   e
+                    file ))
+     in
+     let () =
+@@ -624,15 +624,15 @@
+                      graph ))
+         in
+         let () =
+-          outputs
++          let t = Counter.current_time counter and e = Counter.current_event counter in outputs (* UB-22 *)
+             (Data.Warning
+                ( None,
+                  fun f ->
+                    Format.fprintf f
+                      "A deadlock was reached after %d events and %Es (Activity \
+                       = %.5f)"
+-                     (Counter.current_event counter)
+-                     (Counter.current_time counter)
++                     e
++                     t
+                      activity ))
+         in
+         true, graph, state

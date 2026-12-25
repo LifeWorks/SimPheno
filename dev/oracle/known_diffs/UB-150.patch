@@ -1,0 +1,26 @@
+--- a/core/siteGraphs/snapshot.ml
++++ b/core/siteGraphs/snapshot.ml
+@@ -191,9 +191,20 @@
+                        with Renaming.Undefined | Invalid_argument _ -> dn_id
+                      in
+                      if Signature.is_counter_agent sigs cc.(dn_id).node_type
+-                     then
+-                       User_graph.Counter (counter_value cc (dn_id, s) 0)
+-                     else
++                     then (
++                       (* UB-150: the value is the chain length plus the
++                          counter's declared minimum *)
++                       let v = counter_value cc (dn_id, s) 0 in
++                       let cmin =
++                         match
++                           Signature.counter_of_site_id id
++                             (Signature.get sigs ag.node_type)
++                         with
++                         | Some { Signature.counter_info_min = Some m; _ } -> m
++                         | None | Some _ -> 0
++                       in
++                       User_graph.Counter (v + cmin)
++                     ) else
+                        User_graph.Port
+                          {
+                            User_graph.port_links =

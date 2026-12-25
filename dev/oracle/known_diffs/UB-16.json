@@ -1,0 +1,19 @@
+{
+  "ub": "UB-16",
+  "status": "fixed",
+  "commit": "",
+  "summary": "LKappa_compiler.translate_clte_into_cgte wrote the file name pieces of $SPECIES_OF in reverse order (List.rev_map map_print l, where STOP/SNAPSHOT/PRINT/DIN/DINOFF use List.rev_map map_print (List.rev l)): `$SPECIES_OF A() [true] > \"sp_\".[E].\".ka\"` wrote `.ka10sp_`; the printed intervention (inputs.ka, compiled model JSON) was reversed too. Single-piece names were unaffected. Now in order (same evaluation order as the other effects). Rust: kappa-grammar/src/lkappa_compiler.rs (map_prints). OCaml: UB-16.patch (one line, line-neutral); compared strictly against the patched oracle $KNOWN_DIFFS_PATCHED_BIN (KaSim, agents, kappa_oracle compile tests).",
+  "oracle_patch": "UB-16.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

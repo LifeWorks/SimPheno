@@ -87,10 +87,6 @@ pub enum Data {
     /// `Warning (pos, msg)`, already rendered as `Data.print_warning`
     /// prints it on a fresh `err_formatter` line (see [`render_warning`])
     Warning(Vec<u8>),
-    /// A `Warning` whose OCaml printer reads the (mutable) counter: it is
-    /// rendered when the warning buffer is flushed, with the counter's
-    /// values at that moment (see [`CounterWarning::render`])
-    CounterWarning(CounterWarning),
     /// `Snapshot (file, s)`
     Snapshot(String, Snapshot),
     /// `Print {file_line_name; file_line_text}`
@@ -142,10 +138,10 @@ pub fn warning(pos: Option<&Loc>, msg: &str) -> Data {
     Data::Warning(render_warning(pos, &mut |f| f.print_string(msg)))
 }
 
-/// The warnings of the simulator whose OCaml closures read
-/// `Counter.current_time counter`/`Counter.current_event counter` when the
-/// buffered warning is printed (`Outputs.flush_warning`), not when it is
-/// emitted
+/// The warnings of the simulator that print the counter: rendered with the
+/// time and event of the moment they are emitted (UB-22 fixed: the OCaml
+/// closures read `Counter.current_time counter`/`Counter.current_event
+/// counter` when the KaSim CLI flushes its warning buffer)
 #[derive(Debug, Clone)]
 pub enum CounterWarning {
     /// `force_rule`: "At t=%f, %a does not apply (anymore)" (the event kind text)

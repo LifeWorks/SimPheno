@@ -1,0 +1,18 @@
+{
+  "ub": "UB-21",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Generic_rule_interpreter.store_activity: the negative-activity error printed the rule of index id (the activity slot, 2 * rule (+1 for the unary rate)) instead of id / 2, so it named the wrong rule or died with Invalid_argument \"index out of bounds\" (exit 2) for the upper half of the rules, and the format \"%sctivity\" printed \"ctivity\"/\"Unary ctivity\". Now `At t=%.2f Activity|Unary activity of rule <rule id/2> has become negative (%f)` at the same location. Rust: kappa-sim/src/rule_interpreter.rs Graph::store_activity. OCaml: UB-21.patch (line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-21.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

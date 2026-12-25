@@ -55,9 +55,9 @@ fn edges_fuzz_matches_ocaml() {
         let invalid_from = if g.chance(40) { len * 4 / 5 } else { usize::MAX };
         let ub19_before = common::UB19_SKIPPED.load(std::sync::atomic::Ordering::Relaxed);
         while rec.ops.len() < len {
-            // a `species` that overflowed (UB-19) was kept out of the oracle
-            // sequence, but it left Rust's cc cache marked (as OCaml's
-            // would be: no `Cache.reset` on the exception): the two graphs
+            // a `species` on a cyclic counter chain (UB-19) was kept out of
+            // the oracle sequence, but it left Rust's cc cache marked (as
+            // OCaml's would be: no `Cache.reset` on the exception): the two graphs
             // now differ (a later `snapshot` skips the marked nodes in Rust
             // only), so the sequence ends here
             if common::UB19_SKIPPED.load(std::sync::atomic::Ordering::Relaxed) != ub19_before {

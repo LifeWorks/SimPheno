@@ -1,0 +1,52 @@
+--- a/core/siteGraphs/snapshot.ml
++++ b/core/siteGraphs/snapshot.ml
+@@ -113,18 +113,38 @@
+        aux_increment l)
+     s
+ 
+-let rec counter_value cc (nid, sid) count =
+-  let ag = cc.(nid) in
+-  Tools.array_fold_lefti
+-    (fun id acc si ->
+-      if id = sid then
+-        acc
++(* UB-19: iterative (an explicit stack, same depth-first order), with a
++   visited set: a node reached twice (a cycle of counter agents) is an
++   Internal_Error instead of an endless recursion, and long chains do not
++   overflow the stack *)
++let counter_value cc (nid, sid) count =
++  let visited = Hashtbl.create 16 in
++  let () = Hashtbl.replace visited nid () in
++  let rec aux acc = function
++    | [] -> acc
++    | (n, s_in, k) :: stack ->
++      let ag = cc.(n) in
++      if k >= Array.length ag.node_sites then
++        aux acc stack
++      else if k = s_in then
++        aux acc ((n, s_in, k + 1) :: stack)
+       else (
+-        match si.site_link with
+-        | None -> acc
+-        | Some x -> counter_value cc x (acc + 1)
+-      ))
+-    count ag.node_sites
++        match ag.node_sites.(k).site_link with
++        | None -> aux acc ((n, s_in, k + 1) :: stack)
++        | Some (n2, s2) ->
++          if Hashtbl.mem visited n2 then
++            raise
++              (ExceptionDefn.Internal_Error
++                 (Loc.annot_with_dummy "Cyclic chain of counter agents"))
++          else (
++            let () = Hashtbl.replace visited n2 () in
++            let () = ignore (Sys.opaque_identity cc.(n2)) in
++            aux (acc + 1) ((n2, s2, 0) :: (n, s_in, k + 1) :: stack)
++          )
++      )
++  in
++  let () = ignore (Sys.opaque_identity cc.(nid)) in
++  aux count [ nid, sid, 0 ]
+ 
+ let cc_to_user_cc ?(keep_inverted_counters : bool = false) ~debug_mode ~raw sigs
+     cc =

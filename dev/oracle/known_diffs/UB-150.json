@@ -1,0 +1,19 @@
+{
+  "ub": "UB-150",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Snapshot.cc_to_user_cc printed a counter as the length of its chain, which the compiler builds with value - min links: every counter whose declared minimum is not 0 was printed shifted by -min in snapshots ($SNAPSHOT, deadlock.ka, the agents' snapshots) and $SPECIES_OF species, and KaSim could not read its own snapshot back. Now the chain length plus the counter's declared minimum (Signature counter_info_min, 0 when none). Rust: kappa-sitegraph/src/snapshot.rs cc_to_user_cc (counter_min). OCaml: UB-150.patch (snapshot.ml, applied after UB-19.patch); strict against the patched oracle.",
+  "oracle_patch": "UB-150.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaSimAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

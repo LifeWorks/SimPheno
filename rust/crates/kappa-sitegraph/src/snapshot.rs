@@ -305,15 +305,15 @@ impl SnapshotBuilder {
     }
 }
 
-/// Recursion depth past which OCaml's `counter_value` is taken to overflow
-/// its stack (it recurses forever on a cycle of counter agents).
-const STACK_LIMIT: usize = 100_000;
-
-/// `counter_value cc (nid, sid) count`: depth-first along the links, every
-/// link adds one. Iterative; an infinite descent (a cycle) is OCaml's
-/// `Stack_overflow`.
+/// `counter_value cc (nid, sid) count`: the number of links reachable from
+/// the counter agent `nid` (entered through its site `sid`), plus `count`.
+/// Iterative, with a visited set (UB-19 fixed: OCaml recursed, without
+/// end on a cycle of counter agents and with a stack overflow on a long
+/// chain): a node reached twice is the error "Cyclic chain of counter
+/// agents".
 fn counter_value(cc: &ConnectedComponent, (nid, sid): (usize, usize), count: i64) -> KResult<i64> {
     let mut acc = count;
+    let mut visited = std::collections::HashSet::from([nid]);
     // (node, incoming site, next site to look at)
     let mut stack: Vec<(usize, usize, usize)> = vec![(nid, sid, 0)];
     idx(cc, nid)?;
@@ -329,15 +329,21 @@ fn counter_value(cc: &ConnectedComponent, (nid, sid): (usize, usize), count: i64
             continue;
         }
         if let Some((n2, s2)) = ag.node_sites[k].site_link {
+            if !visited.insert(n2) {
+                return Err(KappaError::internal("Cyclic chain of counter agents", &Loc::dummy()));
+            }
             acc += 1;
             idx(cc, n2)?;
             stack.push((n2, s2, 0));
-            if stack.len() > STACK_LIMIT {
-                return Err(KappaError::Exn("Stack overflow".into()));
-            }
         }
     }
     Ok(acc)
+}
+
+/// The declared minimum of the counter `site` of agent type `ty` (0 when
+/// none is declared): the counter chain has `value - min` links (UB-150).
+fn counter_min(sigs: &Signatures, ty: usize, site: usize) -> KResult<i64> {
+    Ok(crate::signature::counter_of_site_id(site, sigs.get(ty)?)?.and_then(|c| c.counter_info_min).unwrap_or(0))
 }
 
 /// `cc_to_user_cc ?keep_inverted_counters ~debug_mode ~raw sigs cc`
@@ -385,7 +391,10 @@ pub fn cc_to_user_cc(
                         Err(e) => return Err(e),
                     };
                     if sigs.is_counter_agent(idx(cc, dn_id)?.node_type) {
-                        Site::Counter(counter_value(cc, (dn_id, s), 0)?)
+                        // the value: the chain length plus the declared
+                        // minimum (UB-150 fixed: OCaml printed the length)
+                        let v = counter_value(cc, (dn_id, s), 0)?;
+                        Site::Counter(v + counter_min(sigs, ag.node_type, id)?)
                     } else {
                         Site::Port(CcPort {
                             port_links: Links::Links(vec![((0, dn_id2 as i64), s as i64)]),

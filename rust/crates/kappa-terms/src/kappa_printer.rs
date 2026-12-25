@@ -62,16 +62,12 @@ pub fn alg_expr(f: &mut Formatter, no_counters: bool, env: Option<&Model>, e: &P
     try_print(&pm, &pt, &pv, f, e)
 }
 
-/// `bool_expr ~noCounters ?env f e` (tokens are printed `|t|` by this
-/// printer *and* by `Alg_expr.print`, hence `||t||`).
+/// `bool_expr ~noCounters ?env f e` (tokens are printed `|t|` by
+/// `Alg_expr.print` only; UB-20 fixed: OCaml's printer added a second pair
+/// of bars, `||t||`, which does not parse back)
 pub fn bool_expr(f: &mut Formatter, no_counters: bool, env: Option<&Model>, e: &PBoolExpr) -> KResult<()> {
     let pm = |f: &mut Formatter, m: &Vec<Vec<Id>>| cc_mix(f, no_counters, env, m);
-    let pt = |f: &mut Formatter, i: &usize| -> KResult<()> {
-        f.print_string("|");
-        model::print_token(f, env, *i)?;
-        f.print_string("|");
-        Ok(())
-    };
+    let pt = model::token_printer(env);
     let pv = model::alg_printer(env);
     try_print_bool(&pm, &pt, &pv, f, e)
 }

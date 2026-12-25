@@ -1,0 +1,11 @@
+--- a/core/grammar/evaluator.ml
++++ b/core/grammar/evaluator.ml
+@@ -22,7 +22,7 @@
+     if
+       Tools.array_fold_lefti
+         (fun n ->
+-          Tools.array_fold_lefti (fun s b x -> b || x != contact_map.(n).(s)))
++          Tools.array_fold_lefti (fun s b x -> b || not (Mods.Int2Set.equal (snd x) (snd contact_map.(n).(s))))) (* UB-24 *)
+         false contact_map'
+     then
+       raise
