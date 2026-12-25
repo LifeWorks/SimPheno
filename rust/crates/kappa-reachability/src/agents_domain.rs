@@ -210,7 +210,6 @@ impl AgentsDomain {
         let parameters = analyzer_headers::get_parameter(static_);
         let log = get_logger(parameters);
         let (error, mvbdu_opt) = ok(NearlyInfImperatif::get(parameters, error, agent_type, &self.local));
-        let bdu_handler = handler_of(dynamic);
         match mvbdu_opt {
             None => warn(parameters, error, (FILE, 358), "", Exn::Exit, event_list),
             Some(old_mvbdu) => {
@@ -219,9 +218,15 @@ impl AgentsDomain {
                 if is_true {
                     return (error, event_list);
                 }
-                // OCaml uses the handler read before is_true_mvbdu
-                let (error, bdu_handler, new_mvbdu) =
-                    views_bdu::mvbdu_or_for_guards(parameters, bdu_handler, error, &old_mvbdu, bdu_guard, restriction_bdu);
+                // UB-116: the handler after is_true_mvbdu
+                let (error, bdu_handler, new_mvbdu) = views_bdu::mvbdu_or_for_guards(
+                    parameters,
+                    handler_of(dynamic),
+                    error,
+                    &old_mvbdu,
+                    bdu_guard,
+                    restriction_bdu,
+                );
                 let (error, local) =
                     ok(NearlyInfImperatif::set(parameters, error, agent_type, new_mvbdu, self.local.clone()));
                 analyzer_headers::set_mvbdu_handler(bdu_handler, dynamic);
@@ -289,8 +294,7 @@ impl AgentsDomain {
         if !get_dump_reachability_analysis_result(parameters) {
             return error;
         }
-        // the first fold drops the updated dynamic information
-        let first_handler = handler_of(dynamic);
+        // UB-126: both folds thread the dynamic information
         let (error, b) = ok(NearlyInfImperatif::fold(
             parameters,
             error,
@@ -298,8 +302,7 @@ impl AgentsDomain {
                 if !b {
                     Ok((error, false))
                 } else {
-                    let (error, _, is_true) =
-                        views_bdu::mvbdu_is_true_for_guards(parameters, first_handler.clone(), error, &mvbdu, restriction_bdu);
+                    let (error, is_true) = is_true_mvbdu(parameters, error, dynamic, &mvbdu, restriction_bdu);
                     Ok((error, if is_true { b } else { false }))
                 }
             },
@@ -558,10 +561,7 @@ impl Domain for AgentsDomain {
         _dead_rules: Option<&crate::analyzer_domain_sig::DeadRulesFn>,
         loggers: &Logger,
     ) -> Errors {
-        // OCaml returns the dynamic information it was given
-        let saved = handler_of(dynamic);
-        let error = self.print_dead_agent(loggers, static_, dynamic, error);
-        analyzer_headers::set_mvbdu_handler(saved, dynamic);
-        error
+        // UB-126: the dynamic information updated by print_dead_agent
+        self.print_dead_agent(loggers, static_, dynamic, error)
     }
 }

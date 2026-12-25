@@ -1,0 +1,41 @@
+{
+  "ub": "UB-116",
+  "status": "fixed",
+  "commit": "",
+  "summary": "The mvbdu memo tables (imperative Int_storage arrays shared by every copy of a handler) outlived the handler they belong to: a computation resumed from an older handler copy after another copy allocated read memo entries whose mvbdu ids belong to the other line's dictionary (wrong results, or endless recursion, kappa-mvbdu oracle seed 2325). Fixed: memo_tables has a shared high-water mark of the four dictionary sizes (last_entry of the mvbdu, association, variables and range list dictionaries); before every memo lookup and every allocation a handler whose sizes are below the mark gets fresh memo tables (init_data, mark = its sizes), else the mark is raised; after an allocation the mark is set. OCaml UB-116.patch (boolean_mvbdu.ml/.mli, line-neutral: the helpers memo_sizes/memo_refresh/memo_mark share a line, so no __POS__ moves); Rust kappa-mvbdu boolean_mvbdu.rs (Handler::refresh/memo, data private), mvbdu_algebra.rs. Group 13A fixed the callers (UB-128, UB-126, UB-131, add_event_list); the remaining resumes are copies that only allocate an existing leaf (the dead-rules closure). DV-3 (user decision 2026-12-25): the Rust mvbdu recursions have no depth limit and no emulated Stack_overflow (mvbdu_algebra enter()/MAX_DEPTH removed); where the OCaml KaSa's native stack overflows and the Rust KaSa does not, the rule below reports KNOWN(UB-116) (precondition when_ocaml_run on the OCaml run's stdout+stderr, given by kasa_compare.py and kafuzz kasa; oracle_mvbdu.rs counts such sequences as KNOWN(DV-3)). Part of the patched KaSa (patched_kasa: KaSa, KaSaAgent and the KaSa stage oracles incl. oracle_kasa_mvbdu), strict.",
+  "oracle_patch": "UB-116.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability",
+      "oracle_kasa_mvbdu"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [
+    {
+      "gates": [
+        "kasa_compare",
+        "kafuzz-kasa"
+      ],
+      "cases": [
+        "*"
+      ],
+      "artifacts": [
+        "*"
+      ],
+      "when_ocaml_run": [
+        "Stack_overflow"
+      ],
+      "unless_rust_run": [
+        "Stack_overflow"
+      ],
+      "expect": {
+        "accept": "DV-3: the OCaml KaSa's native stack overflowed (an mvbdu recursion deeper than its stack); the Rust KaSa has no depth limit and computes the result"
+      }
+    }
+  ]
+}

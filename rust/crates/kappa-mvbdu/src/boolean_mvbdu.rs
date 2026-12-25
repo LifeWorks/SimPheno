@@ -28,6 +28,7 @@ use kappa_toolset::int_storage::{
 };
 use std::cmp::Ordering;
 use std::fmt::Debug;
+use std::cell::Cell as StdCell;
 use std::rc::Rc;
 
 pub(crate) const FILE: &str = "core/KaSa_rep/abstract_domains/mvbdu/boolean_mvbdu.ml";
@@ -97,6 +98,10 @@ pub struct MemoTables {
         T2<Rc<Vec<(Vec<(i64, i64)>, Mvbdu)>>>,
     pub boolean_mvbdu_printed_guard: T1<(String, bool)>,
     pub boolean_mvbdu_to_formula: T1<Rc<Formula<i64>>>,
+    /// UB-116: the high-water mark of the dictionary sizes ([`sizes`]) of
+    /// the handlers that use these tables, shared by every copy (as the
+    /// tables are)
+    mark: Rc<StdCell<[i64; 4]>>,
 }
 
 pub type MvbduDic = Dictionary<Skeleton, Cell, Mvbdu>;
@@ -105,7 +110,8 @@ pub type ListDic<A> = Dictionary<ListSkeleton<A>, ListCell<A>, List<A>>;
 /// `handler` (`Memo_sig.handler` of this module)
 #[derive(Clone)]
 pub struct Handler {
-    pub data: MemoTables,
+    /// private: read through [`Handler::memo`] (UB-116 resume check)
+    data: MemoTables,
     pub mvbdu_dictionary: MvbduDic,
     pub association_list_dictionary: ListDic<i64>,
     pub variables_list_dictionary: ListDic<()>,
@@ -241,8 +247,124 @@ pub fn init_data(parameters: &Parameters, error: Errors) -> (Errors, MemoTables)
             boolean_mvbdu_extensional_description_of_mvbdu_with_threshold: ext_mvbdu_with_threshold,
             boolean_mvbdu_printed_guard: printed_guard,
             boolean_mvbdu_to_formula: to_formula,
+            mark: Rc::new(StdCell::new([-1; 4])),
         },
     )
+}
+
+// ---------------------------------------------------------------------
+// UB-116: memo tables against resumed handlers
+
+/// `sizes h`: the last entries of the four dictionaries (mvbdu,
+/// association, variables, range lists); they only grow along one line
+/// of handlers
+pub fn sizes(handler: &Handler) -> [i64; 4] {
+    [
+        handler.mvbdu_dictionary.last_entry_value(),
+        handler.association_list_dictionary.last_entry_value(),
+        handler.variables_list_dictionary.last_entry_value(),
+        handler.range_list_dictionary.last_entry_value(),
+    ]
+}
+
+thread_local! {
+    static STALE_RESUMES: StdCell<u64> = const { StdCell::new(0) };
+}
+
+/// the number of resumed handlers detected on this thread (each got fresh
+/// memo tables; probe P13a, tests)
+pub fn stale_resume_count() -> u64 {
+    STALE_RESUMES.with(|c| c.get())
+}
+
+/// `KAPPA_MVBDU_STALE_TRACE=1`: print each detected resume, with the
+/// reachability / KaSa frames of the call stack, to stderr; any other
+/// non-empty value is a file the lines are appended to (with the process
+/// id and working directory; probe P13a)
+fn stale_trace() -> Option<&'static str> {
+    static T: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    T.get_or_init(|| std::env::var("KAPPA_MVBDU_STALE_TRACE").ok().filter(|v| !v.is_empty()))
+        .as_deref()
+}
+
+#[track_caller]
+fn report_stale(s: [i64; 4], m: [i64; 4]) {
+    STALE_RESUMES.with(|c| c.set(c.get() + 1));
+    if let Some(dest) = stale_trace() {
+        let bt = std::backtrace::Backtrace::force_capture().to_string();
+        let mut frames: Vec<&str> = Vec::new();
+        for l in bt.lines() {
+            if let Some((_, f)) = l.trim().split_once(": ") {
+                if (f.starts_with("kappa_reachability::") || f.starts_with("kasa::"))
+                    && frames.last() != Some(&f)
+                {
+                    frames.push(f);
+                }
+            }
+        }
+        frames.truncate(6);
+        let line = format!(
+            "KAPPA_MVBDU_STALE at {} sizes {:?} mark {:?} via {}",
+            std::panic::Location::caller(),
+            s,
+            m,
+            frames.join(" < ")
+        );
+        if dest == "1" {
+            eprintln!("{line}");
+        } else {
+            use std::io::Write;
+            let cwd = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dest) {
+                let args: Vec<String> = std::env::args().skip(1).collect();
+                let _ = f.write_all(format!("{} {} {} | {}\n", std::process::id(), cwd, line, args.join(" ")).as_bytes());
+            }
+        }
+    }
+}
+
+impl Handler {
+    /// `refresh h` (UB-116): a handler whose dictionaries are below the
+    /// mark is a copy resumed after another copy allocated
+    #[track_caller]
+    pub(crate) fn refresh(&mut self, parameters: &Parameters) {
+        let s = sizes(self);
+        let m = self.data.mark.get();
+        if s.iter().zip(m.iter()).any(|(a, b)| a < b) {
+            report_stale(s, m);
+            // its own fresh tables: the shared ones may map its ids to
+            // mvbdus of the other copy's dictionaries (`init_data` of
+            // empty tables adds no error)
+            let (_, data) = init_data(parameters, kappa_params::exception_without_parameter::empty_exceptions_caught_and_uncaught());
+            data.mark.set(s);
+            self.data = data;
+        } else {
+            self.data.mark.set(s);
+        }
+    }
+
+    /// the memo tables, for a lookup (after the resume check)
+    #[track_caller]
+    pub(crate) fn memo(&mut self, parameters: &Parameters) -> &MemoTables {
+        self.refresh(parameters);
+        &self.data
+    }
+
+    /// the memo tables, for a store (the lookup before it checked)
+    pub(crate) fn memo_mut(&mut self) -> &mut MemoTables {
+        &mut self.data
+    }
+
+    /// the memo tables, read only (printing)
+    pub fn memo_tables(&self) -> &MemoTables {
+        &self.data
+    }
+
+    /// set the mark after an allocation
+    fn mark_sizes(&mut self) {
+        let s = sizes(self);
+        self.data.mark.set(s);
+    }
 }
 
 /// `init_remanent`
@@ -270,6 +392,7 @@ pub fn mvbdu_allocate(
     cell: Cell,
     handler: &mut Handler,
 ) -> (Errors, Option<mvbdu_core::Allocated>) {
+    handler.refresh(parameters);
     let cell2 = cell.clone();
     let (error, output) = Dictionary::allocate(
         parameters,
@@ -289,6 +412,7 @@ pub fn mvbdu_allocate(
         None => (error, None),
         Some((i, a, b, new_dic)) => {
             handler.mvbdu_dictionary = new_dic;
+            handler.mark_sizes();
             (error, Some((i, a, b)))
         }
     }
@@ -311,6 +435,7 @@ pub fn list_allocate<A: ListAsso>(
     cell: ListCell<A>,
     handler: &mut Handler,
 ) -> (Errors, Option<(HashKey, ListCell<A>, List<A>)>) {
+    handler.refresh(parameters);
     let cell2 = cell.clone();
     let (error, output) = Dictionary::allocate(
         parameters,
@@ -330,6 +455,7 @@ pub fn list_allocate<A: ListAsso>(
         None => (error, None),
         Some((i, a, b, new_dic)) => {
             A::set_dic(handler, new_dic);
+            handler.mark_sizes();
             (error, Some((i, a, b)))
         }
     }
@@ -393,14 +519,14 @@ pub(crate) fn unary_get(
             parameters,
             error,
             x.id,
-            &handler.data.boolean_mvbdu_not,
+            &handler.memo(parameters).boolean_mvbdu_not,
         )),
         UnaryMemo::CleanHead => {
             match ok(Hash1::unsafe_get(
                 parameters,
                 error,
                 x.id,
-                &handler.data.boolean_mvbdu_clean_head,
+                &handler.memo(parameters).boolean_mvbdu_clean_head,
             )) {
                 (error, None) => clean_head(parameters, error, handler, x),
                 (error, Some(x)) => (error, Some(x)),
@@ -421,15 +547,15 @@ pub(crate) fn unary_store(
     match memo {
         UnaryMemo::Identity | UnaryMemo::ConstTrue | UnaryMemo::ConstFalse => error,
         UnaryMemo::Not => {
-            let t = handler.data.boolean_mvbdu_not.clone();
+            let t = handler.memo_mut().boolean_mvbdu_not.clone();
             let (error, t) = ok(Hash1::set(parameters, error, key.id, value, t));
-            handler.data.boolean_mvbdu_not = t;
+            handler.memo_mut().boolean_mvbdu_not = t;
             error
         }
         UnaryMemo::CleanHead => {
-            let t = handler.data.boolean_mvbdu_clean_head.clone();
+            let t = handler.memo_mut().boolean_mvbdu_clean_head.clone();
             let (error, t) = ok(Hash1::set(parameters, error, key.id, value, t));
-            handler.data.boolean_mvbdu_clean_head = t;
+            handler.memo_mut().boolean_mvbdu_clean_head = t;
             error
         }
     }
@@ -468,8 +594,7 @@ pub(crate) fn unary_f(
     }
 }
 
-fn binary_table(handler: &Handler, memo: BinaryMemo) -> &T2<Mvbdu> {
-    let d = &handler.data;
+fn binary_table(d: &MemoTables, memo: BinaryMemo) -> &T2<Mvbdu> {
     match memo {
         BinaryMemo::And => &d.boolean_mvbdu_and,
         BinaryMemo::Or => &d.boolean_mvbdu_or,
@@ -490,7 +615,7 @@ fn binary_table(handler: &Handler, memo: BinaryMemo) -> &T2<Mvbdu> {
 }
 
 fn binary_table_mut(handler: &mut Handler, memo: BinaryMemo) -> &mut T2<Mvbdu> {
-    let d = &mut handler.data;
+    let d = handler.memo_mut();
     match memo {
         BinaryMemo::And => &mut d.boolean_mvbdu_and,
         BinaryMemo::Or => &mut d.boolean_mvbdu_or,
@@ -531,7 +656,7 @@ pub(crate) fn binary_get(
             parameters,
             error,
             (a.id, b.id),
-            binary_table(handler, memo),
+            binary_table(handler.memo(parameters), memo),
         ));
     }
     // not_recursive_binary
@@ -561,7 +686,7 @@ pub(crate) fn binary_store(
     if !binary_is_memoized(memo) {
         return error;
     }
-    let t = binary_table(handler, memo).clone();
+    let t = binary_table(handler.memo_mut(), memo).clone();
     let (error, t) = ok(Hash2::set(parameters, error, (a.id, b.id), value, t));
     *binary_table_mut(handler, memo) = t;
     error
@@ -796,13 +921,13 @@ pub fn merge_variables_lists(
                 p,
                 e,
                 (x1.id, x2.id),
-                &h.data.boolean_mvbdu_merge_variables_lists,
+                &h.memo(p).boolean_mvbdu_merge_variables_lists,
             ))
         },
         &mut |p, e, h: &mut Handler, x1: &VariablesList, x2: &VariablesList, o| {
-            let t = h.data.boolean_mvbdu_merge_variables_lists.clone();
+            let t = h.memo_mut().boolean_mvbdu_merge_variables_lists.clone();
             let (e, t) = ok(Hash2::set(p, e, (x1.id, x2.id), o, t));
-            h.data.boolean_mvbdu_merge_variables_lists = t;
+            h.memo_mut().boolean_mvbdu_merge_variables_lists = t;
             e
         },
         error,
@@ -826,13 +951,13 @@ pub fn length(
                 p,
                 e,
                 x.id,
-                &h.data.boolean_mvbdu_length_variables_list,
+                &h.memo(p).boolean_mvbdu_length_variables_list,
             ))
         },
         &mut |p, e, h: &mut Handler, x: &VariablesList, o| {
-            let t = h.data.boolean_mvbdu_length_variables_list.clone();
+            let t = h.memo_mut().boolean_mvbdu_length_variables_list.clone();
             let (e, t) = ok(Hash1::set(p, e, x.id, o, t));
-            h.data.boolean_mvbdu_length_variables_list = t;
+            h.memo_mut().boolean_mvbdu_length_variables_list = t;
             e
         },
         error,
@@ -856,13 +981,13 @@ pub fn overwrite_association_lists(
                 p,
                 e,
                 (x1.id, x2.id),
-                &h.data.boolean_mvbdu_overwrite_association_list,
+                &h.memo(p).boolean_mvbdu_overwrite_association_list,
             ))
         },
         &mut |p, e, h: &mut Handler, x1: &AssociationList, x2: &AssociationList, o| {
-            let t = h.data.boolean_mvbdu_overwrite_association_list.clone();
+            let t = h.memo_mut().boolean_mvbdu_overwrite_association_list.clone();
             let (e, t) = ok(Hash2::set(p, e, (x1.id, x2.id), o, t));
-            h.data.boolean_mvbdu_overwrite_association_list = t;
+            h.memo_mut().boolean_mvbdu_overwrite_association_list = t;
             e
         },
         error,
@@ -887,17 +1012,17 @@ pub fn extensional_description_of_variables_list(
                 p,
                 e,
                 x.id,
-                &h.data
+                &h.memo(p)
                     .boolean_mvbdu_extensional_description_of_variables_list,
             ))
         },
         &mut |p, e, h: &mut Handler, x: &VariablesList, o| {
             let t = h
-                .data
+                .memo_mut()
                 .boolean_mvbdu_extensional_description_of_variables_list
                 .clone();
             let (e, t) = ok(Hash1::set(p, e, x.id, o, t));
-            h.data
+            h.memo_mut()
                 .boolean_mvbdu_extensional_description_of_variables_list = t;
             e
         },
@@ -922,17 +1047,17 @@ pub fn extensional_description_of_association_list(
                 p,
                 e,
                 x.id,
-                &h.data
+                &h.memo(p)
                     .boolean_mvbdu_extensional_description_of_association_list,
             ))
         },
         &mut |p, e, h: &mut Handler, x: &AssociationList, o| {
             let t = h
-                .data
+                .memo_mut()
                 .boolean_mvbdu_extensional_description_of_association_list
                 .clone();
             let (e, t) = ok(Hash1::set(p, e, x.id, o, t));
-            h.data
+            h.memo_mut()
                 .boolean_mvbdu_extensional_description_of_association_list = t;
             e
         },
@@ -957,16 +1082,16 @@ pub fn extensional_description_of_range_list(
                 p,
                 e,
                 x.id,
-                &h.data.boolean_mvbdu_extensional_description_of_range_list,
+                &h.memo(p).boolean_mvbdu_extensional_description_of_range_list,
             ))
         },
         &mut |p, e, h: &mut Handler, x: &RangeList, o| {
             let t = h
-                .data
+                .memo_mut()
                 .boolean_mvbdu_extensional_description_of_range_list
                 .clone();
             let (e, t) = ok(Hash1::set(p, e, x.id, o, t));
-            h.data.boolean_mvbdu_extensional_description_of_range_list = t;
+            h.memo_mut().boolean_mvbdu_extensional_description_of_range_list = t;
             e
         },
         error,
@@ -1015,13 +1140,13 @@ fn variables_of_mvbdu_gen(
             parameters,
             error,
             mvbdu.id,
-            &handler.data.boolean_mvbdu_variables_of_mvbdu,
+            &handler.memo(parameters).boolean_mvbdu_variables_of_mvbdu,
         )),
         Some(t) => ok(Hash2::unsafe_get(
             parameters,
             error,
             (t, mvbdu.id),
-            &handler.data.boolean_mvbdu_variables_of_mvbdu_with_threshold,
+            &handler.memo(parameters).boolean_mvbdu_variables_of_mvbdu_with_threshold,
         )),
     };
     match got {
@@ -1079,20 +1204,20 @@ fn variables_of_mvbdu_gen(
                 Some(o) => {
                     let error = match threshold {
                         None => {
-                            let t = handler.data.boolean_mvbdu_variables_of_mvbdu.clone();
+                            let t = handler.memo_mut().boolean_mvbdu_variables_of_mvbdu.clone();
                             let (error, t) =
                                 ok(Hash1::set(parameters, error, mvbdu.id, o.clone(), t));
-                            handler.data.boolean_mvbdu_variables_of_mvbdu = t;
+                            handler.memo_mut().boolean_mvbdu_variables_of_mvbdu = t;
                             error
                         }
                         Some(th) => {
                             let t = handler
-                                .data
+                                .memo_mut()
                                 .boolean_mvbdu_variables_of_mvbdu_with_threshold
                                 .clone();
                             let (error, t) =
                                 ok(Hash2::set(parameters, error, (th, mvbdu.id), o.clone(), t));
-                            handler.data.boolean_mvbdu_variables_of_mvbdu_with_threshold = t;
+                            handler.memo_mut().boolean_mvbdu_variables_of_mvbdu_with_threshold = t;
                             error
                         }
                     };
@@ -1121,7 +1246,7 @@ pub fn extensional_description_of_mvbdu(
         parameters,
         error,
         mvbdu.id,
-        &handler.data.boolean_mvbdu_extensional_description_of_mvbdu,
+        &handler.memo(parameters).boolean_mvbdu_extensional_description_of_mvbdu,
     ));
     if let Some(o) = got {
         return (error, o);
@@ -1172,11 +1297,11 @@ pub fn extensional_description_of_mvbdu(
     rev_output.reverse();
     let output = Rc::new(rev_output);
     let t = handler
-        .data
+        .memo_mut()
         .boolean_mvbdu_extensional_description_of_mvbdu
         .clone();
     let (error, t) = ok(Hash1::set(parameters, error, mvbdu.id, output.clone(), t));
-    handler.data.boolean_mvbdu_extensional_description_of_mvbdu = t;
+    handler.memo_mut().boolean_mvbdu_extensional_description_of_mvbdu = t;
     (error, output)
 }
 
@@ -1205,7 +1330,7 @@ pub fn extensional_description_of_mvbdu_with_threshold(
             error,
             (threshold, mvbdu.id),
             &handler
-                .data
+                .memo(parameters)
                 .boolean_mvbdu_extensional_description_of_mvbdu_with_threshold,
         ));
         if let Some(o) = got {
@@ -1266,7 +1391,7 @@ pub fn extensional_description_of_mvbdu_with_threshold(
         rev_output.reverse();
         let output = Rc::new(rev_output);
         let t = handler
-            .data
+            .memo_mut()
             .boolean_mvbdu_extensional_description_of_mvbdu_with_threshold
             .clone();
         let (error, t) = ok(Hash2::set(
@@ -1277,7 +1402,7 @@ pub fn extensional_description_of_mvbdu_with_threshold(
             t,
         ));
         handler
-            .data
+            .memo_mut()
             .boolean_mvbdu_extensional_description_of_mvbdu_with_threshold = t;
         (error, output)
     }
@@ -1295,7 +1420,7 @@ pub fn to_formula(
         parameters,
         error,
         mvbdu.id,
-        &handler.data.boolean_mvbdu_to_formula,
+        &handler.memo(parameters).boolean_mvbdu_to_formula,
     ));
     if let Some(o) = got {
         return (error, o);
@@ -1330,9 +1455,9 @@ pub fn to_formula(
             ),
         },
     };
-    let t = handler.data.boolean_mvbdu_to_formula.clone();
+    let t = handler.memo_mut().boolean_mvbdu_to_formula.clone();
     let (error, t) = ok(Hash1::set(parameters, error, mvbdu.id, output.clone(), t));
-    handler.data.boolean_mvbdu_to_formula = t;
+    handler.memo_mut().boolean_mvbdu_to_formula = t;
     (error, output)
 }
 

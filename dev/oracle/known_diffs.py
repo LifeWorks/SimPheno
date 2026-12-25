@@ -70,6 +70,10 @@ class Rule(object):
         self.artifacts = _as_list(d.get("artifacts"), ["*"])
         self.when_ocaml = [re.compile(p.encode(), re.M) for p in _as_list(d.get("when_ocaml"), [])]
         self.when_rust = [re.compile(p.encode(), re.M) for p in _as_list(d.get("when_rust"), [])]
+        # preconditions on the whole OCaml run (stdout + stderr, ctx["ocaml_run"], given by the KaSa gates):
+        # e.g. an OCaml crash signature that changes every artifact of the case (DV-3: Stack_overflow)
+        self.when_ocaml_run = [re.compile(p.encode(), re.M) for p in _as_list(d.get("when_ocaml_run"), [])]
+        self.unless_rust_run = [re.compile(p.encode(), re.M) for p in _as_list(d.get("unless_rust_run"), [])]
         exp = d.get("expect")
         if not isinstance(exp, dict) or len(exp) != 1 or list(exp)[0] not in EXPECT_KINDS:
             raise RegistryError("%s rule %d: 'expect' must be one of %s" % (ub, idx, "/".join(EXPECT_KINDS)))
@@ -88,7 +92,7 @@ class Rule(object):
             # precondition on the OCaml output (a crash signature, ...)
             if not str(self.arg).strip():
                 raise RegistryError("%s rule %d: accept needs a reason" % (ub, idx))
-            if self.cases == ["*"] and not self.when_ocaml:
+            if self.cases == ["*"] and not self.when_ocaml and not self.when_ocaml_run:
                 raise RegistryError("%s rule %d: accept needs explicit cases or when_ocaml" % (ub, idx))
         elif self.kind == "hook":
             path = os.path.join(entry_dir, self.arg)
@@ -117,6 +121,10 @@ class Rule(object):
 
     def matches(self, gate, case, artifact, o, r, ctx):
         if not self._pre(self.when_ocaml, o) or not self._pre(self.when_rust, r):
+            return False
+        if self.when_ocaml_run and not self._pre(self.when_ocaml_run, (ctx or {}).get("ocaml_run")):
+            return False
+        if any(x.search((ctx or {}).get("rust_run") or b"") for x in self.unless_rust_run):
             return False
         if self.kind == "accept":
             return True
@@ -419,6 +427,17 @@ def _selftest():
                                       ("stderr", "stderr", b"a", b"b")])
         assert known == [("file ode.m", "UB-142")] and bad == ["stderr"], (known, bad)
         assert label(["UB-9", "UB-1", "UB-9"]) == "KNOWN(UB-1,UB-9)"
+        # whole-run preconditions (DV-3): any artifact of a case whose OCaml run overflowed, unless Rust did too
+        with open(os.path.join(d, "UB-116.json"), "w") as fh:
+            json.dump({"rules": [{"gates": ["kasa_compare"], "when_ocaml_run": ["Stack_overflow"],
+                                  "unless_rust_run": ["Stack_overflow"], "expect": {"accept": "DV-3"}}]}, fh)
+        r6 = load(d, strict=True)
+        so = {"ocaml_run": b"exception:Stack_overflow\n", "rust_run": b"ok\n"}
+        assert r6.explain("kasa_compare", "fuzz-1", "stdout", b"a", b"b", so) == "UB-116"
+        assert r6.explain("kasa_compare", "fuzz-1", "stdout", b"a", b"b", dict(so, rust_run=b"Stack_overflow")) is None
+        assert r6.explain("kasa_compare", "fuzz-1", "stdout", b"a", b"b", {"ocaml_run": b"ok"}) is None
+        assert r6.explain("kasa_compare", "fuzz-1", "stdout", b"a", b"b") is None
+        os.remove(os.path.join(d, "UB-116.json"))
         # broken entries: skipped (non-strict), raised (strict)
         with open(os.path.join(d, "UB-5.json"), "w") as fh:
             json.dump({"rules": [{"expect": {"accept": "too broad"}}]}, fh)

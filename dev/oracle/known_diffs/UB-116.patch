@@ -1,0 +1,324 @@
+--- a/core/KaSa_rep/abstract_domains/mvbdu/boolean_mvbdu.ml
++++ b/core/KaSa_rep/abstract_domains/mvbdu/boolean_mvbdu.ml
+@@ -125,7 +125,7 @@
+   boolean_mvbdu_extensional_description_of_mvbdu_with_threshold:
+     ((int * int) list * bool Mvbdu_sig.mvbdu) list Hash_2.t;
+   boolean_mvbdu_printed_guard: (string * bool) Hash_1.t;
+-  boolean_mvbdu_to_formula: int Logical_formulae.formula Hash_1.t;
++  boolean_mvbdu_to_formula: int Logical_formulae.formula Hash_1.t; boolean_mvbdu_mark: (int * int * int * int) ref; (* UB-116: dictionary sizes high-water mark *)
+ }
+ 
+ type mvbdu_dic =
+@@ -418,8 +418,8 @@
+       boolean_mvbdu_extensional_description_of_mvbdu_with_threshold =
+         mvbdu_extensional_description_of_mvbdu_with_threshold;
+       boolean_mvbdu_printed_guard = mvbdu_printed_guard;
+-      boolean_mvbdu_to_formula = mvbdu_to_formula;
+-    } )
++      boolean_mvbdu_to_formula = mvbdu_to_formula; boolean_mvbdu_mark = ref (-1, -1, -1, -1);
++    } ) (* UB-116: a handler resumed after another copy allocated gets its own memo tables *) let memo_sizes parameters error h = let error, a = D_mvbdu_skeleton.last_entry parameters error h.Memo_sig.mvbdu_dictionary in let error, b = D_Association_list_skeleton.last_entry parameters error h.Memo_sig.association_list_dictionary in let error, c = D_Variables_list_skeleton.last_entry parameters error h.Memo_sig.variables_list_dictionary in let error, d = D_Range_list_skeleton.last_entry parameters error h.Memo_sig.range_list_dictionary in error, (a, b, c, d) let memo_refresh parameters error h = let error, ((a, b, c, d) as s) = memo_sizes parameters error h in let a', b', c', d' = !(h.Memo_sig.data.boolean_mvbdu_mark) in if a < a' || b < b' || c < c' || d < d' then (let error, data = init_data parameters error in let () = data.boolean_mvbdu_mark := s in error, { h with Memo_sig.data = data }) else (let () = h.Memo_sig.data.boolean_mvbdu_mark := s in error, h) let memo_mark parameters error h = let error, s = memo_sizes parameters error h in let () = h.Memo_sig.data.boolean_mvbdu_mark := s in error
+ 
+ let init_remanent parameters error =
+   let error, data = init_data parameters error in
+@@ -445,7 +445,7 @@
+         'c,
+         'd )
+       Memo_sig.handler) =
+-  let old_dictionary = old_handler.Memo_sig.mvbdu_dictionary in
++  let error, old_handler = memo_refresh parameters error old_handler in let old_dictionary = old_handler.Memo_sig.mvbdu_dictionary in
+   let error, output =
+     D_mvbdu_skeleton.allocate parameters error b c d e old_dictionary
+   in
+@@ -470,12 +470,12 @@
+       ) else
+         error
+     in
+-    let new_handler = Mvbdu_core.update_dictionary old_handler new_dic in
++    let new_handler = Mvbdu_core.update_dictionary old_handler new_dic in let error = memo_mark parameters error new_handler in
+     error, Some (i, a, b, new_handler)
+ 
+ let build_memoize_unary f get_handler update_handler =
+   Mvbdu_algebra.recursive_memoize f get_handler update_handler
+-    (fun parameters error handler mvbdu x ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let x = get_handler handler in
+       let a, b =
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) x
+       in
+@@ -485,7 +485,7 @@
+ 
+ let build_memoize_binary f get_handler update_handler =
+   Mvbdu_algebra.recursive_memoize f get_handler update_handler
+-    (fun parameters error handler (mvbdu_a, mvbdu_b) x ->
++    (fun parameters error handler (mvbdu_a, mvbdu_b) _ -> let error, handler = memo_refresh parameters error handler in let x = get_handler handler in
+       let a, b =
+         Hash_2.unsafe_get parameters error
+           (Mvbdu_core.id_of_mvbdu mvbdu_a, Mvbdu_core.id_of_mvbdu mvbdu_b)
+@@ -875,12 +875,12 @@
+         'c,
+         'd )
+       Memo_sig.handler) =
+-  let old_dictionary = get_dic old_handler in
++  let error, old_handler = memo_refresh parameters error old_handler in let old_dictionary = get_dic old_handler in
+   let error, output = allocate parameters error b c d e old_dictionary in
+   match output with
+   | None -> error, None
+   | Some (i, a, b, new_dic) ->
+-    let new_handler = update old_handler new_dic in
++    let new_handler = update old_handler new_dic in let error = memo_mark parameters error new_handler in
+     error, Some (i, a, b, new_handler)
+ 
+ let association_list_allocate parameters error b c d e old_handler =
+@@ -906,7 +906,7 @@
+         h with
+         Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_clean_head = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_clean_head in
+       let a, b =
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       in
+@@ -927,7 +927,7 @@
+         h with
+         Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_clean_head = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_clean_head in
+       match
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       with
+@@ -945,7 +945,7 @@
+         Memo_sig.data =
+           { h.Memo_sig.data with boolean_mvbdu_keep_head_only = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_keep_head_only in
+       let a, b =
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       in
+@@ -967,7 +967,7 @@
+         Memo_sig.data =
+           { h.Memo_sig.data with boolean_mvbdu_keep_head_only = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_keep_head_only in
+       match
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       with
+@@ -988,7 +988,7 @@
+             boolean_mvbdu_keep_head_only_with_threshold = x;
+           };
+       })
+-    (fun parameters error handler (int, mvbdu) d ->
++    (fun parameters error handler (int, mvbdu) _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_keep_head_only_with_threshold in
+       let a, b =
+         Hash_2.unsafe_get parameters error (int, Mvbdu_core.id_of_mvbdu mvbdu) d
+       in
+@@ -1024,7 +1024,7 @@
+             boolean_mvbdu_keep_head_only_with_threshold = x;
+           };
+       })
+-    (fun parameters error handler (int, mvbdu) d ->
++    (fun parameters error handler (int, mvbdu) _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_keep_head_only_with_threshold in
+       let a, b =
+         Hash_2.unsafe_get parameters error (int, Mvbdu_core.id_of_mvbdu mvbdu) d
+       in
+@@ -1040,7 +1040,7 @@
+         h with
+         Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_height = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_height in
+       let a, (b : int option) =
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       in
+@@ -1061,7 +1061,7 @@
+         h with
+         Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_height = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_height in
+       match
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       with
+@@ -1078,7 +1078,7 @@
+         h with
+         Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_width = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_width in
+       let a, (b : int option) =
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       in
+@@ -1099,7 +1099,7 @@
+         h with
+         Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_width = x };
+       })
+-    (fun parameters error handler mvbdu d ->
++    (fun parameters error handler mvbdu _ -> let error, handler = memo_refresh parameters error handler in let d = handler.Memo_sig.data.boolean_mvbdu_width in
+       match
+         Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+       with
+@@ -1142,7 +1142,7 @@
+     Mvbdu_algebra.recursive_memoize
+       (fun _parameters -> reset_handler)
+       get set
+-      (fun parameters error handler (mvbdu, list) d ->
++      (fun parameters error handler (mvbdu, list) _ -> let error, handler = memo_refresh parameters error handler in let d = get handler in
+         let a, b =
+           Hash_2.unsafe_get parameters error
+             (Mvbdu_core.id_of_mvbdu mvbdu, List_core.id_of_list list)
+@@ -1189,7 +1189,7 @@
+     Mvbdu_algebra.recursive_memoize_with_threshold
+       (fun _parameters -> reset_handler)
+       get set
+-      (fun parameters error handler (threshold, (mvbdu, list)) d ->
++      (fun parameters error handler (threshold, (mvbdu, list)) _ -> let error, handler = memo_refresh parameters error handler in let d = get handler in
+         let a, b =
+           Hash_3.unsafe_get parameters error
+             ( threshold,
+@@ -1338,7 +1338,7 @@
+ let merge_variables_lists parameters error handler list1 list2 =
+   List_algebra.overwrite
+     (variables_list_allocate parameters)
+-    (fun parameter error handler (x1, x2) ->
++    (fun parameter error handler (x1, x2) -> let error, handler = memo_refresh parameter error handler in
+       let error, output =
+         Hash_2.unsafe_get parameter error
+           (x1.List_sig.id, x2.List_sig.id)
+@@ -1365,7 +1365,7 @@
+ let length parameters error handler list =
+   List_algebra.length
+     (variables_list_allocate parameters)
+-    (fun parameter error handler x ->
++    (fun parameter error handler x -> let error, handler = memo_refresh parameter error handler in
+       let error, output =
+         Hash_1.unsafe_get parameter error x.List_sig.id
+           handler.Memo_sig.data.boolean_mvbdu_length_variables_list
+@@ -1390,7 +1390,7 @@
+ let overwrite_association_lists parameters error handler list1 list2 =
+   List_algebra.overwrite
+     (association_list_allocate parameters)
+-    (fun parameter error handler (x1, x2) ->
++    (fun parameter error handler (x1, x2) -> let error, handler = memo_refresh parameter error handler in
+       let error, output =
+         Hash_2.unsafe_get parameter error
+           (x1.List_sig.id, x2.List_sig.id)
+@@ -1416,7 +1416,7 @@
+ 
+ let extensional_description_of_variables_list _parameters error handler list =
+   List_algebra.extensional_without_asso
+-    (fun parameter error handler x ->
++    (fun parameter error handler x -> let error, handler = memo_refresh parameter error handler in
+       let error, output =
+         Hash_1.unsafe_get parameter error x.List_sig.id
+           handler.Memo_sig.data
+@@ -1442,7 +1442,7 @@
+ 
+ let extensional_description_of_association_list _parameters error handler list =
+   List_algebra.extensional_with_asso
+-    (fun parameter error handler x ->
++    (fun parameter error handler x -> let error, handler = memo_refresh parameter error handler in
+       let error, output =
+         Hash_1.unsafe_get parameter error x.List_sig.id
+           handler.Memo_sig.data
+@@ -1472,7 +1472,7 @@
+     (list : (memo_tables, 'a, 'b, 'c, 'd, 'e, 'f) Memo_sig.handler)
+     (x : (int option * int option) List_sig.list) =
+   List_algebra.extensional_with_asso
+-    (fun parameter error handler x ->
++    (fun parameter error handler x -> let error, handler = memo_refresh parameter error handler in
+       let error, output =
+         Hash_1.unsafe_get parameter error x.List_sig.id
+           handler.Memo_sig.data
+@@ -1496,7 +1496,7 @@
+         } ))
+     error handler list x (*: int * (int option * int option) list *)
+ 
+-let rec variables_of_mvbdu parameters error handler mvbdu =
++let rec variables_of_mvbdu parameters error handler mvbdu = let error, handler = memo_refresh parameters error handler in
+   match
+     Hash_1.unsafe_get parameters error mvbdu.Mvbdu_sig.id
+       handler.Memo_sig.data.boolean_mvbdu_variables_of_mvbdu
+@@ -1560,7 +1560,7 @@
+     | None -> Exception.warn parameters error __POS__ Exit (handler, None))
+ 
+ let rec variables_of_mvbdu_with_threshold parameters error handler ~threshold
+-    mvbdu =
++    mvbdu = let error, handler = memo_refresh parameters error handler in
+   match
+     Hash_2.unsafe_get parameters error
+       (threshold, mvbdu.Mvbdu_sig.id)
+@@ -1785,7 +1785,7 @@
+   let error, handler, (bdu_opt, list) = aux_k 1 handler error bdu [] in
+   error, handler, (bdu_opt, List.rev list)
+ 
+-let rec extensional_description_of_mvbdu parameters handler error mvbdu =
++let rec extensional_description_of_mvbdu parameters handler error mvbdu = let error, handler = memo_refresh parameters error handler in
+   match
+     Hash_1.unsafe_get parameters error mvbdu.Mvbdu_sig.id
+       handler.Memo_sig.data.boolean_mvbdu_extensional_description_of_mvbdu
+@@ -1853,7 +1853,7 @@
+   in
+   match bdd_true with
+   | Some bdd_true ->
+-    let rec aux1 parameters handler error ~threshold mvbdu =
++    let rec aux1 parameters handler error ~threshold mvbdu = let error, handler = memo_refresh parameters error handler in
+       match
+         Hash_2.unsafe_get parameters error
+           (threshold, mvbdu.Mvbdu_sig.id)
+@@ -1931,7 +1931,7 @@
+     aux1 parameters handler error ~threshold mvbdu
+   | None -> error, (handler, [])
+ 
+-let rec to_formula parameters handler error mvbdu =
++let rec to_formula parameters handler error mvbdu = let error, handler = memo_refresh parameters error handler in
+   match
+     Hash_1.unsafe_get parameters error mvbdu.Mvbdu_sig.id
+       handler.Memo_sig.data.boolean_mvbdu_to_formula
+--- a/core/KaSa_rep/abstract_domains/mvbdu/boolean_mvbdu.mli
++++ b/core/KaSa_rep/abstract_domains/mvbdu/boolean_mvbdu.mli
+@@ -77,7 +77,7 @@
+   boolean_mvbdu_extensional_description_of_mvbdu_with_threshold:
+     ((int * int) list * bool Mvbdu_sig.mvbdu) list Hash_2.t;
+   boolean_mvbdu_printed_guard: (string * bool) Hash_1.t;
+-  boolean_mvbdu_to_formula: int Logical_formulae.formula Hash_1.t;
++  boolean_mvbdu_to_formula: int Logical_formulae.formula Hash_1.t; boolean_mvbdu_mark: (int * int * int * int) ref; (* UB-116 *)
+ }
+ 
+ type unary_memoized_fun
+@@ -580,7 +580,7 @@
+ 
+ val boolean_mvbdu_false :
+   Remanent_parameters_sig.parameters ->
+-  ( 'a,
++  ( memo_tables,
+     mvbdu_dic,
+     association_list_dic,
+     range_list_dic,
+@@ -591,7 +591,7 @@
+   Exception_without_parameter.exceptions_caught_and_uncaught ->
+   Remanent_parameters_sig.parameters ->
+   Exception_without_parameter.exceptions_caught_and_uncaught
+-  * (( 'a,
++  * (( memo_tables,
+        mvbdu_dic,
+        association_list_dic,
+        range_list_dic,
+@@ -603,7 +603,7 @@
+ 
+ val boolean_mvbdu_true :
+   Remanent_parameters_sig.parameters ->
+-  ( 'a,
++  ( memo_tables,
+     mvbdu_dic,
+     association_list_dic,
+     range_list_dic,
+@@ -614,7 +614,7 @@
+   Exception_without_parameter.exceptions_caught_and_uncaught ->
+   Remanent_parameters_sig.parameters ->
+   Exception_without_parameter.exceptions_caught_and_uncaught
+-  * (( 'a,
++  * (( memo_tables,
+        mvbdu_dic,
+        association_list_dic,
+        range_list_dic,

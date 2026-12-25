@@ -5,7 +5,7 @@
 //! parameters and the "first variable" (is the double bond parallel?).
 //! The OCaml record updates of the dynamic information are in-place
 //! updates of `self` / `dynamic`; the mvbdu handler is read and written
-//! back where OCaml does (including the stale read of `apply_rule`).
+//! back where OCaml does (`apply_rule` reads it after `apply_gen`: UB-131).
 
 use crate::analyzer_domain_sig::{DeadRulesFn, Domain, SideEffectSource, SideEffectTarget, SideEffectsFn};
 use crate::analyzer_headers::{self as ah, GlobalDynamic, GlobalStatic, InitialState, PatternMatchingFlag};
@@ -743,8 +743,6 @@ impl Domain for ParallelBondsDomain {
         let handler = ah::get_mvbdu_handler(dynamic).clone();
         let (error, handler, precondition_mvbdu) = communication::get_state_of_guard_parameters(parameters, handler, error, &precondition);
         ah::set_mvbdu_handler(handler, dynamic);
-        // stale read: written back after apply_gen (UB-131)
-        let bdu_handler = ah::get_mvbdu_handler(dynamic).clone();
         let restriction_mvbdu = self.local_static.restriction_mvbdu.clone();
         let (error, modified_sites) = communication::init_sites_working_list(parameters, error);
         let kappa_handler = ah::get_kappa_handler(static_);
@@ -816,6 +814,8 @@ impl Domain for ParallelBondsDomain {
             dump_title();
             true
         };
+        // UB-131: the handler updated by apply_gen
+        let bdu_handler = ah::get_mvbdu_handler(dynamic).clone();
         let store_result = self.store_value.clone();
         let (error, (bdu_handler, store_set, store_result)) = map::fold2(
             parameters,

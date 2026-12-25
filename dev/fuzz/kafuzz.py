@@ -2172,7 +2172,9 @@ def kasa_compare_run(env, w, opts):
     res["verdict"] = "DIFF" if kinds else "identical"
     res["kinds"] = kinds
     return explain_known(res, "kafuzz-kasa", os.path.basename(w), items, {"opts": opts, "workdir": w,
-                                                                          "mask": kc.mask})
+                                                                          "mask": kc.mask,
+                                                                          "ocaml_run": so[1] + b"\n" + so[2],
+                                                                          "rust_run": sr[1] + b"\n" + sr[2]})
 
 
 def kasa_ocaml_syntax(env, w):

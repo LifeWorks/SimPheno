@@ -1,0 +1,18 @@
+{
+  "ub": "UB-128",
+  "status": "fixed",
+  "commit": "",
+  "summary": "KaSa's backdoor section (KaSa.ml main) dropped the state returned by Export_to_KaSa.get_constraints_list (twice), get_influence_map and get_scc_decomposition (twice): the persistent mvbdu dictionaries of the reachability result went back while the imperative memo tables kept what the call added (UB-116), so the next call recomputed with old dictionaries and newer memo tables, and the SCC decomposition was computed twice (kafuzz 9401291: nbr-scc 2 then average-scc N/A). Fixed: the state is threaded through the section (kept local to it: the oracle dump still sees the pre-section state, as before); the second SCC dump reuses the cached decomposition (one SCC computation in --debugging-mode). Also the fourth stale-handler caller of group 13A, Agents_domain.add_event_list (the handler read before is_true_mvbdu was used after it: every default reachability run), is fixed in this patch. OCaml UB-128.patch (KaSa.ml and dev/oracle/oracle_kasa_reachability.ml: line shifts, no __POS__; agents_domain.ml, parallel_bonds.ml: line-neutral, with UB-126 and UB-131); Rust kasa/src/lib.rs (export::with_dropped_state removed), kappa-reachability agents_domain.rs add_event_list. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-128.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

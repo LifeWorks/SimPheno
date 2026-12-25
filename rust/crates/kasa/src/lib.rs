@@ -220,14 +220,20 @@ fn main_body(args: &[String], input: &mut Vec<String>, start_time: f64, oracle: 
                 fprintf(log, "%i", &mut [Arg::I(l.len() as i64)]);
             }
         }
+        // UB-128: the state is threaded through the section (kept local to
+        // it: the oracle dump below sees the state before the section, as
+        // OCaml's)
+        let mut st = state.clone();
         // `Export_to_KaSa.get_constraints_list` is the internal one
         if b.backdoor_nbr_of_constraints {
-            let constraints = export::with_dropped_state(&state, export::get_internal_constraints_list)?;
+            let constraints;
+            (st, constraints) = export::get_internal_constraints_list(st)?;
             let n: usize = constraints.iter().map(|(_, l)| l.len()).sum();
             fprintf(log, "%i", &mut [Arg::I(n as i64)]);
         }
         if b.backdoor_nbr_of_nr_constraints {
-            let constraints = export::with_dropped_state(&state, export::get_internal_constraints_list)?;
+            let constraints;
+            (st, constraints) = export::get_internal_constraints_list(st)?;
             let n: usize = constraints
                 .iter()
                 .map(|(x, l)| if x != "Views domain - non relational properties" { l.len() } else { 0 })
@@ -235,19 +241,19 @@ fn main_body(args: &[String], input: &mut Vec<String>, start_time: f64, oracle: 
             fprintf(log, "%i", &mut [Arg::I(n as i64)]);
         }
         if b.backdoor_nbr_of_influences {
-            let im = export::with_dropped_state(&state, |s| {
-                export::get_internal_influence_map(export::influence_map_accuracy(&parameters), s)
-            })?;
+            let im;
+            (st, im) = export::get_internal_influence_map(export::influence_map_accuracy(&parameters), st)?;
             let n = im.2.size() + im.1.size();
             fprintf(log, "%i", &mut [Arg::I(n)]);
         }
         if b.backdoor_nbr_of_scc {
             // `Export_to_KaSa.get_scc_decomposition` is the internal one
-            let scc = export::with_dropped_state(&state, |s| export::get_internal_scc_decomposition(cm_level, scc_level, s))?;
+            let scc;
+            (st, scc) = export::get_internal_scc_decomposition(cm_level, scc_level, st)?;
             fprintf(log, "%i", &mut [Arg::I(scc.len() as i64)]);
         }
         if b.backdoor_average_size_of_scc {
-            let scc = export::with_dropped_state(&state, |s| export::get_internal_scc_decomposition(cm_level, scc_level, s))?;
+            let (_, scc) = export::get_internal_scc_decomposition(cm_level, scc_level, st)?;
             let n_scc = scc.len() as i64;
             if n_scc > 0 {
                 let n: i64 = scc.iter().map(|l| l.len() as i64).sum();

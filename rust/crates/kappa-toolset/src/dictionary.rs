@@ -392,6 +392,11 @@ impl<K: Ord + Clone, A: Clone, B: Clone> Dictionary<K, A, B> {
         (error, dic.in_construction.fresh - 1)
     }
 
+    /// `last_entry` without the error log
+    pub fn last_entry_value(&self) -> i64 {
+        self.in_construction.fresh - 1
+    }
+
     /// `fold f dictionary acc`: `f value (a, b) key acc` in increasing value
     /// order
     pub fn fold<C>(f: &mut dyn FnMut(&K, &(A, B), i64, C) -> C, dictionary: &Self, acc: C) -> C {

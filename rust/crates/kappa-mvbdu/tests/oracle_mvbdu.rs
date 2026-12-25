@@ -10,6 +10,18 @@
 //! `KAPPA_MVBDU_TRACE` prints each request and the oracle answer;
 //! `KAPPA_MVBDU_OUT` (default `$TMPDIR/kappa-mvbdu-oracle`) is the working
 //! directory (KaSa writes `output/profiling.html` there).
+//!
+//! UB-116 (fixed): a handler resumed by `restore` after another copy
+//! allocated gets fresh memo tables. The oracle has the fix when it is the
+//! patched `oracle_kasa_mvbdu` of `$KNOWN_DIFFS_PATCHED_BIN` whose
+//! `KASA_PATCHES` lists UB-116 (docs/rust-rewrite/KNOWN_DIFFS.md, "Patched
+//! KaSa oracle"); then every sequence is compared strictly, otherwise a
+//! difference on a sequence that resumes a handler after work
+//! ([`has_resume`]) is counted as KNOWN(UB-116) (a failure with
+//! `KAPPA_MVBDU_RESUME=1`).
+//! DV-3: the Rust mvbdu recursions have no depth limit; a sequence where
+//! the OCaml oracle answers `Stack_overflow` and Rust computes a result is
+//! counted as KNOWN(DV-3), not as a failure.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -797,12 +809,89 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> String {
 }
 
 /// on a 1 GiB stack, as KaSa (kasa/src/main.rs): the mvbdu recursions
-/// raise `Stack_overflow` at `mvbdu_algebra::MAX_DEPTH`
+/// have no depth limit (DV-3)
 #[test]
 fn mvbdu_vs_oracle_kasa_mvbdu() {
     std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(run_all)
+        .unwrap()
+        .join()
+        .unwrap_or_else(|e| std::panic::resume_unwind(e));
+}
+
+/// the oracle is the patched one with the UB-116 fix
+fn oracle_has_ub116() -> bool {
+    oracle_client::patched_kasa_dir().is_some_and(|d| {
+        std::fs::read_to_string(d.join("KASA_PATCHES")).is_ok_and(|l| l.lines().any(|l| l.trim() == "UB-116"))
+    })
+}
+
+/// a `restore` after an operation that may allocate, followed by another
+/// such operation: the resumed handler meets the memo tables of a newer
+/// copy (UB-116: the unpatched oracle shares them)
+fn has_resume(ops: &[Value]) -> bool {
+    let (mut saved, mut worked, mut armed) = (false, false, false);
+    for o in ops {
+        match o[0].as_str() {
+            Some("save") => saved = true,
+            Some("restore") => armed |= saved && worked,
+            Some("last_entry") => {}
+            _ if armed => return true,
+            _ => worked |= saved,
+        }
+    }
+    false
+}
+
+/// the sequences of seeds `seeds` in `mode` (the generator of `run_all`)
+fn seq_ops(seed: u64, mode: &str) -> Vec<Value> {
+    let mut r = Rng(seed.wrapping_mul(0x1000_0000_01B3) ^ 0x5bd1_e995);
+    let len = 5 + r.below(60) as usize;
+    gen_ops(&mut r, mode == "int", len)
+}
+
+/// UB-116: the seed-2325 sequence (save, work, restore, project_keep_only)
+/// recursed until `Stack_overflow` with the shared memo tables; with the
+/// fix it terminates, and the resumed handler was detected
+#[test]
+fn ub116_seed2325_terminates() {
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(|| {
+            let p = get_parameters(None, CalledFrom::KaSa).unwrap();
+            for mode in ["plain", "opt"] {
+                let ops = seq_ops(2325, mode);
+                let before = kappa_mvbdu::boolean_mvbdu::stale_resume_count();
+                let got = rust_answer(&p, mode, &ops);
+                assert!(got.get("exn").is_none(), "seed 2325 {mode}: {got}");
+                if has_resume(&ops) {
+                    assert!(kappa_mvbdu::boolean_mvbdu::stale_resume_count() > before, "seed 2325 {mode}: no resume detected");
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|e| std::panic::resume_unwind(e));
+}
+
+/// UB-116: without `restore` no handler is ever resumed, so the memo
+/// tables are never replaced
+#[test]
+fn ub116_no_refresh_without_resume() {
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(|| {
+            let p = get_parameters(None, CalledFrom::KaSa).unwrap();
+            let before = kappa_mvbdu::boolean_mvbdu::stale_resume_count();
+            for seed in 1..=300 {
+                for mode in ["plain", "opt", "int"] {
+                    let ops: Vec<Value> = seq_ops(seed, mode).into_iter().filter(|o| o[0] != "restore").collect();
+                    let _ = rust_answer(&p, mode, &ops);
+                }
+            }
+            assert_eq!(kappa_mvbdu::boolean_mvbdu::stale_resume_count(), before);
+        })
         .unwrap()
         .join()
         .unwrap_or_else(|e| std::panic::resume_unwind(e));
@@ -835,12 +924,15 @@ fn run_all() {
     flush_std();
     let _ = stdio::capture(false);
     let mut n = 0;
+    let mut known_ub116 = 0;
+    let mut known_dv3 = 0;
     let mut failures = Vec::new();
+    // KAPPA_MVBDU_RESUME=1: a difference on a resume sequence is a failure
+    // even with the unpatched oracle (probe P13d)
+    let ub116 = oracle_has_ub116() || std::env::var("KAPPA_MVBDU_RESUME").is_ok_and(|v| v == "1");
     for seed in seed0..seed0 + nseq {
         for mode in ["plain", "opt", "int"] {
-            let mut r = Rng(seed.wrapping_mul(0x1000_0000_01B3) ^ 0x5bd1_e995);
-            let len = 5 + r.below(60) as usize;
-            let ops = gen_ops(&mut r, mode == "int", len);
+            let ops = seq_ops(seed, mode);
             let req = json!({"cmd": "mvbdu", "mode": mode, "ops": ops});
             let expected = match oracle.call(&req) {
                 Ok(v) => v,
@@ -855,7 +947,17 @@ fn run_all() {
             }
             let got = rust_answer(&p, mode, &ops);
             n += 1;
-            if expected != got {
+            // UB-116: the unpatched oracle shares the memo tables with the
+            // resumed handler (stale results, endless recursion):
+            // KNOWN(UB-116). DV-3: Rust has no depth limit; where OCaml's
+            // native stack overflows, Rust's answer is the computed result:
+            // KNOWN(DV-3)
+            let ocaml_overflow = expected.get("exn").is_some_and(|e| e.to_string().contains("Stack_overflow"));
+            if expected != got && !ub116 && has_resume(&ops) {
+                known_ub116 += 1;
+            } else if expected != got && ocaml_overflow && got.get("exn").is_none() {
+                known_dv3 += 1;
+            } else if expected != got {
                 failures.push(format!(
                     "seed {seed} {mode}: {}\nops {}",
                     first_diff(&expected, &got, ""),
@@ -865,7 +967,7 @@ fn run_all() {
         }
     }
     eprintln!(
-        "mvbdu_vs_oracle_kasa_mvbdu: {n} runs, {} failures",
+        "mvbdu_vs_oracle_kasa_mvbdu: {n} runs, {} failures, {known_ub116} KNOWN(UB-116) (resume after work, oracle without the fix), {known_dv3} KNOWN(DV-3) (OCaml Stack_overflow)",
         failures.len()
     );
     for f in failures.iter().take(5) {

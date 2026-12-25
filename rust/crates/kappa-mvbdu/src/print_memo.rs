@@ -60,7 +60,7 @@ fn prefixed(p: &Parameters, pref: &str) -> Parameters {
 
 /// `print_memo error handler parameters`
 pub fn print_memo(error: Errors, handler: &Handler, parameters: &Parameters) -> R<Errors> {
-    let x = &handler.data;
+    let x = handler.memo_tables();
     lfprintf!(get_logger(parameters), "%s", get_prefix(parameters));
     print_newline(get_logger(parameters));
     let mut error = error;

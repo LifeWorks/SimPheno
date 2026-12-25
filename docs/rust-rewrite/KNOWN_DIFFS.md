@@ -62,6 +62,15 @@ hooks) live next to the entry, in `known_diffs/UB-<n>/` or as
   `artifacts` globs (`fnmatch`, default `*`) all match, and its optional
   `when_ocaml` / `when_rust` regexes (multiline, on the artifact's bytes)
   all match. The first rule that *explains* the difference wins.
+- Whole-run preconditions (added 2026-12-25 for DV-3 / UB-116): `when_ocaml_run`
+  regexes must all match the OCaml run's stdout + stderr, and no
+  `unless_rust_run` regex may match the Rust run's stdout + stderr. The
+  bytes come from the gate (`ctx["ocaml_run"]`, `ctx["rust_run"]`); only
+  `kasa_compare.py` and kafuzz kasa pass them, so elsewhere a rule with
+  `when_ocaml_run` explains nothing. For a crash signature that changes
+  every artifact of a case (UB-116: the OCaml KaSa's `Stack_overflow` in a
+  deep mvbdu recursion, which Rust computes). An `accept` rule may use
+  `when_ocaml_run` instead of explicit `cases`.
 - `expect` says what the Rust artifact must be. Four kinds:
   - `normalize`: a list of `{"re", "sub", "side": "ocaml"|"rust"|"both",
     "count"}` regex substitutions (Python `re`, on bytes). Explained iff
@@ -567,7 +576,7 @@ patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-32 in its `PATCHES`),
   entry), so the AST JSON readers (KaSimAgent, KaSaAgent, `kappa_oracle`)
   do not move.
 
-### Patched KaSa oracle (the KaSa gates; UB-120, UB-121, UB-122, UB-124)
+### Patched KaSa oracle (the KaSa gates; UB-120, UB-121, UB-122, UB-124, UB-116, UB-126, UB-128, UB-131)
 
 **Harness: added 2026-12-24.** Until group 12 every KaSa gate
 compared the Rust KaSa with the **unpatched** OCaml KaSa (KaSa fixes were
@@ -659,6 +668,54 @@ unpatched KaSa (its one DIFF is the UB-15 case above). With
 0 DIFF; `kasa_compare.py` default sources 2484 SAME / 0 DIFF; kafuzz KaSa
 37911 runs identical, 0 DIFF (295 OCaml timeouts; 861 runs with
 `--no-views-domain`); gate runs/11/ub120 all green.
+
+Group 13A (**Fixed in Rust (2026-12-25)**): `UB-128.patch` is the group's
+one OCaml patch (KaSa.ml and `dev/oracle/oracle_kasa_reachability.ml`:
+the backdoor section threads the state, no `__POS__` in these files;
+agents_domain.ml (UB-126 and `add_event_list`) and parallel_bonds.ml
+(UB-131), line-neutral). `UB-128.json` has `"patched_kasa": true`;
+`UB-126.json` and `UB-131.json` have `"oracle_patch": ""`, `patch_of`
+UB-128 and `"patched_kasa": true`; all `"rules": []`, strict against
+`runs/11/patched-ub128/bin` (KASA_PATCHES = UB-120 UB-121 UB-122 UB-124
+UB-128). UB-131 changes reachability results (kafuzz 9720148, 9720290,
+UPSTREAM_BUGS.md UB-131); UB-128 removes the second SCC computation of the
+backdoor section from `--debugging-mode`-like traces; UB-126 moves mvbdu ids
+only. New kasa_cli cases `c13-bd-all-high`, `c13-bd-all-high-dbg`,
+`c13-ub128` (pinned on the unpatched oracle with the HEAD Rust: 3 OK).
+Checks (runs/11/ub128, 13A Rust vs patched-ub128): `kasa_reachability_oracle.sh`
+sets 0-25 on integration + examples 0 DIFF; `kasa_compare.py` default
+sources 2484 SAME / 0 DIFF (4 SKIP); kafuzz KaSa seed 9940000 21204 runs
+identical, 0 DIFF (178 skipped); gate all green: release build and clippy
+0 warnings, 99 test binaries 0 failures, fuzz_regressions 20/20 under
+load, integration 159 and with Rust KaSa 264 OK, kasa cli 120 OK, kade
+compare OK (2610 SAME, 48 KNOWN), kasa agent SAME 2010, lockstep 57 OK,
+kamoha 3835 SAME, agents cli 82/82, agent stack OK, switchman 1499 SAME.
+
+Group 13B (**Fixed in Rust (2026-12-25)**): `UB-116.patch`
+(boolean_mvbdu.ml/.mli, line-neutral), `UB-116.json` `"patched_kasa": true`,
+strict against `runs/11/patched-ub116/bin` (KASA_PATCHES = ... UB-128
+UB-116; it also builds `oracle_kasa_mvbdu`, which `oracle_mvbdu.rs` takes
+from there). DV-3 no longer emulated (DEVIATIONS.md): `UB-116.json` has one
+rule, `accept` on gates `kasa_compare` / `kafuzz-kasa` with
+`when_ocaml_run: Stack_overflow` and `unless_rust_run: Stack_overflow` (the
+OCaml KaSa overflowed in a deep mvbdu recursion and the Rust KaSa, which has
+no depth limit, did not): KNOWN(UB-116), not DIFF. `oracle_mvbdu.rs`: strict
+against the patched oracle; against an oracle without the fix a difference on
+a sequence that resumes a handler after work is KNOWN(UB-116) (44 of 900 on
+the unpatched oracle), and an OCaml-only `Stack_overflow` is KNOWN(DV-3).
+Checks (runs/11/ub116, 13B Rust vs patched-ub116): `kasa_reachability_oracle.sh`
+sets 0-25 on integration + examples 0 DIFF; `kasa_compare.py` default
+sources 2484 SAME / 0 DIFF; kafuzz KaSa seed 9940000 21200 runs identical,
+0 DIFF (no OCaml `Stack_overflow`, so the DV-3 rule explained nothing);
+`oracle_mvbdu.rs` 900 sequences 0 failures; OCaml reach of 13B alone
+(patched-ub128 vs patched-ub116 KaSa, default, Full verbosity, local
+traces, backdoor sets; 157 integration + 284 example + 300 kafuzz models,
+def/dbg): 0 differences, as expected once the callers are fixed; gate all
+green: release build and clippy 0 warnings, 99 test binaries 0 failures,
+integration 159 / 264 OK, kasa cli 120 OK, kade compare OK, kasa agent SAME
+2010, lockstep 57 OK, kamoha 3835 SAME, agents cli 82/82, agent stack OK,
+switchman 1499 SAME, fuzz_regressions 20/20 under load. Rust KaSa cost of the fresh-table check: 76
+example/integration models, 34.05 s vs 33.70 s for 13A (+1 %, two rounds).
 
 ## Option alias substitution (UB-141)
 

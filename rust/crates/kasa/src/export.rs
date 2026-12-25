@@ -833,25 +833,6 @@ fn compute_internal_scc_decomposition(
     Ok((State { errors, internal_scc_decomposition, ..state }, graph_scc))
 }
 
-/// `let _, x = f state` in KaSa's main: the state `f` returns is dropped.
-/// OCaml's reachability result is a functional record whose mvbdu handler
-/// keeps its memo tables in imperative arrays: dropping the state drops the
-/// new dictionaries while the memo tables keep what `f` added. The Rust
-/// analyzer is shared and updated in place, so its global dynamic
-/// information (mvbdu handler, log info) is put back after `f` (the handler
-/// clone shares the memo tables, as OCaml does).
-pub fn with_dropped_state<T>(state: &State, f: impl FnOnce(State) -> Result<(State, T), Fatal>) -> Result<T, Fatal> {
-    let snapshot = get_reachability_result(state).map(|a| {
-        let global = a.borrow().global.clone();
-        (a, global)
-    });
-    let r = f(state.clone());
-    if let Some((a, global)) = snapshot {
-        a.borrow_mut().global = global;
-    }
-    r.map(|(_, x)| x)
-}
-
 /// `get_internal_scc_decomposition ~accuracy_level_cm ~accuracy_level_scc`
 pub fn get_internal_scc_decomposition(
     cm: AccuracyLevel,

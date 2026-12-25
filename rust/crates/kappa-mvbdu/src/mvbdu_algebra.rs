@@ -19,39 +19,12 @@ use kappa_toolset::int_storage::Storage;
 
 const FILE: &str = "core/KaSa_rep/abstract_domains/mvbdu/mvbdu_algebra.ml";
 
-/// OCaml's `Stack_overflow`: the recursions below run on the system stack
-/// in OCaml and some never stop (e.g. when a memo table shared with a
-/// later handler returns an mvbdu of another dictionary, UB-116); past
-/// [`MAX_DEPTH`] nested calls they raise `Stack_overflow` instead of
-/// overflowing the Rust stack (callers run on a big stack: KaSa uses 1 GiB)
-pub const MAX_DEPTH: usize = 100_000;
-
-thread_local! {
-    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// the depth counter of one recursive call (decremented when dropped,
-/// also when an exception unwinds)
-pub(crate) struct Depth;
-
-impl Drop for Depth {
-    fn drop(&mut self) {
-        DEPTH.with(|d| d.set(d.get() - 1));
-    }
-}
-
-/// enter a recursive call; raises `Stack_overflow` past [`MAX_DEPTH`]
-pub(crate) fn enter() -> Depth {
-    DEPTH.with(|d| {
-        let n = d.get() + 1;
-        if n > MAX_DEPTH {
-            kappa_params::exception::raise(Exn::StackOverflow)
-        }
-        d.set(n)
-    });
-    Depth
-}
-
+// DV-3 (docs/rust-rewrite/DEVIATIONS.md): no depth limit and no emulated
+// `Stack_overflow`. Since UB-116 is fixed (a resumed handler gets its own
+// memo tables) every recursion below terminates; its depth is bounded by the
+// length of the operands' paths (about the number of states of one agent's
+// sites, plus list lengths) and the callers run on a big stack (KaSa: 1 GiB),
+// so Rust computes the result where OCaml's native stack may overflow.
 
 /// `downgrade parameters mh message value mvbdu`
 fn downgrade(
@@ -112,7 +85,6 @@ pub fn generic_unary(
     error: Errors,
     input: &Mvbdu,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     match unary_get(parameters, error, handler, memo, input) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => {
@@ -171,7 +143,6 @@ pub fn generic_binary(
     a: &Mvbdu,
     b: &Mvbdu,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     match binary_get(parameters, error, handler, memo, a, b) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => {
@@ -255,7 +226,7 @@ pub fn clean_head(
         parameters,
         error,
         input.id,
-        &handler.data.boolean_mvbdu_clean_head,
+        &handler.memo(parameters).boolean_mvbdu_clean_head,
     )) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => {
@@ -304,9 +275,9 @@ pub fn clean_head(
             match output {
                 None => (error, None),
                 Some(o) => {
-                    let t = handler.data.boolean_mvbdu_clean_head.clone();
+                    let t = handler.memo_mut().boolean_mvbdu_clean_head.clone();
                     let (error, t) = ok(Hash1::set(parameters, error, input.id, o.clone(), t));
-                    handler.data.boolean_mvbdu_clean_head = t;
+                    handler.memo_mut().boolean_mvbdu_clean_head = t;
                     (error, Some(o))
                 }
             }
@@ -322,12 +293,11 @@ pub fn keep_head_only_with_threshold(
     threshold: i64,
     input: &Mvbdu,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     match ok(Hash2::unsafe_get(
         parameters,
         error,
         (threshold, input.id),
-        &handler.data.boolean_mvbdu_keep_head_only_with_threshold,
+        &handler.memo(parameters).boolean_mvbdu_keep_head_only_with_threshold,
     )) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => match &input.value {
@@ -429,12 +399,11 @@ pub fn keep_head_only(
     error: Errors,
     input: &Mvbdu,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     match ok(Hash1::unsafe_get(
         parameters,
         error,
         input.id,
-        &handler.data.boolean_mvbdu_keep_head_only,
+        &handler.memo(parameters).boolean_mvbdu_keep_head_only,
     )) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => match &input.value {
@@ -499,7 +468,7 @@ pub enum ListMemo {
 }
 
 fn list_table(handler: &mut Handler, m: ListMemo) -> &mut T2<Mvbdu> {
-    let d = &mut handler.data;
+    let d = handler.memo_mut();
     match m {
         ListMemo::Redefine => &mut d.boolean_mvbdu_redefine,
         ListMemo::RedefineRange => &mut d.boolean_mvbdu_redefine_range,
@@ -517,6 +486,7 @@ fn list_get(
     a: i64,
     l: i64,
 ) -> (Errors, Option<Mvbdu>) {
+    handler.refresh(parameters);
     ok(Hash2::unsafe_get(
         parameters,
         error,
@@ -572,7 +542,6 @@ pub fn redefine_range(
     input: &Mvbdu,
     list: &List<(Option<i64>, Option<i64>)>,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     let m = ListMemo::RedefineRange;
     match list_get(parameters, error, handler, m, input.id, list.id) {
         (error, Some(o)) => (error, Some(o)),
@@ -654,7 +623,6 @@ pub fn redefine(
     input: &Mvbdu,
     list: &List<i64>,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     let m = ListMemo::Redefine;
     match list_get(parameters, error, handler, m, input.id, list.id) {
         (error, Some(o)) => (error, Some(o)),
@@ -724,7 +692,6 @@ pub fn monotonicaly_rename(
     input: &Mvbdu,
     list: &List<i64>,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     let m = ListMemo::Rename;
     match list_get(parameters, error, handler, m, input.id, list.id) {
         (error, Some(o)) => (error, Some(o)),
@@ -792,7 +759,6 @@ pub fn project_keep_only(
     input: &Mvbdu,
     list: &List<()>,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     let m = ListMemo::ProjectKeepOnly;
     match list_get(parameters, error, handler, m, input.id, list.id) {
         (error, Some(o)) => (error, Some(o)),
@@ -855,12 +821,11 @@ pub fn width(
     handler: &mut Handler,
     input: &Mvbdu,
 ) -> (Errors, Option<i64>) {
-    let _depth = enter();
     match ok(Hash1::unsafe_get(
         parameters,
         error,
         input.id,
-        &handler.data.boolean_mvbdu_width,
+        &handler.memo(parameters).boolean_mvbdu_width,
     )) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => {
@@ -882,9 +847,9 @@ pub fn width(
                     (error, bt + bf)
                 }
             };
-            let t = handler.data.boolean_mvbdu_width.clone();
+            let t = handler.memo_mut().boolean_mvbdu_width.clone();
             let (error, t) = ok(Hash1::set(parameters, error, input.id, output, t));
-            handler.data.boolean_mvbdu_width = t;
+            handler.memo_mut().boolean_mvbdu_width = t;
             (error, Some(output))
         }
     }
@@ -897,12 +862,11 @@ pub fn height(
     handler: &mut Handler,
     input: &Mvbdu,
 ) -> (Errors, Option<i64>) {
-    let _depth = enter();
     match ok(Hash1::unsafe_get(
         parameters,
         error,
         input.id,
-        &handler.data.boolean_mvbdu_height,
+        &handler.memo(parameters).boolean_mvbdu_height,
     )) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => {
@@ -943,9 +907,9 @@ pub fn height(
             match output {
                 None => (error, None),
                 Some(o) => {
-                    let t = handler.data.boolean_mvbdu_height.clone();
+                    let t = handler.memo_mut().boolean_mvbdu_height.clone();
                     let (error, t) = ok(Hash1::set(parameters, error, input.id, o, t));
-                    handler.data.boolean_mvbdu_height = t;
+                    handler.memo_mut().boolean_mvbdu_height = t;
                     (error, Some(o))
                 }
             }
@@ -962,13 +926,12 @@ pub fn project_keep_only_with_threshold(
     input: &Mvbdu,
     list: &List<()>,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     let key = (threshold, (input.id, list.id));
     match ok(Hash3::unsafe_get(
         parameters,
         error,
         key,
-        &handler.data.boolean_mvbdu_project_keep_only_with_threshold,
+        &handler.memo(parameters).boolean_mvbdu_project_keep_only_with_threshold,
     )) {
         (error, Some(o)) => (error, Some(o)),
         (error, None) => {
@@ -1047,11 +1010,11 @@ pub fn project_keep_only_with_threshold(
                 None => (error, None),
                 Some(o) => {
                     let t = handler
-                        .data
+                        .memo_mut()
                         .boolean_mvbdu_project_keep_only_with_threshold
                         .clone();
                     let (error, t) = ok(Hash3::set(parameters, error, key, o.clone(), t));
-                    handler.data.boolean_mvbdu_project_keep_only_with_threshold = t;
+                    handler.memo_mut().boolean_mvbdu_project_keep_only_with_threshold = t;
                     (error, Some(o))
                 }
             }
@@ -1067,7 +1030,6 @@ pub fn project_abstract_away(
     input: &Mvbdu,
     list: &List<()>,
 ) -> (Errors, Option<Mvbdu>) {
-    let _depth = enter();
     let m = ListMemo::ProjectAbstractAway;
     match list_get(parameters, error, handler, m, input.id, list.id) {
         (error, Some(o)) => (error, Some(o)),

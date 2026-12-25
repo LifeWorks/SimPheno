@@ -335,7 +335,9 @@ def compare_case(job):
         elif mask(fo[p]) != mask(fr[p]):
             diffs.append("file %s" % p)
             items.append((diffs[-1], "file " + p, mask(fo[p]), mask(fr[p])))
-    known, bad = KD.explain_all("kasa_compare", case["id"], items, {"mask": mask, "args": case["args"]})
+    known, bad = KD.explain_all("kasa_compare", case["id"], items, {"mask": mask, "args": case["args"],
+                                                                     "ocaml_run": o[3] + b"\n" + o[4],
+                                                                     "rust_run": r[3] + b"\n" + r[4]})
     if diffs and not bad:
         res["verdict"] = "KNOWN"
         res["known"] = known
