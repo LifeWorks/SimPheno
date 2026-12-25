@@ -9,15 +9,16 @@
 //!   place, including the `clean` calls inside the `List.for_all` checks
 //!   whose returned blackboard OCaml discards (the array was mutated
 //!   anyway). The short-circuit order of `&&`/`for_all` is kept, so the same
-//!   columns are cleaned. At the end only the columns of the agents created
-//!   in the trace are recycled: the others keep their entries for the next
-//!   call, as in OCaml.
+//!   columns are cleaned. At the end the columns of every agent the trace
+//!   touched are recycled (fixed upstream bug UB-67, dev/oracle/known_diffs/
+//!   UB-67.patch: OCaml recycled only the agents created in the trace, so
+//!   the others leaked their entries into the next call).
 //! - The per-event arrays are mutable `DynArray`s, also updated in place.
 //! - `pop` raises `Exit` when a predicate of the popped event has no column.
 
 use crate::cflow_handler::{self, Handler, Parameter, StepsByColumn};
 use crate::kappa_instantiation as k;
-use crate::predicate_maps::{string_of_predicate_info, PredicateInfo, PredicateValue};
+use crate::predicate_maps::{string_of_predicate_info, PredicateInfo, PredicateValue, QPredicateMap};
 use kappa_ds::dyn_array::DynArray;
 use kappa_logging::exn::Exn;
 use kappa_params::exception_without_parameter::Errors;
@@ -426,9 +427,16 @@ pub fn cut(
     }
     out.reverse();
     {
+        // UB-67: the agents created in the trace, then every agent a
+        // predicate of an event (popped ones included) refers to
         let mut tab = blackboard.steps_by_column.borrow_mut();
         for ag in &blackboard.agent_list {
             tab.recycle(*ag);
+        }
+        for kk in 0..=blackboard.nsteps {
+            for p in blackboard.predicates_of_event.get(idx(kk)?) {
+                tab.recycle(QPredicateMap::<()>::hash(p));
+            }
         }
     }
     Ok((error, info, (out, n_cut)))

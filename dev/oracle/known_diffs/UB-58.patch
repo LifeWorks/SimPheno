@@ -1,0 +1,22 @@
+--- a/core/cflow/blackboard_generation.ml
++++ b/core/cflow/blackboard_generation.ml
+@@ -3330,8 +3330,8 @@
+ 
+   let finalize heuristic parameter handler log_info error blackboard =
+     let l = blackboard.pre_fictitious_list in
+-    match l with
+-    | [] -> error, log_info, blackboard
++    let error, log_info, blackboard, observable_list (* UB-58 *) = match l with
++    | [] -> error, log_info, blackboard, blackboard.pre_observable_list
+     | _ ->
+       let nsid = blackboard.pre_nsteps + 1 in
+       let log_info = StoryProfiling.StoryStats.inc_n_side_events log_info in
+@@ -3354,7 +3354,7 @@
+             add_fictitious_action error Undefined Unknown predicate_id
+               blackboard)
+           (error, blackboard) l
+-      in
++      in error, log_info, blackboard, observable_list in (* UB-58: the levels in every case *)
+       let error, log_info, set =
+         List.fold_left
+           (fun set (steps, _) ->

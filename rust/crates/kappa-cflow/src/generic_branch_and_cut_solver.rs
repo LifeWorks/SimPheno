@@ -7,11 +7,13 @@
 //! - The choice stack (`choices`) holds OCaml lists ([`PList`]); the search
 //!   (`iter`), the propagation loop and the backtracking are the OCaml tail
 //!   recursions written as loops, with the same order of operations.
-//! - `iter` drops the profiling information returned by `next_choice`; in
-//!   the all-stories mode it exports the blackboard (`FAIL_<n_story>_
-//!   <n_branch>.sxw`) when the search is over, ignoring the result but not
-//!   the exceptions (OCaml `let _ = ...`).
-//! - `compress` sets `Priority.n_branch` to `1 + (n_branch + 1)`.
+//! - `iter` keeps the profiling information returned by `next_choice`
+//!   (fixed upstream bug UB-73, latent and output-neutral: OCaml dropped
+//!   it); in the all-stories mode it no longer exports the blackboard
+//!   (`FAIL_<n_story>_<n_branch>.sxw`) when the search is over (fixed
+//!   upstream bug UB-70, dev/oracle/known_diffs/UB-71.patch).
+//! - `compress` increments `Priority.n_branch` by one (fixed upstream bug
+//!   UB-71, UB-71.patch: OCaml set it to `1 + (n_branch + 1)`).
 //! - The stories are compared with the OCaml structural equality
 //!   (`sublist`), sorted with a stable sort by length
 //!   (`sort_stories_according_to_length`), as in OCaml.
@@ -263,30 +265,19 @@ fn iter(
                         choice_list = cl;
                         continue;
                     }
-                    None => {
-                        let _ = b::export_blackboard_to_xls(
-                            p,
-                            hd,
-                            l.clone(),
-                            e.clone(),
-                            "FAIL",
-                            priority::n_story(),
-                            priority::n_branch(),
-                            &bb,
-                        )?;
-                        return Ok((e, l, (bb, story_list)));
-                    }
+                    // UB-70: no debug dump at the end of the enumeration
+                    None => return Ok((e, l, (bb, story_list))),
                 }
             } else {
                 return Ok((e, l, (blackboard, vec![list])));
             }
         }
-        let (e, cl) = if no_more_choice(&choice_list) {
-            // the profiling information is dropped, as in OCaml
-            let (e, _log_info, list) = ph::next_choice(p, hd, l.clone(), e, &blackboard)?;
-            (e, update_current(choice_list, list))
+        // UB-73: the profiling information of next_choice is kept
+        let (e, l, cl) = if no_more_choice(&choice_list) {
+            let (e, l, list) = ph::next_choice(p, hd, l, e, &blackboard)?;
+            (e, l, update_current(choice_list, list))
         } else {
-            (e, choice_list)
+            (e, l, choice_list)
         };
         let (e, l, bb) = b::branch(p, hd, l, e, blackboard);
         let (e, (choice, cl)) = pop_next_choice(p, hd, e, cl);
@@ -448,7 +439,7 @@ pub fn compress(
             (parameter::DUMP_GRID_AFTER_BRANCHING_DURING_STRONG_COMPRESSION, parameter::XLS_STRONG_FILE_NAME)
         }
     };
-    priority::set_n_branch(1 + (priority::n_branch() + 1));
+    priority::set_n_branch(priority::n_branch() + 1); // UB-71
     let (error, log_info) = if bool {
         let (error, log_info, ()) = b::export_blackboard_to_xls(
             p,

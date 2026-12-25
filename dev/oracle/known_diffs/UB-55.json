@@ -1,0 +1,20 @@
+{
+  "ub": "UB-55",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Blackboard_generation.add_step_strong: every substitution event restarted from the fictitious list read before the created agents and overwrote pre_fictitious_list, so only the last recorded substitution event's Lock_side_effect mutexes reached finalize (strong compression). Now one fictitious list is threaded through all substitution events. Its OCaml change is part of UB-53.patch; Rust kappa-cflow/src/blackboard_generation.rs add_step_strong.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_kastor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-53"
+  },
+  "rules": []
+}

@@ -1,0 +1,20 @@
+--- a/core/cflow/blackboard.ml
++++ b/core/cflow/blackboard.ml
+@@ -984,7 +984,7 @@
+     in
+     let error, log_info, unsolved_by_level =
+       let rec aux k error log_info map =
+-        if k = 0 then
++        if k < 0 (* UB-59 *) then
+           error, log_info, map
+         else (
+           let error, log_info, level =
+@@ -999,7 +999,7 @@
+           aux (k - 1) error log_info map
+         )
+       in
+-      aux n_events error log_info unsolved_by_level
++      aux (n_events - 1) (* UB-59 *) error log_info unsolved_by_level
+     in
+     let error, log_info, side_effects =
+       PB.get_side_effect parameter handler log_info error pre_blackboard

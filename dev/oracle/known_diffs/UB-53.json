@@ -1,0 +1,19 @@
+{
+  "ub": "UB-53",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Blackboard_generation.add_step_strong: the event of the created agents reset pre_fictitious_list to its own (always empty) mutex list, dropping this step's Lock_agent/Lock_links mutexes and every earlier step's fictitious wires, so finalize added no closing case for them (strong compression). Now the created agents leave the list as it is. Fixed together with UB-55 and UB-56 (one patch: they mask each other). Rust: kappa-cflow/src/blackboard_generation.rs add_step_strong. OCaml: UB-53.patch (line-neutral; applies before or after UB-54.patch); strict against the patched oracle.",
+  "oracle_patch": "UB-53.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_kastor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

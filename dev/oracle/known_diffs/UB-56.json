@@ -1,0 +1,20 @@
+{
+  "ub": "UB-56",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Blackboard_generation.add_step_strong: an ambiguous substitution side effect's Lock_side_effect mutex was consed twice onto the fictitious list (two identical closing cases at the fictitious observable). Now once. Its OCaml change is part of UB-53.patch; Rust kappa-cflow/src/blackboard_generation.rs handle_side_effects (double_cons parameter removed).",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_kastor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-53"
+  },
+  "rules": []
+}

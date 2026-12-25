@@ -1,0 +1,20 @@
+{
+  "ub": "UB-57",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Blackboard_generation.add_step_strong: the created-agent actions were keyed on two readings of init_step (before the created-agents block and after the substitution phase); latent, they always agree. Now creations_recorded is computed once before the block (Rust also debug_asserts the agreement). Its OCaml change is part of UB-54.patch; Rust kappa-cflow/src/blackboard_generation.rs add_step_strong.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_kastor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-54"
+  },
+  "rules": []
+}

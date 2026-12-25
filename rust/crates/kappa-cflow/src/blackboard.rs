@@ -20,10 +20,12 @@
 //!   empty and grows by doubling). The inner columns of `blackboard` share
 //!   the default column (one `Rc`) past `n_predicate_id`.
 //! - `import` counts the unresolved events of each level for the event ids
-//!   `1 .. n_events` (not `0 .. n_events - 1`) and drops the error log of
-//!   `get_level_of_event` in its column loop, as OCaml does.
-//! - `print_blackboard` drops the error log of the printing of the older
-//!   stacks.
+//!   `0 .. n_events - 1` (fixed upstream bug UB-59, dev/oracle/known_diffs/
+//!   UB-59.patch: OCaml counted `1 .. n_events`), and drops the error log
+//!   of `get_level_of_event` in its column loop, as OCaml does.
+//! - `print_blackboard` keeps the error log of the printing of the older
+//!   stacks (fixed upstream bug UB-60, latent and output-neutral: OCaml
+//!   dropped it).
 //! - Negative indices (unchecked in OCaml, never used) read the default and
 //!   writes to them are ignored.
 
@@ -859,16 +861,14 @@ pub fn print_blackboard(
         log_info = l;
     }
     loggers::print_newline(log);
-    {
-        let (mut e2, mut l2) = (error.clone(), log_info.clone());
-        for stack in blackboard.stack.iter() {
-            for a in stack.iter() {
-                let (e, l) = print_assignment(parameter, handler, l2, e2, blackboard, a);
-                e2 = e;
-                l2 = l;
-            }
-            loggers::print_newline(log);
+    // UB-60: the errors of the older stack levels are kept
+    for stack in blackboard.stack.iter() {
+        for a in stack.iter() {
+            let (e, l) = print_assignment(parameter, handler, log_info, error, blackboard, a);
+            error = e;
+            log_info = l;
         }
+        loggers::print_newline(log);
     }
     lfprintf!(log, "*selected_events*");
     loggers::print_newline(log);
@@ -1012,14 +1012,13 @@ pub fn import_preblackboard(
     let (error, log_info, unsolved_by_level) = {
         let (mut error, mut log_info) = (error, log_info);
         let mut map: LevelMap<i64> = Map::empty();
-        let mut k = n_events;
-        while k != 0 {
+        // UB-59: the events 0 .. n_events - 1 (OCaml counted 1 .. n_events)
+        for k in (0..n_events).rev() {
             let (e, l, level) =
                 pb::get_level_of_event(parameter, handler, log_info, error, &pre_blackboard, pb::step_id_of_int(k));
             error = e;
             log_info = l;
             map = map.add(level, map.find_default(0, &level) + 1);
-            k -= 1;
         }
         (error, log_info, map)
     };

@@ -1,0 +1,75 @@
+--- a/core/cflow/blackboard_generation.ml
++++ b/core/cflow/blackboard_generation.ml
+@@ -2073,7 +2073,7 @@
+         ()
+       )
+     in
+-    let fictitious_list = blackboard.pre_fictitious_list in
++    (* UB-55: the substitution events start from pre_fictitious_list after the created agents *)
+     let build_map list map =
+       List.fold_left
+         (fun map (id, value) -> PredicateidMap.add id value map)
+@@ -2119,7 +2119,7 @@
+         let side_effect = [] in
+         let action_list = data_structure.create_actions in
+         let test_list = [] in
+-        let fictitious_list = [] in
++        let fictitious_list = blackboard.pre_fictitious_list (* UB-53 *) in
+ 
+         let ( error,
+               log_info,
+@@ -2324,9 +2324,9 @@
+     in
+ 
+     (*** deal with substitutable agents ***)
+-    let error, log_info, blackboard, init_step, nlist =
++    let error, log_info, blackboard, init_step, nlist, _ (* UB-55 *) =
+       AgentIdMap.fold
+-        (fun rule_ag_id l (error, log_info, blackboard, init_step, nlist) ->
++        (fun rule_ag_id l (error, log_info, blackboard, init_step, nlist, fictitious_list) ->
+           let test_list, action_list, side_effect =
+             ( AgentIdMap.find_default [] rule_ag_id
+                 data_structure.other_agents_tests,
+@@ -2336,7 +2336,7 @@
+                 data_structure.other_agents_side_effects )
+           in
+           List.fold_left
+-            (fun (error, log_info, blackboard, init_step, nlist) mixture_ag_id ->
++            (fun (error, log_info, blackboard, init_step, nlist, fictitious_list) mixture_ag_id ->
+               let step = Trace.subs_step rule_ag_id mixture_ag_id in
+               let test_list =
+                 List_util.smart_map
+@@ -2403,7 +2403,7 @@
+                         allocate parameter handler log_info error blackboard
+                           predicate_info
+                       in
+-                      let fictitious_list = predicate_id :: fictitious_list in
++                      (* UB-56: consed once, below *)
+                       let error, log_info, blackboard, init_step =
+                         init_fictitious_action log_info error predicate_id
+                           blackboard init_step
+@@ -2597,7 +2597,7 @@
+                   merged_map
+               in
+               if side_effect = [] && PredicateidMap.is_empty merged_map then
+-                error, log_info, blackboard, init_step, nlist
++                error, log_info, blackboard, init_step, nlist, fictitious_list
+               else (
+                 let nsid = blackboard.pre_nsteps + 1 in
+                 let _ =
+@@ -2633,12 +2633,12 @@
+                     pre_nsteps = nsid;
+                   }
+                 in
+-                error, log_info, blackboard, init_step, nlist
++                error, log_info, blackboard, init_step, nlist, fictitious_list
+               ))
+-            (error, log_info, blackboard, init_step, nlist)
++            (error, log_info, blackboard, init_step, nlist, fictitious_list)
+             l)
+         data_structure.old_agents_potential_substitution
+-        (error, log_info, blackboard, init_step, [])
++        (error, log_info, blackboard, init_step, [], blackboard.pre_fictitious_list)
+     in
+ 
+     (* deal with substitutable agent in links*)

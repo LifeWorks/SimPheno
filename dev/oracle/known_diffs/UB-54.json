@@ -1,0 +1,19 @@
+{
+  "ub": "UB-54",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Blackboard_generation.add_step_strong: after the created-agents block, step_id (used only in the mutex labels, which allocate shares between equal predicates) was rebound to the opening event id + 1, so the labels of the step's later mutexes and of the following steps jumped to another numbering and could repeat an earlier step's labels. Now the step keeps the caller's counter and returns step_id + 1, as add_step does. Fixed with UB-57 (same block). Rust: kappa-cflow/src/blackboard_generation.rs add_step_strong. OCaml: UB-54.patch (line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-54.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_kastor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

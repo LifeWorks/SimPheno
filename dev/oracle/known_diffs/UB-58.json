@@ -1,0 +1,19 @@
+{
+  "ub": "UB-58",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Blackboard_generation.finalize returned early when pre_fictitious_list was empty, so every event kept the default level Highest and the compression heuristic's priorities (Priority.weak/strong: Init, Subs, Dummy events High, ...) were ignored by Propagation_heuristics.next_choice: other branching order, so other stories found/kept, their order and the statistics (weak and strong). Now the levels are computed in every case; the fictitious observable event is still added only when there are fictitious wires. Rust: kappa-cflow/src/blackboard_generation.rs finalize. OCaml: UB-58.patch (line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-58.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_kastor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

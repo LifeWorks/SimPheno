@@ -15,9 +15,9 @@
 //! - `look_up_for_better_cut`/`look_down_for_better_cut` are the
 //!   `Parameter` constants (both `true`): `last_chance_up`/`look_down` are
 //!   selected on them as in OCaml.
-//! - `next_choice` increments `Priority.n_branch`, drops the profiling
-//!   information returned by the search of the unresolved event (as OCaml
-//!   does), prints `ERROR 249: <level>` on the debugging channel (with a
+//! - `next_choice` increments `Priority.n_branch`, keeps the profiling
+//!   information returned by the search of the unresolved event (fixed
+//!   upstream bug UB-73, latent and output-neutral: OCaml dropped it), prints `ERROR 249: <level>` on the debugging channel (with a
 //!   warning) when the selected wire has no unresolved event of the level
 //!   (warning texts fixed, upstream bug UB-72),
 //!   and breaks ties as `Tools.min_pos_int_not_zero` (keeps the first
@@ -417,14 +417,15 @@ pub fn next_choice(
             },
         }
     };
-    let (error, list) = if n_p_id == 0 {
-        (error, PList::new())
+    let (error, log_info, list) = if n_p_id == 0 {
+        (error, log_info, PList::new())
     } else {
         let mut error = error;
+        let mut log_info = log_info;
         let mut level_opt = Some(priority::HIGHEST);
         loop {
             let Some(level) = level_opt else {
-                break (error, PList::new());
+                break (error, log_info, PList::new());
             };
             let mut best = (b::get_n_unresolved_events_of_pid_by_level(blackboard, 0, level), 0);
             for step in 1..n_p_id {
@@ -436,8 +437,9 @@ pub fn next_choice(
                 level_opt = priority::lower(level);
                 continue;
             }
-            // the profiling information is dropped, as in OCaml
-            let (e, _log_info, event_id) = get_unresolved_event(&priority, log_info.clone(), error, p_id, level);
+            // UB-73: the profiling information is kept
+            let (e, l, event_id) = get_unresolved_event(&priority, log_info, error, p_id, level);
+            log_info = l;
             match event_id {
                 None => {
                     let log = h::get_debugging_channel(parameter);
@@ -460,6 +462,7 @@ pub fn next_choice(
                 Some(event_id) => {
                     break (
                         e,
+                        log_info,
                         PList::new().cons(UpdateOrder::KeepEvent(event_id)).cons(UpdateOrder::DiscardEvent(event_id)),
                     );
                 }
@@ -644,7 +647,7 @@ fn propagate_down(
                             if pb::compatible(predicate_value, next_test) {
                                 // the test and the value are compatible
                                 let (error, log_info, conj) = pb::conj(p, hd, log_info, error, next_test, predicate_value);
-                                let (error, log_info) = debug_block!(p, hd, log_info, error, bb, [D::N, D::S("Propagate_down  (case 5):"), D::N, D::E(eca), D::S("next event is kept, a test but no action"), D::N, D::S("next event Test: "), D::P(next_test), D::S("next event Action:"), D::P(next_action), D::N, D::S("Wire_state: "), D::P(predicate_value), D::N, D::S("Propagate new predicate_value "), D::P(conj), D::S(" before the next event"), D::N, D::S("***"), D::N]);
+                                let (error, log_info) = debug_block!(p, hd, log_info, error, bb, [D::N, D::S("Propagate_down  (case 5):"), D::N, D::E(eca), D::S("next event is kept, there is a test and an action"), D::N, D::S("next event Test: "), D::P(next_test), D::S("next event Action:"), D::P(next_action), D::N, D::S("Wire_state: "), D::P(predicate_value), D::N, D::S("Propagate new predicate_value "), D::P(conj), D::S(" before the next event"), D::N, D::S("***"), D::N]);
                                 let log_info = sp::add_propagation_case_down(5, log_info)?;
                                 // we propagate the meet of the test and the
                                 // value before the next event
@@ -1038,7 +1041,7 @@ fn propagate_up(
                         } else if pb::is_unknown(test) {
                             let (error, log_info, new_predicate_value) =
                                 pb::disjunction(p, hd, log_info, error, test, predicate_value);
-                            let (error, log_info) = debug_block!(p, hd, log_info, error, bb, [D::N, D::S("Propagate_up  (case 11):"), D::N, D::E(eca), D::N, D::S("we do not know if the event before is kept,"), D::N, D::S("there is an action, but no test"), D::N, D::S("before event Action: "), D::P(action), D::N, D::S("Wire_state: "), D::P(predicate_value), D::N, D::S("Refine before the event (before) with the state "), D::P(preview_predicate_value), D::N, D::S("***"), D::N]);
+                            let (error, log_info) = debug_block!(p, hd, log_info, error, bb, [D::N, D::S("Propagate_up  (case 11):"), D::N, D::E(eca), D::N, D::S("we do not know if the event before is kept,"), D::N, D::S("there is an action, but no test"), D::N, D::S("before event Action: "), D::P(action), D::N, D::S("Wire_state: "), D::P(predicate_value), D::N, D::S("Refine before the event (before) with the state "), D::P(new_predicate_value), D::N, D::S("***"), D::N]);
                             let log_info = sp::add_propagation_case_up(11, log_info)?;
                             Ok((
                                 error,

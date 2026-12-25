@@ -1,0 +1,53 @@
+--- a/core/cflow/blackboard_generation.ml
++++ b/core/cflow/blackboard_generation.ml
+@@ -2108,14 +2108,14 @@
+         A.set map pid (C.add p old)
+     in
+ 
+-    (* deal with created agents *)
+-    let error, log_info, blackboard, step_id =
++    let creations_recorded = init_step <> None (* UB-57 *) in
++    let error, log_info, blackboard (* UB-54: step_id is not rebound *) =
+       match init_step with
+-      | None -> error, log_info, blackboard, step_id
++      | None -> error, log_info, blackboard
+       | Some nsid ->
+         let nsid = nsid in
+-        let nsid_void = nsid + 1 in
+-        let nsid_next = nsid + 1 in
++        (* UB-54 *)
++        (* deal with created agents *)
+         let side_effect = [] in
+         let action_list = data_structure.create_actions in
+         let test_list = [] in
+@@ -2281,7 +2281,7 @@
+             [] unambiguous_side_effects
+         in
+         if side_effect = [] && PredicateidMap.is_empty merged_map then
+-          error, log_info, blackboard, nsid_void
++          error, log_info, blackboard
+         else (
+           let _ =
+             A.set blackboard.pre_side_effect_of_event nsid
+@@ -2319,7 +2319,7 @@
+               pre_observable_list = observable_list;
+             }
+           in
+-          error, log_info, blackboard, nsid_next
++          error, log_info, blackboard
+         )
+     in
+ 
+@@ -2868,9 +2868,9 @@
+     (* deal with rigid elements *)
+     let side_effect = data_structure.sure_side_effects in
+     let action_list =
+-      match init_step with
+-      | None -> data_structure.create_actions @ data_structure.sure_actions
+-      | Some _ -> data_structure.sure_actions
++      match creations_recorded (* UB-57 *) with
++      | false -> data_structure.create_actions @ data_structure.sure_actions
++      | true -> data_structure.sure_actions
+     in
+     let test_list = data_structure.sure_tests in
+     let fictitious_list = blackboard.pre_fictitious_list in

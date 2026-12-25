@@ -24,16 +24,20 @@
 //!   each in declaration order): this is the order of `PredicateMap` and of
 //!   the value caches.
 //! - `PredicateidMap.monadic_fold2` = a merge in increasing key order.
-//! - `add_step_strong` reproduces the upstream code exactly, including:
-//!   the event of the created agents does not record its step, and resets
-//!   `pre_fictitious_list` to its own mutexes and `pre_nsteps` to the id of
-//!   its opening event; `step_id` (used in the mutex labels) is rebound to
-//!   that id + 1 afterwards; every substitution event restarts from the
-//!   fictitious list computed before the created agents and conses its own
-//!   side-effect mutexes twice; `raise Not_found` when a link has no mutex
-//!   (cannot happen).
-//! - `finalize` only computes the levels when there are fictitious wires
-//!   (otherwise every level is the default `Highest`); the levels of the
+//! - `add_step_strong` reproduces the upstream code, including: the event
+//!   of the created agents does not record its step (it is the opening
+//!   fictitious event); `raise Not_found` when a link has no mutex (cannot
+//!   happen). Fixed upstream bugs (dev/oracle/known_diffs/UB-54.patch,
+//!   UB-53.patch): `step_id` (used in the mutex labels) is no longer
+//!   rebound to an event id after the created agents (UB-54); whether the
+//!   creations were recorded by the opening event is decided once, before
+//!   the substitution phase (UB-57, latent); the created agents no longer
+//!   reset `pre_fictitious_list` (UB-53), the substitution events thread
+//!   one fictitious list (UB-55: OCaml kept only the last event's mutexes)
+//!   and cons each side-effect mutex once (UB-56: OCaml consed it twice).
+//! - `finalize` computes the levels of the events even when there is no
+//!   fictitious wire (fixed upstream bug UB-58, UB-58.patch: OCaml left
+//!   every level at the default `Highest` then); the levels of the
 //!   default slots of `pre_event` (dummy steps) are computed too.
 
 use crate::cache::Cache;
@@ -1191,8 +1195,6 @@ fn handle_side_effects(
     mut init_step: Option<StepId>,
     // `true` when the step returned by init_fictitious_action is kept
     thread_init_step: bool,
-    // `true` when the mutex is consed twice onto fictitious_list
-    double_cons: bool,
 ) -> R<Option<StepId>> {
     for (site, binding_state) in side_effects {
         let (e, l, potential_target) =
@@ -1207,9 +1209,6 @@ fn handle_side_effects(
             let predicate_info = mutex_of(site);
             let (e, l, predicate_id) = allocate(parameter, handler, log_info, error, blackboard, predicate_info)?;
             error = e;
-            if double_cons {
-                fictitious_list.push(predicate_id);
-            }
             let (l, step) = init_fictitious_action(l, predicate_id, blackboard, init_step);
             log_info = l;
             if thread_init_step {
@@ -1453,7 +1452,6 @@ pub fn add_step_strong(
     step_id: StepId,
 ) -> R<(PreBlackboard, StepId)> {
     let bb = &mut blackboard;
-    let mut step_id = step_id;
     let init = trace::step_is_init(step);
     let test_list = trace::tests_of_step(step);
     let (action_list, side_effect) = trace::actions_of_step(step);
@@ -1748,60 +1746,32 @@ pub fn add_step_strong(
     ds.rule_agent_id_subs = rule_agent_id_subs;
     ds.mixture_agent_id_mutex = mixture_agent_id_mutex;
     bb.pre_fictitious_list = fictitious_list;
-    // the fictitious list before the created agents (used by every
-    // substitution event)
-    let fictitious_list_2076 = bb.pre_fictitious_list.clone();
 
-    // deal with created agents
+    // deal with created agents: their actions are recorded by the opening
+    // fictitious event, when there is one (no side effect, no mutex: the
+    // fictitious list is left as it is, UB-53; `step_id` is kept, UB-54)
+    let creations_recorded = init_step.is_some(); // UB-57
     if let Some(nsid) = init_step {
-        let nsid_void = nsid + 1;
-        let nsid_next = nsid + 1;
-        let mut fictitious_list: Vec<PredicateId> = Vec::new();
-        let mut local = fictitious_local_list.clone();
-        let mut unamb: Vec<SideTriple> = Vec::new();
         let action_list: Vec<Action<Agent>> = ds.create_actions.iter().rev().cloned().collect();
-        let (e, l, _init_step) = handle_side_effects(
-            parameter,
-            handler,
-            log_info,
-            error,
-            bb,
-            &[],
-            &|site| {
-                let rule_ag_id = k::agent_id_of_agent(&k::agent_of_site(site));
-                PredicateInfo::Mutex(Mutex::LockSideEffect(step_id, rule_ag_id, rule_ag_id, k::site_name_of_site(site)))
-            },
-            &mut fictitious_list,
-            &mut local,
-            &mut unamb,
-            init_step,
-            false,
-            false,
-        )?;
         let (e, l, (test_map, action_map)) =
-            tests_and_actions(parameter, handler, l, e, bb, true, init, &[], &action_list, &|m| m, &|_, a| a)?;
+            tests_and_actions(parameter, handler, log_info, error, bb, true, init, &[], &action_list, &|m| m, &|_, a| a)?;
         error = e;
         log_info = l;
-        let mut merged_map = merge(&test_map, &action_map);
-        for &(pid, _, ta) in unamb.iter().rev() {
-            merged_map = add_state(pid, ta, merged_map);
-        }
-        let side_effect = released_sites(unamb.iter().rev());
-        if side_effect.is_empty() && merged_map.is_empty() {
-            step_id = nsid_void;
-        } else {
-            aset(&mut bb.pre_side_effect_of_event, nsid, k::side_effect_of_list(side_effect));
+        let merged_map = merge(&test_map, &action_map);
+        if !merged_map.is_empty() {
+            aset(&mut bb.pre_side_effect_of_event, nsid, k::side_effect_of_list(Vec::new()));
             record_on_wires(bb, &merged_map, nsid)?;
             if trace::step_is_obs(step) {
                 bb.pre_observable_list.push((vec![nsid], trace::simulation_info_of_step(step)));
             }
-            bb.pre_fictitious_list = fictitious_list;
+            // a no-op: no event was added since the opening one
             bb.pre_nsteps = nsid;
-            step_id = nsid_next;
         }
     }
 
-    // deal with substitutable agents
+    // deal with substitutable agents: one fictitious list threaded through
+    // every substitution event (UB-55), written back by each event recorded
+    let mut fictitious_list = bb.pre_fictitious_list.clone();
     let mut nlist: Vec<PredicateId> = Vec::new();
     for (rule_ag_id, l) in ds.old_agents_potential_substitution.bindings() {
         let test_list0: Vec<Test<Agent>> =
@@ -1818,7 +1788,6 @@ pub fn add_step_strong(
                 action_list0.iter().map(|a| subst_map_agent_in_concrete_action(&f, a)).collect();
             let side_effect: Vec<(Site<Agent>, BindingState<Agent>)> =
                 side_effect0.iter().map(|x| subst_map_agent_in_concrete_side_effect(&f, x)).collect();
-            let mut fictitious_list = fictitious_list_2076.clone();
             let mut fictitious_local_list: Vec<PredicateId> = Vec::new();
             let mut unamb: Vec<SideTriple> = Vec::new();
             let (e, l, st) = handle_side_effects(
@@ -1840,7 +1809,6 @@ pub fn add_step_strong(
                 &mut fictitious_local_list,
                 &mut unamb,
                 init_step,
-                true,
                 true,
             )?;
             init_step = st;
@@ -1907,7 +1875,7 @@ pub fn add_step_strong(
                 aset(&mut bb.pre_event, nsid, sub_step.clone());
                 record_on_wires(bb, &merged_map, nsid)?;
                 aset(&mut bb.pre_kind_of_event, nsid, type_of_step(&sub_step));
-                bb.pre_fictitious_list = fictitious_list;
+                bb.pre_fictitious_list = fictitious_list.clone();
                 bb.pre_nsteps = nsid;
             }
         }
@@ -2004,9 +1972,13 @@ pub fn add_step_strong(
 
     // deal with rigid elements
     let side_effect: Vec<(Site<Agent>, BindingState<Agent>)> = ds.sure_side_effects.iter().rev().copied().collect();
-    let action_list: Vec<Action<Agent>> = match init_step {
-        None => ds.create_actions.iter().rev().chain(ds.sure_actions.iter().rev()).cloned().collect(),
-        Some(_) => ds.sure_actions.iter().rev().cloned().collect(),
+    // the substitution phase cannot be the first to open the fictitious
+    // event (the mutex phase opens it for every substituted agent)
+    debug_assert_eq!(init_step.is_some(), creations_recorded);
+    let action_list: Vec<Action<Agent>> = if creations_recorded {
+        ds.sure_actions.iter().rev().cloned().collect()
+    } else {
+        ds.create_actions.iter().rev().chain(ds.sure_actions.iter().rev()).cloned().collect()
     };
     let test_list: Vec<Test<Agent>> = ds.sure_tests.iter().rev().copied().collect();
     let mut fictitious_list = bb.pre_fictitious_list.clone();
@@ -2026,7 +1998,6 @@ pub fn add_step_strong(
         &mut fictitious_local_list,
         &mut unamb,
         init_step,
-        false,
         false,
     )?;
     let (error, log_info, (test_map, action_map)) =
@@ -2091,7 +2062,6 @@ pub fn add_step(
         &mut unamb,
         None,
         true,
-        false,
     )?;
     let (error, log_info, (test_map, action_map)) =
         tests_and_actions(parameter, handler, l, e, bb, false, init, &test_list, action_list, &|m| m, &|_, a| a)?;
@@ -2141,22 +2111,24 @@ pub fn finalize(
     error: Errors,
     mut blackboard: PreBlackboard,
 ) -> (Errors, LogInfo, PreBlackboard) {
-    if blackboard.pre_fictitious_list.is_empty() {
-        return (error, log_info, blackboard);
-    }
-    let nsid = blackboard.pre_nsteps + 1;
-    let log_info = sp::inc_n_side_events(log_info);
-    for (x, _) in blackboard.pre_observable_list.iter_mut() {
-        x.insert(0, nsid);
-    }
-    blackboard.pre_nsteps = nsid;
-    blackboard.pre_fictitious_observable = Some(nsid);
-    let l = blackboard.pre_fictitious_list.clone();
-    for &predicate_id in l.iter().rev() {
-        add_fictitious_action(PV::Undefined, PV::Unknown, predicate_id, &mut blackboard);
-    }
-    let mut error = error;
     let mut log_info = log_info;
+    // the fictitious observable event, when there are fictitious wires
+    if !blackboard.pre_fictitious_list.is_empty() {
+        let nsid = blackboard.pre_nsteps + 1;
+        log_info = sp::inc_n_side_events(log_info);
+        for (x, _) in blackboard.pre_observable_list.iter_mut() {
+            x.insert(0, nsid);
+        }
+        blackboard.pre_nsteps = nsid;
+        blackboard.pre_fictitious_observable = Some(nsid);
+        let l = blackboard.pre_fictitious_list.clone();
+        for &predicate_id in l.iter().rev() {
+            add_fictitious_action(PV::Undefined, PV::Unknown, predicate_id, &mut blackboard);
+        }
+    }
+    // the levels of the events, in every case (UB-58: OCaml computed them
+    // only when there were fictitious wires)
+    let mut error = error;
     let mut set: AgentIdSet = Set::empty();
     for (steps, _) in blackboard.pre_observable_list.iter().rev() {
         for &eid in steps {

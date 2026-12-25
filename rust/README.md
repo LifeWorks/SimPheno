@@ -174,6 +174,9 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-77, UB-78 | KaStor; the agents' `--delimiter` | A bad `-format` value crashed (`Malformed_Decl`); a second trace file gave "Deals only with 1 file" without a newline. Both are now usage errors (`-format: value X should be dot, html or json`, `only one trace file is accepted, 'F' is a second one`). "delimeter" is spelled "delimiter" in every agent. Fixed in 21b04e4a2. |
 | UB-79 | KaStor agent mode | A `CONFIG` message that gave only some levels reset the others to the command line. They now keep their current values; a non-boolean value is the error `CONFIG: <key> must be a boolean`. Fixed in 21b04e4a2. |
 | UB-38, UB-39, UB-72 | KaSa, KaStor (error texts) | Garbled error texts (`Scanf.Scan.failure(`, "Not a correct headkind" for a line style, "Compression mode has not been selected"). Fixed in 21b04e4a2. |
+| UB-58 | KaStor and KaSim stories (`--weak`, `--strong`) | When a trace needed no fictitious wire (always with `--weak`), the solver ignored the compression's event priorities. Weak compression of the `nasty` model did not finish; it now takes seconds. No other story changed on the corpus. Fixed (b3, uncommitted). |
+| UB-53, UB-54, UB-55, UB-56, UB-57 | KaStor and KaSim stories (`--strong`) | The strong pre-blackboard lost closing cases of side-effect mutexes, closed others twice, and reused step labels after the created agents. Stories unchanged on the corpus. Fixed (b3, uncommitted). |
+| UB-59, UB-67, UB-70, UB-71 | Story compression internals | Off-by-one event counters, a shared predicate map not cleaned after traces using agents they did not create, an all-stories debug dump and branch counter. No story change on the corpus. Fixed (b3, uncommitted). |
 
 Because UB-1 is fixed, three upstream integration tests no longer match
 their `.ref` files when you run them with the Rust KaSim:

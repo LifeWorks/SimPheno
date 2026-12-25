@@ -1,0 +1,11 @@
+--- a/core/cflow/pseudo_inverse.ml
++++ b/core/cflow/pseudo_inverse.ml
+@@ -608,7 +608,7 @@
+       aux blackboard.nsteps []
+     in
+     let tab = blackboard.steps_by_column in
+-    let _ = List.iter (CPredicateMap.recycle tab) blackboard.agent_list in
++    let _ = List.iter (CPredicateMap.recycle tab) blackboard.agent_list in let () = for k = 0 to blackboard.nsteps do List.iter (fun p -> match p with Predicate_maps.Here ag | Predicate_maps.Bound_site (ag, _) | Predicate_maps.Internal_state (ag, _) -> CPredicateMap.recycle tab ag) (A.get blackboard.predicates_of_event k) done in (* UB-67: every agent the trace touched *)
+     error, info, (list, n_cut)
+ 
+   (*  let cut parameter handler info error list = error, info, (list,0)*)

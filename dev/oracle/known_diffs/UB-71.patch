@@ -1,0 +1,26 @@
+--- a/core/cflow/generic_branch_and_cut_solver.ml
++++ b/core/cflow/generic_branch_and_cut_solver.ml
+@@ -212,10 +212,10 @@
+           iter parameter handler log_info error blackboard choice_list
+             story_list (*(update_first_story first_story list)*)
+         | None ->
+-          let _ =
+-            PH.B.export_blackboard_to_xls parameter handler log_info error
+-              "FAIL" !Priority.n_story !Priority.n_branch blackboard
+-          in
++          (* UB-70: no debug dump at the end of the enumeration *)
++          (* *)
++          (* *)
++          (* *)
+           error, log_info, (blackboard, story_list)
+       ) else
+         error, log_info, (blackboard, [ list ])
+@@ -400,7 +400,7 @@
+           ( Parameter.dump_grid_after_branching_during_strong_compression,
+             Parameter.xlsstrongFileName )
+       in
+-      let () = Priority.n_branch := 1 + (!Priority.n_branch + 1) in
++      let () = Priority.n_branch := !Priority.n_branch + 1 (* UB-71 *) in
+       let error, log_info =
+         if bool then (
+           let error, log_info, () =

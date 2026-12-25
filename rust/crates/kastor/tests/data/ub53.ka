@@ -1,0 +1,10 @@
+%agent: A(x)
+%agent: B(y)
+%agent: C()
+%init: 4 A(x[1]), B(y[1])
+%init: 2 B(y[.])
+'unbind' A(x[_]) -> A(x[.]) @ 1
+'bind' A(x[.]), B(y[.]) -> A(x[1]), B(y[1]) @ 1
+'make' A(x[.]), . -> A(x[.]), C() @ 0.2
+%obs: 'C' |C()|
+%mod: [true] do $TRACK C() [true];

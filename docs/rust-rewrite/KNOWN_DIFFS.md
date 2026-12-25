@@ -19,7 +19,12 @@ Batch b2 (UB-33, UB-34, UB-38, UB-39, UB-63, UB-64, UB-65, UB-68, UB-72,
 UB-75, UB-77, UB-78, UB-79; KaStor, story compression, the agents' CLI
 texts; fixed in Rust 2026-12-25, 21b04e4a2): strict comparison against
 the patched OCaml ("Patched KaStor fixes of batch b2" below).
-Current combined patched oracle: runs/11/patched-b2/bin.
+Batch b3 (UB-53, UB-54, UB-55, UB-56, UB-57, UB-58, UB-59, UB-67, UB-70,
+UB-71; story compression: strong pre-blackboard, event levels, the
+pseudo-inverse cut, the solver's counters (b3, uncommitted)): strict
+comparison against the patched OCaml ("Patched KaStor fixes of batch b3"
+below). Current combined patched oracle: runs/11/patched-b3/bin (b3,
+uncommitted; before: runs/11/patched-b2/bin).
 
 ## Problem
 
@@ -1004,6 +1009,62 @@ cases): all the bug cases change as intended; Rust = patched-b2 on all 22.
 `kasim/tests/non_utf8.rs` (KaSim usage message) now takes the patched KaSim
 when `PATCHES` lists UB-78 (else it maps the text back). Checks and gate
 numbers: UPSTREAM_BUGS.md, after UB-79.
+
+### Patched KaStor fixes of batch b3 (UB-53, UB-54, UB-55, UB-56, UB-57, UB-58, UB-59, UB-67, UB-70, UB-71)
+
+**Status: Fixed in Rust (b3, uncommitted).** One patch per bug or per
+coupled group, each entry with `"rules": []`, compared **strictly against
+the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN`; all patches line-neutral
+and applied in this order:
+
+- `UB-54.patch` (blackboard_generation.ml, UB-54 + UB-57): the created
+  agents' block of `add_step_strong` returns only the blackboard, so the
+  step counter goes on from the caller's `step_id`; `creations_recorded`
+  decides the rigid block's actions. `UB-57.json`: `patch_of` UB-54.
+- `UB-53.patch` (blackboard_generation.ml, UB-53 + UB-55 + UB-56): the
+  created agents keep `pre_fictitious_list`; one list is threaded through
+  the substitution events; each mutex is consed once. `UB-55.json`,
+  `UB-56.json`: `patch_of` UB-53.
+- `UB-58.patch` (blackboard_generation.ml): `finalize` computes the event
+  levels also when there is no fictitious wire.
+- `UB-59.patch` (blackboard.ml): the unresolved-event counters count the
+  events `0 .. n - 1`.
+- `UB-67.patch` (pseudo_inverse.ml): `cut` recycles the column of every
+  agent its events mention.
+- `UB-71.patch` (generic_branch_and_cut_solver.ml, UB-71 + UB-70):
+  `n_branch + 1`; no `FAIL_*.sxw` dump. `UB-70.json`: `patch_of` UB-71.
+
+UB-60, UB-73, UB-74 and UB-76 (Rust only, output-neutral) have no entry.
+The step patches were built one by one (runs/11/patched-b3a = patched-b2 +
+UB-54, patched-b3b = + UB-53, patched-b3c = + UB-58, patched-b3 = + UB-59,
+UB-67, UB-71) to attribute every difference. Current combined patched
+oracle: /data/fengs/kappa-hpc/runs/11/patched-b3/bin (patched-b2 set + the
+6 patches); gate scripts runs/11/b3/{build,tests,rest1,rest2}.sh.
+
+Reach (each step oracle against the previous one, strict): KaStor CLI on
+720 traces (runs/11/ub61/cmp/causal161.txt, 120 traces, and
+runs/11/b3/small600.txt, 600; `--none`, `--weak`, `--strong`, 60 s and
+6 GB per run): 0 story differences for every step (b2 -> b3a -> b3b -> b3c
+-> b3) and for Rust against patched-b3, at every level, where both runs
+finish; the only effect is that weak compression of the `nasty` traces
+(12 runs) finishes from patched-b3c on (UB-58; two of them still had no
+story after 25 min without it). Integration (KaSim + KaStor, patched-b2 vs
+patched-b3): 0 of 159 tests. kafuzz story mode (1500 models from seed
+7220000, 3268 runs): 3185 identical, 82 skipped, 1 difference (case
+7220906, `story_Weakly_Summary.dat`: occurrences split differently between
+two stories); the same case differs between Rust and patched-b3 and between
+two runs of the same OCaml binary, and is identical in 6 of 6 runs (3 OCaml
+patched-b3, 3 Rust) run alone: time-dependent story grouping (kafuzz ran it
+without `--time-independent`), not b3. Layer-2 against the old oracle
+(patched-b2; l2list.txt, 36 traces): `oracle_blackboard` 409 of 665 runs
+fail (`import.print` 185, `ops` 113, `pre.levels` 92 (UB-58), `pre.print`
+19), `heuristics_vs_ocaml` 105 of 230 (`n_branch` 101 (UB-71), counters 4),
+`kfun_match` 4 of 540 (UB-67: columns left in the shared map); against
+patched-b3 all 0. Strict Rust vs patched-b3: the same corpus, kafuzz story
+mode 3185 identical, 1 time-dependent difference (above), Layer-2 0
+failures.
+Split gate runs/11/b3: green (numbers in UPSTREAM_BUGS.md, "Batch b3
+checks").
 
 ## Option alias substitution (UB-141)
 

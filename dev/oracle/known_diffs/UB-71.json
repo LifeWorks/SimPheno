@@ -1,0 +1,17 @@
+{
+  "ub": "UB-71",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Generic_branch_and_cut_solver.compress set Priority.n_branch to 1 + (n_branch + 1) (branch number 2 never used; only the names of the debug .sxw dumps read it). Now n_branch + 1. Fixed with UB-70 (same file). Rust: kappa-cflow/src/generic_branch_and_cut_solver.rs compress. OCaml: UB-71.patch (line-neutral); strict against the patched oracle (oracle_heuristics compares n_branch).",
+  "oracle_patch": "UB-71.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_heuristics"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

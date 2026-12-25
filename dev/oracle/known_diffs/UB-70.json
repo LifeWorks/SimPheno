@@ -1,0 +1,16 @@
+{
+  "ub": "UB-70",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Generic_branch_and_cut_solver.iter wrote a debug FAIL_<n_story>_<n_branch>.sxw blackboard dump at the end of every all-stories enumeration (a mode compiled out in KaStor/KaSim; reached only by the Layer-2 oracle_heuristics). The dump is removed. Its OCaml change is part of UB-71.patch; Rust kappa-cflow/src/generic_branch_and_cut_solver.rs iter.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "oracle_heuristics"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-71"
+  },
+  "rules": []
+}

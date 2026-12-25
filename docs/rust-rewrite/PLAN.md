@@ -29,6 +29,12 @@ Remaining wrap-up items:
   Rust (KaStor trace reader, CLI and agent; story profiling and
   compression; the agents' `--delimiter` texts); patched oracle
   runs/11/patched-b2 (UB-66: Rust only, output-neutral).
+  Batch b3 (b3, uncommitted): UB-53, UB-54, UB-55, UB-56, UB-57, UB-58,
+  UB-59, UB-60, UB-67, UB-70, UB-71, UB-73, UB-74, UB-76 fixed in Rust
+  (story compression: strong pre-blackboard, event levels, pseudo-inverse
+  cut, solver counters and debug texts); patched oracle runs/11/patched-b3
+  (UB-60, UB-73, UB-74, UB-76: Rust only, output-neutral). UB-58 raised to
+  Medium (weak compression of `nasty` did not finish).
 - **Harness gaps** (TESTING.md, "Harness gaps"):
   - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
     `integration_compare.sh`;

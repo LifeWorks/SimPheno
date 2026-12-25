@@ -1,0 +1,19 @@
+{
+  "ub": "UB-67",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Pseudo_inverse.cut recycled only the columns of the agents created in the trace in the handler's shared predicate map, so the columns of agents a trace used without creating them leaked into the next cut (next story, next compression level). Now every agent a predicate of an event of the trace refers to is recycled. KaSim traces create every agent they use, so stories of KaSim traces do not change. Rust: kappa-cflow/src/pseudo_inverse.rs cut. OCaml: UB-67.patch (line-neutral); strict against the patched oracle.",
+  "oracle_patch": "UB-67.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_cflow1",
+      "oracle_kastor",
+      "oracle_blackboard"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}
