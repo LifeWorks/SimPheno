@@ -4,11 +4,12 @@
 //! `JsonUtil.read_variant` reads it (no space skipped before the first `[`,
 //! nothing checked after the last `]`); the arguments are read *while* the
 //! directive runs, so a malformed tail (`["FileCreate",0,"a","x",1]`) is
-//! reported after the file was created. Once the id is read it stays the
-//! `current_id` until a directive is answered: an exception raised later,
-//! even in the next request, is answered with that id (UB-146).
+//! reported after the file was created. Once the id is read it is the
+//! `current_id` of the message: an exception raised later in the same
+//! message is answered with that id. Every message starts without one
+//! (UB-146, fixed: OCaml kept the id of an earlier failed request).
 
-use crate::kfiles::{write_catalog_item, Catalog, Fault, ParserEnv, Parsed};
+use crate::kfiles::{write_catalog_item, Catalog, ParserEnv, Parsed};
 use kappa_ds::json::Json;
 use kappa_ds::loc::Loc;
 use kasim::agent::yojson::{Exn, Lb, R};
@@ -98,29 +99,16 @@ pub enum Outcome {
     /// a message to post (`true`: the output buffer was flushed first, at
     /// a `Lwt.pause` of `ProjectParse`)
     Post(String, bool),
-    /// OCaml dies on a segmentation fault
-    Segv,
-    /// OCaml never answers (nor reads input again); `true`: the output
-    /// buffer was flushed first
-    Hang(bool),
 }
 
-/// An exception of the synchronous part, or a fault
+/// An exception of the synchronous part
 enum Stop {
     Exn(Exn),
-    Fault(Fault),
-    Hang(bool),
 }
 
 impl From<Exn> for Stop {
     fn from(e: Exn) -> Stop {
         Stop::Exn(e)
-    }
-}
-
-impl From<Fault> for Stop {
-    fn from(f: Fault) -> Stop {
-        Stop::Fault(f)
     }
 }
 
@@ -147,6 +135,8 @@ impl Agent {
 
     /// `Kamoha_mpi.on_message`
     pub fn on_message(&mut self, text: &[u8]) -> Outcome {
+        // UB-146 (fixed): the id of an earlier failed request is forgotten
+        self.current_id = None;
         let mut lb = Lb::new(text);
         self.catalog.yielded = false;
         let r = self.read(&mut lb);
@@ -156,8 +146,6 @@ impl Agent {
                 self.current_id = None;
                 Outcome::Post(reply(id, &v), y)
             }
-            Err(Stop::Fault(Fault::Segv)) => Outcome::Segv,
-            Err(Stop::Hang(f)) => Outcome::Hang(f),
             Err(Stop::Exn(e)) => Outcome::Post(
                 match self.current_id {
                 Some(id) => reply(id, &Err(vec![Msg::new(format!("Exception raised: {}", e.to_ocaml()))])),
@@ -220,7 +208,7 @@ impl Agent {
                 let position = next(lb, read_int)?;
                 let id = next(lb, read_string)?;
                 let content = next(lb, read_string)?;
-                null(self.catalog.file_create(position, &id, content)?)
+                null(self.catalog.file_create(position, &id, content))
             }
             "FileGet" => {
                 let id = next(lb, read_string)?;
@@ -236,22 +224,21 @@ impl Agent {
             "FileMove" => {
                 let position = next(lb, read_int)?;
                 let id = next(lb, read_string)?;
-                null(self.catalog.file_move(position, &id)?)
+                null(self.catalog.file_move(position, &id))
             }
             "FileUpdate" => {
                 let id = next(lb, read_string)?;
                 let content = next(lb, read_string)?;
-                null(self.catalog.file_patch(&id, content)?)
+                null(self.catalog.file_patch(&id, content))
             }
             "FileDelete" => {
                 let id = next(lb, read_string)?;
-                null(self.catalog.file_delete(&id)?)
+                null(self.catalog.file_delete(&id))
             }
             "ProjectParse" => match self.catalog.parse(&mut self.env) {
                 Parsed::Ok(c) => Ok(kappa_grammar::ast::compil_to_json_string(&c)),
                 Parsed::Errors(l) => Err(l.into_iter().map(|(text, range)| Msg { text, range }).collect()),
                 Parsed::Exn(e) => return Err(Stop::Exn(Exn::Raw(e))),
-                Parsed::Hang(f) => return Err(Stop::Hang(f)),
             },
             "ProjectOverwrite" => {
                 let id = next(lb, read_string)?;
@@ -259,7 +246,7 @@ impl Agent {
                 let text = ocaml_compat::format::asprint(|f| {
                     kappa_grammar::ast::print_parsing_compil_kappa(f, &content);
                 });
-                self.catalog.overwrite(&id, ocaml_compat::ostr::of_bytes(&text), Rc::new(content))?;
+                self.catalog.overwrite(&id, ocaml_compat::ostr::of_bytes(&text), Rc::new(content));
                 Ok("null".to_string())
             }
             x => Err(vec![Msg::new(format!("Invalid directive: {x}"))]),

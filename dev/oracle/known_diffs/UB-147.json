@@ -1,0 +1,15 @@
+{
+  "ub": "UB-147",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Public_data.local_influence_map_of_json returned (accuracy, total, fwd, bwd, origin, map) while local_influence_map_to_json (and KaSa's Export_to_json) use (accuracy, total, bwd, fwd, origin, map): KappaSwitchman decodes KaSaAgent's LOCAL_INFLUENCE_MAP answer and re-encodes it, so its reply swapped \"fwd\" and \"bwd\". Fixed: of_json returns the to_json order (UB-147.patch, public_data.ml, line-neutral, no __POS__; kasa_client's own decode, used by the GUI, ignores both fields). Rust kappa-kasa public_data_json.rs local_influence_map_of_json; switchman lib.rs passes the tuple through. Strict against the patched KappaSwitchman (switchman_compare corpus queries with fwd != bwd).",
+  "oracle_patch": "UB-147.patch",
+  "patched_oracle": {
+    "tools": [
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

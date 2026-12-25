@@ -1,0 +1,25 @@
+{
+  "ub": "UB-152",
+  "status": "fixed",
+  "commit": "",
+  "summary": "KappaSwitchman (kappaswitchman_agents_client.ml) starts its three agents with Lwt_process and decides whether they run from process#state, which changes only when Lwt's event loop handles the SIGCHLD of an exited agent: when an agent binary is missing (its exec fails, exit 127), the first requests race with that handler, so the switchman answers a request, refuses it (\"kamoha agent has died\"), dies of SIGPIPE writing to the dead agent, or never answers, from run to run (job 316213: four outcomes in 40 runs; formerly DV-5 item 2). Fixed in Rust (switchman lib.rs Child::spawn): the child reports a failed exec through a close-on-exec pipe, so the agent counts as exited before any request and every KaMoHa request is refused; formerly Rust emulated one racy outcome (SIGPIPE when KaMoHa was missing). OCaml unchanged (no patch: Lwt_process does not report a failed exec). agents_cli_compare compares Rust with up to 60 OCaml runs; when no OCaml run gives the refusals, the hook UB-152.py checks that Rust refused every request (stdout), printed nothing (stderr) and exited 0: KNOWN(UB-152).",
+  "oracle_patch": "",
+  "rules": [
+    {
+      "gates": [
+        "agents_cli_compare"
+      ],
+      "cases": [
+        "dir:*"
+      ],
+      "artifacts": [
+        "stdout",
+        "stderr",
+        "exit"
+      ],
+      "expect": {
+        "hook": "UB-152.py"
+      }
+    }
+  ]
+}

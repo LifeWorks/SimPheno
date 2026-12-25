@@ -1,0 +1,26 @@
+{
+  "ub": "UB-151",
+  "status": "fixed",
+  "commit": "",
+  "summary": "KaMoHa's slot array (Mods.DynArray on LargeArray) is dense: FileCreate/FileMove at a huge position (e.g. 2^40 or max_int) makes the OCaml KaMoHa allocate the array up to it; depending on the memory limit and the machine it raises Out_of_memory (answered \"Exception raised: Out_of_memory\", the file recorded but not in the catalog), or is killed. The Rust catalog is sparse (kamoha kfiles.rs DynArr: only the size grows) and answers at any position of OCaml's int range; no cap is introduced (decision 2026-12-25, formerly DV-5 'huge positions not reproduced'). OCaml unchanged (no patch). The rule reports a kamoha_compare huge-position session where the OCaml KaMoHa (6 GB address-space limit) ran out of memory as KNOWN(UB-151).",
+  "oracle_patch": "",
+  "rules": [
+    {
+      "gates": [
+        "kamoha_compare"
+      ],
+      "cases": [
+        "scripted-huge*"
+      ],
+      "artifacts": [
+        "*"
+      ],
+      "when_ocaml_run": [
+        "Out_of_memory|[Oo]ut of memory"
+      ],
+      "expect": {
+        "accept": "UB-151: the OCaml KaMoHa ran out of memory allocating its slot array up to a huge position; the Rust catalog is sparse and answers"
+      }
+    }
+  ]
+}

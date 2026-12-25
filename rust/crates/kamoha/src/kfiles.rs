@@ -1,23 +1,17 @@
 //! Port of core/grammar/kfiles.ml: `KaMoHa`'s file catalog.
 //!
 //! The catalog is a `Hashtbl` from file ids to `{rank; content}` and a
-//! `Mods.DynArray` (on `LargeArray`) of slots. Upstream quirks are kept:
-//! `put` replaces the element before checking that the slot is free (a
-//! refused `FileCreate`/`FileMove` still records the file, UB-145), and
-//! `LargeArray.get`/`set` use `Array.unsafe_get`/`unsafe_set`, so a negative
-//! position reads (writes) the word at `8 * i` bytes from the array: slot
-//! `i mod 2^61` when that is inside the array, a segmentation fault
-//! otherwise (UB-144; [`Fault::Segv`]).
+//! `Mods.DynArray` of slots (stored sparsely here). Fixed upstream bugs: a
+//! negative position is refused (`Invalid position <n>`, UB-144; OCaml read
+//! and wrote outside its slot array), and `put` / `file_move` check the
+//! position and the slot before any side effect (UB-145; OCaml recorded the
+//! file of a refused `FileCreate` and released the slot of a refused
+//! `FileMove`). A huge position costs nothing (OCaml allocates the slot
+//! array up to it, UB-151).
 
 use kappa_grammar::ast::{ParsingCompil, ParsingInstruction};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-
-/// A memory fault of OCaml's unsafe array access
-#[derive(Debug)]
-pub enum Fault {
-    Segv,
-}
 
 /// `Mods.DynArray` of `string option` (`create 1 None`), stored sparsely
 pub struct DynArr {
@@ -30,45 +24,33 @@ impl DynArr {
         DynArr { size: 1, data: BTreeMap::new() }
     }
 
-    /// The slot that `unsafe_get a i` reads for `0 <= i < size` and for a
-    /// negative `i` (the address `a + 8 i` wraps around)
-    fn slot(&self, i: i64) -> Result<i64, Fault> {
-        if i >= 0 {
-            return Ok(i);
-        }
-        let k = i.rem_euclid(1 << 61);
-        if k < self.size {
-            Ok(k)
-        } else {
-            Err(Fault::Segv)
-        }
-    }
-
-    pub fn get(&self, i: i64) -> Result<Option<&String>, Fault> {
+    /// `get a i` (`i >= 0`: [`Catalog::check_slot`] refuses the others)
+    pub fn get(&self, i: i64) -> Option<&String> {
+        debug_assert!(i >= 0);
         if self.size > i {
-            let k = self.slot(i)?;
-            Ok(self.data.get(&k))
+            self.data.get(&i)
         } else {
-            Ok(None)
+            None
         }
     }
 
-    pub fn set(&mut self, i: i64, v: Option<String>) -> Result<(), Fault> {
+    /// `set a i v` (`i >= 0`)
+    pub fn set(&mut self, i: i64, v: Option<String>) {
+        debug_assert!(i >= 0);
         while self.size <= i {
-            // `expand`: max (n + 1) (n * 2)
+            // `expand`: max (n + 1) (n * 2) (only the size: the slots are
+            // sparse, so a huge position allocates nothing, UB-151)
             let n = self.size;
             self.size = (n.saturating_add(1)).max(n.saturating_mul(2));
         }
-        let k = self.slot(i)?;
         match v {
             Some(v) => {
-                self.data.insert(k, v);
+                self.data.insert(i, v);
             }
             None => {
-                self.data.remove(&k);
+                self.data.remove(&i);
             }
         }
-        Ok(())
     }
 
     /// The `Some` slots in decreasing order (`fold_righti` visits them so)
@@ -104,28 +86,39 @@ impl Default for Catalog {
     }
 }
 
-pub type Answer<T> = Result<Result<T, String>, Fault>;
+pub type Answer<T> = Result<T, String>;
 
 impl Catalog {
     pub fn create() -> Catalog {
         Catalog { elements: HashMap::new(), index: DynArr::create(), ast: None, yielded: false }
     }
 
-    fn put(&mut self, rank: i64, id: &str, content: String) -> Answer<()> {
-        self.elements.insert(id.to_string(), Item { rank, content });
-        match self.index.get(rank)? {
-            None => {
-                self.index.set(rank, Some(id.to_string()))?;
-                self.ast = None;
-                Ok(Ok(()))
-            }
-            Some(aie) => Ok(Err(format!("Slot {rank} is not available. There is already {aie}"))),
+    /// The checks of a request that puts a file at `rank`: the position
+    /// (UB-144), then the slot, which may hold the file `self_id` itself
+    /// (a move to its own slot)
+    fn check_slot(&self, rank: i64, self_id: Option<&str>) -> Answer<()> {
+        if rank < 0 {
+            return Err(format!("Invalid position {rank}"));
         }
+        match self.index.get(rank) {
+            None => Ok(()),
+            Some(aie) if Some(aie.as_str()) == self_id => Ok(()),
+            Some(aie) => Err(format!("Slot {rank} is not available. There is already {aie}")),
+        }
+    }
+
+    /// `put`: every check before any side effect (UB-145)
+    fn put(&mut self, rank: i64, id: &str, content: String) -> Answer<()> {
+        self.check_slot(rank, None)?;
+        self.elements.insert(id.to_string(), Item { rank, content });
+        self.index.set(rank, Some(id.to_string()));
+        self.ast = None;
+        Ok(())
     }
 
     pub fn file_create(&mut self, position: i64, id: &str, content: String) -> Answer<()> {
         if self.elements.contains_key(id) {
-            Ok(Err(format!("A file called \"{id}\" is already present in the catalog")))
+            Err(format!("A file called \"{id}\" is already present in the catalog"))
         } else {
             self.put(position, id, content)
         }
@@ -133,10 +126,12 @@ impl Catalog {
 
     pub fn file_move(&mut self, position: i64, id: &str) -> Answer<()> {
         match self.elements.get(id) {
-            None => Ok(Err(format!("Missing file \"{id}\" in the catalog"))),
+            None => Err(format!("Missing file \"{id}\" in the catalog")),
             Some(Item { rank, content }) => {
                 let (rank, content) = (*rank, content.clone());
-                self.index.set(rank, None)?;
+                // the slot is released only once the move is known to succeed
+                self.check_slot(position, Some(id))?;
+                self.index.set(rank, None);
                 self.put(position, id, content)
             }
         }
@@ -144,24 +139,24 @@ impl Catalog {
 
     pub fn file_patch(&mut self, id: &str, content: String) -> Answer<()> {
         match self.elements.get_mut(id) {
-            None => Ok(Err(format!("Unknown file \"{id}\""))),
+            None => Err(format!("Unknown file \"{id}\"")),
             Some(item) => {
                 item.content = content;
                 self.ast = None;
-                Ok(Ok(()))
+                Ok(())
             }
         }
     }
 
     pub fn file_delete(&mut self, id: &str) -> Answer<()> {
         match self.elements.get(id) {
-            None => Ok(Err(format!("No file \"{id}\""))),
+            None => Err(format!("No file \"{id}\"")),
             Some(item) => {
                 let rank = item.rank;
-                self.index.set(rank, None)?;
+                self.index.set(rank, None);
                 self.elements.remove(id);
                 self.ast = None;
-                Ok(Ok(()))
+                Ok(())
             }
         }
     }
@@ -186,13 +181,12 @@ impl Catalog {
     }
 
     /// `Kfiles.overwrite filename ast` (`content`: the printed AST)
-    pub fn overwrite(&mut self, filename: &str, content: String, ast: Rc<ParsingCompil>) -> Result<(), Fault> {
+    pub fn overwrite(&mut self, filename: &str, content: String, ast: Rc<ParsingCompil>) {
         self.elements.clear();
         self.elements.insert(filename.to_string(), Item { rank: 0, content });
         self.index.data.clear();
-        self.index.set(0, Some(filename.to_string()))?;
+        self.index.set(0, Some(filename.to_string()));
         self.ast = Some(ast);
-        Ok(())
     }
 }
 
@@ -213,9 +207,6 @@ pub enum Parsed {
     Errors(Vec<(String, Option<kappa_ds::loc::Loc>)>),
     /// an exception escaped synchronously (`Printexc.to_string`)
     Exn(String),
-    /// OCaml loops forever (`true`: after a `Lwt.pause`, which let the
-    /// output buffer be flushed)
-    Hang(bool),
 }
 
 /// The OCaml parser's global `Parsing.env`, kept for the whole process
@@ -225,12 +216,11 @@ pub type ParserEnv = kappa_grammar::engine::Env<kappa_grammar::parser4::V>;
 /// syntax error), under `Lwt.catch`: `Ok` is the parsed model and the
 /// syntax errors (the caller appends it with `Cst.append_to_ast_compil`,
 /// which cannot raise, giving `(compile', err' @ err)`), `Err` the message
-/// of the exception caught (`(compile, msg :: err)`), or `Hang`.
+/// of the exception caught (`(compile, msg :: err)`).
 enum One {
     #[allow(clippy::vec_box)]
     Ok(i64, Vec<Box<ParsingInstruction>>, Vec<(Vec<u8>, kappa_ds::loc::Loc)>),
     Caught(Vec<u8>, kappa_ds::loc::Loc),
-    Hang,
 }
 
 fn parse_one(env: &mut ParserEnv, id: &str, content: &str) -> One {
@@ -240,6 +230,11 @@ fn parse_one(env: &mut ParserEnv, id: &str, content: &str) -> One {
     let mut lb = LexBuf::new(id, ocaml_compat::ostr::to_bytes(content).into_owned());
     let mut p = Parser4::default();
     let mut errs = Vec::new();
+    // syntax errors raised at the end of the input: a second one means that
+    // the recovery can make no progress, so the parse stops with the errors
+    // collected (no such input is known: a fresh parse at the end of the
+    // input accepts; OCaml would collect errors for ever)
+    let mut errs_at_eof = 0;
     let failure = |m: &str| -> One {
         One::Caught(
             ocaml_compat::ostr::to_bytes(&format!("Failure({})", kasim::cli_init::ocaml_string(m))).into_owned(),
@@ -252,13 +247,16 @@ fn parse_one(env: &mut ParserEnv, id: &str, content: &str) -> One {
             Ok(_) => return failure("BUG model value"),
             Err(ParseFailure::Action(Raised::Syntax(m, l)) | ParseFailure::Lex(LexError::Syntax(m, l))) => {
                 errs.push((m, l));
-                if errs.len() > 1_000_000 {
-                    return One::Hang;
+                if lb.at_eof() {
+                    errs_at_eof += 1;
+                    if errs_at_eof > 1 {
+                        return One::Ok(0, Vec::new(), errs);
+                    }
                 }
                 match kappa_grammar::lexer4::recovery(&mut lb) {
                     Ok(()) => {}
                     Err(LexError::Failure(m)) => return failure(&m),
-                    Err(_) => return One::Hang,
+                    Err(LexError::Syntax(m, l)) => return One::Caught(m, l),
                 }
             }
             Err(ParseFailure::Action(Raised::Internal(m, l))) => return One::Caught(m, l),
@@ -267,7 +265,13 @@ fn parse_one(env: &mut ParserEnv, id: &str, content: &str) -> One {
                 return One::Caught(b"Stdlib.Parsing.Parse_error".to_vec(), kappa_ds::loc::Loc::dummy())
             }
             Err(ParseFailure::Lex(LexError::Failure(m))) => return failure(&m),
-            Err(ParseFailure::Diverges) => return One::Hang,
+            // the parser discards the end-of-input token in its error
+            // recovery (OCaml's `Parsing` would read it for ever; no input of
+            // this grammar is known to get there): `Parse_error`, as
+            // `Parsing` raises for its own end-of-input token
+            Err(ParseFailure::Diverges) => {
+                return One::Caught(b"Stdlib.Parsing.Parse_error".to_vec(), kappa_ds::loc::Loc::dummy())
+            }
         }
     }
 }
@@ -289,7 +293,7 @@ impl Catalog {
                     content: &str,
                     compile: ParsingCompil,
                     err: &mut Vec<(Vec<u8>, kappa_ds::loc::Loc)>|
-         -> Option<ParsingCompil> {
+         -> ParsingCompil {
             let mut compile = compile;
             compile.filenames.insert(0, x.to_string());
             // `compile` is only touched once the parse succeeded: a caught
@@ -298,13 +302,12 @@ impl Catalog {
                 One::Ok(n, instrs, mut e) => {
                     e.append(err);
                     *err = e;
-                    Some(kappa_grammar::cst::append_to_ast_compil(n, instrs, compile))
+                    kappa_grammar::cst::append_to_ast_compil(n, instrs, compile)
                 }
                 One::Caught(m, l) => {
                     err.insert(0, (m, l));
-                    Some(compile)
+                    compile
                 }
-                One::Hang => None,
             }
         };
         let mut rest = slots.iter();
@@ -312,10 +315,7 @@ impl Catalog {
             let Some(content) = self.elements.get(x).map(|i| i.content.as_str()) else {
                 return Parsed::Exn("Not_found".into());
             };
-            match step(env, x, content, compile, &mut err) {
-                Some(c) => compile = c,
-                None => return Parsed::Hang(false),
-            }
+            compile = step(env, x, content, compile, &mut err);
             self.yielded = true;
             let mut contents = Vec::new();
             for x in rest {
@@ -325,10 +325,7 @@ impl Catalog {
                 }
             }
             for (x, content) in contents {
-                match step(env, x, content, compile, &mut err) {
-                    Some(c) => compile = c,
-                    None => return Parsed::Hang(true),
-                }
+                compile = step(env, x, content, compile, &mut err);
             }
         }
         if err.is_empty() {

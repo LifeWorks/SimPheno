@@ -11,7 +11,7 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 | DV-2 | `--version` and version strings (KaSim, KaSimAgent; extended to every ported tool: KaSa, KaStor, KaDE, agents) | prints the Rust build's version string, not the OCaml build's | user, 2026-12-10; extended to all tools 2026-12-16 |
 | DV-3 | mvbdu recursion depth (KaSa; UB-116) | Rust no longer emulates OCaml's `Stack_overflow` in the mvbdu algebra: it has no depth limit and computes the result; OCaml overflows its native stack where an mvbdu recursion is deeper than its stack allows, and (unpatched) recursed forever under UB-116 | user, 2026-12-18 (emulate); 2026-12-25 emulation removed, UB-116 fixed (user decision) |
 | DV-4 | `List_util.smart_map` stack overflow on huge species (KaSa `--compute-symmetries`, KaDE; UB-140) | Rust no longer emulates OCaml's `Stack_overflow` at a calibrated depth: it computes the result at any size. The unpatched OCaml overflows its native stack on species whose tests map is deep (about 175 000 levels at `ulimit -s 8192`, e.g. big_1 and 10 000-agent DNA ladders); OCaml with UB-140 fixed gives Rust's output | user, 2026-12-18 (emulate); KaDE 2026-12-20; 2026-12-25 emulation removed, UB-140 fixed (user policy) |
-| DV-5 | Agents whose OCaml behaviour is not deterministic (KaMoHa, KappaSwitchman; UB-144) | Rust picks one OCaml outcome: negative positions outside the slot array segfault; a missing agent binary is noticed at the first event-loop wait; a non-progressing syntax-error recovery stops at a million errors and never answers; huge positions and `--backtrace` output not reproduced | user, 2026-12-20 |
+| DV-5 | Agents (KaMoHa, KappaSwitchman): OCaml outcomes that were not reproducible | Rust no longer reproduces any of them: negative file positions are refused (UB-144), a missing agent binary is known at start-up and every request is refused (UB-152), huge file positions are answered (UB-151), a syntax-error recovery that cannot progress stops with the errors collected; the only remaining difference is that `--backtrace` adds no OCaml backtrace to a fatal error | user, 2026-12-20 (emulate); 2026-12-25 emulation removed, UB-144/145, UB-151, UB-152 fixed (user policy) |
 
 ## DV-1: simulation blobs (`-make-sim` / `-load-sim`)
 
@@ -91,45 +91,90 @@ deviations; they are in `UPSTREAM_BUGS.md`.
 
 **Decision.** 2026-12-18: accepted as an emulation (calibrated depth limit); extended to KaDE 2026-12-20. 2026-12-25 (user policy, relayed by the coordinator): no emulation of OCaml's non-reproducible stack limits; the emulation is removed, UB-140 is fixed in Rust and in the patched oracle, and the gates report the unpatched OCaml's overflows as KNOWN through the registry rule.
 
-## DV-5: agents whose OCaml behaviour is not deterministic (KaMoHa, KappaSwitchman)
+## DV-5: agents' non-reproducible OCaml outcomes (KaMoHa, KappaSwitchman): not emulated
 
-In these cases what OCaml does depends on the heap layout, on timing, or
-on the machine's memory, so no single output exists to reproduce. The
-Rust port picks one outcome that OCaml also shows, and the harnesses
-classify the cases explicitly (user decision 2026-12-20).
+**What OCaml does.** In four cases the OCaml agents have no single output to
+reproduce: it depends on the heap layout, on timing, or on the machine's
+memory.
 
-1. **Negative file positions (UB-144).** OCaml indexes the slot array
-   with `Array.unsafe_get`/`unsafe_set`. Rust reproduces the
-   deterministic cases: slot `i mod 2^61` when it is inside the array
-   (e.g. `-2^62`, `-2^61`), and a segmentation fault for `-1` (OCaml reads
-   the array header). Every other negative position reads or writes
-   outside the array in OCaml (heap bytes in the answer, silent heap
-   corruption, or SIGSEGV); Rust segfaults
-   (`rust/crates/kamoha/src/kfiles.rs`, `DynArr::slot`).
-   `dev/oracle/kamoha_compare.py` uses only `-1`, `-2^61` and `-2^62`.
-2. **Missing agent binary (`KappaSwitchman`).** OCaml forks, the exec
-   fails, and the exit is noticed when Lwt's event loop handles the
-   `SIGCHLD`, racing with the first request. Across 40 runs per
-   directory (job 316213), OCaml showed four outcomes: the request
-   refused (`kamoha agent has died`), the request answered, death by
-   `SIGPIPE`, or a hang. Rust notices the failed exec at the first wait
-   of its event loop, which is one of these outcomes. `dev/oracle/
-   agents_cli_compare.py` runs OCaml up to 60 times and accepts any
-   outcome it shows, plus Rust's `SIGPIPE` outcome when KaMoHa is the
-   missing agent. That outcome is one of OCaml's own (job 316213), but a
-   loaded node may not show it in 60 runs (job 317197 saw only refusals).
-3. **Syntax-error recovery that makes no progress (KaMoHa).** On some
-   models (e.g. one ending inside an agent after an unterminated quoted
-   label), `Klexer4.model` collects errors for ever. OCaml dies with
-   `Fatal error: out of memory` (rc -6) after about 20 s at 6 GB, or is
-   killed by the OOM killer without a limit. The Rust `KaMoHa` stops at a
-   million errors and never answers (as `kappa-grammar`'s `model4` does
-   for KaSim). Through the switchman, the request is never answered in
-   either case. `kamoha_compare.py` runs both agents under a 6 GB
-   address-space limit and classifies these sessions as `SKIP(oom)`;
-   `switchman_compare.py` limits each process of a stack to 12 GB.
-4. **Not reproduced.** Huge positions are excluded from the harness:
-   OCaml allocates the whole slot array, and depending on time and
-   memory it answers, raises `Out_of_memory`, or is killed. The
-   backtrace that `--backtrace` adds to a fatal error is not reproduced
-   either (it holds OCaml source locations).
+1. *Negative file positions* (UB-144): `Kfiles` indexes its slot array with
+   `Array.unsafe_get`/`unsafe_set`; `-1` segfaults (behind the switchman the
+   request is never answered), `-2^61`/`-2^62` alias slot 0, other negative
+   positions give heap bytes, silent heap corruption or a segfault.
+2. *A missing agent binary* (UB-152): the switchman notices the failed
+   `exec` only when Lwt's event loop handles the `SIGCHLD`, racing with the
+   first requests: a request is refused (`kamoha agent has died`),
+   answered, kills the switchman with `SIGPIPE`, or is never answered (job
+   316213: four outcomes in 40 runs).
+3. *A syntax-error recovery that makes no progress*: the unpatched
+   `KaMoHa` runs out of memory (`Fatal error: out of memory` after about
+   20 s at 6 GB). Group 17 found that these were not a loop of
+   `Klexer4.model`: the patched oracle (with UB-3, `inline_comment`
+   re-entering itself while its accumulator grows) answers all six
+   `SKIP(oom)` sessions of the fuzz runs (runs/10/fz) as Rust does (PBS
+   348724), and the model examined ends inside an unclosed comment.
+   `Klexer4.model`'s own loop (restart after each error) cannot spin: a
+   fresh parse at the end of the input accepts.
+4. *Huge file positions* (UB-151): `Kfiles` allocates its slot array up to
+   the position; OCaml answers, raises `Out_of_memory` or is killed,
+   depending on time and memory.
+5. *`--backtrace`* adds the OCaml backtrace of a fatal exception to the
+   error message (OCaml source file names and line numbers).
+
+**What Rust does (since 2026-12-25).** No emulation of these outcomes is
+left (user policy 2026-12-25: the Rust tools give the correct, deterministic
+answer; the gates report OCaml's other outcomes as KNOWN through registry
+rules):
+
+1. A negative position is refused with `Invalid position <n>` and changes
+   nothing (`kamoha/src/kfiles.rs` `Catalog::check_slot`; the old
+   `DynArr::slot` aliasing and the emulated `SIGSEGV`, `Fault::Segv`,
+   `mpi::Outcome::Segv`, `cli::segfault`, are deleted). UB-144 is fixed in
+   the patched oracle too (`UB-144.patch`): strict comparison.
+2. The switchman learns that an agent's `exec` failed before any request
+   (close-on-exec pipe in `switchman/src/lib.rs` `Child::spawn`) and refuses
+   every KaMoHa request (`kamoha agent has died`), exits 0 at the end of its
+   input; it no longer dies of `SIGPIPE` when KaMoHa is missing.
+   `agents_cli_compare.py` compares with up to 60 OCaml runs; when none gives
+   Rust's output, the hook `UB-152.py` checks Rust's refusals: KNOWN(UB-152).
+   (The old acceptance of Rust's `SIGPIPE` outcome is removed.)
+3. The million-error guard that made the Rust `KaMoHa` hang (and
+   `kappa-grammar`'s `model4` report a divergence for KaSim) is replaced by a
+   no-progress stop: a second syntax error at the end of the input ends the
+   parse with the errors collected (`kamoha/src/kfiles.rs` `parse_one`,
+   `kappa-grammar/src/driver.rs` `model4`; no known input reaches it). A
+   parser that would discard its end-of-input token for ever (OCaml's
+   `Parsing` spins; no input of the grammar is known to get there) gives
+   `Parse_error` in `KaMoHa` instead of hanging. `kamoha_compare.py` no longer
+   has a `SKIP(oom)` class (its 6 GB address-space limit stays, as a
+   safeguard); the switchman harness keeps its 12 GB limit.
+4. The Rust catalog is sparse, so a huge position is answered like any
+   other; no cap is introduced (decision recorded in UB-151).
+   `kamoha_compare.py` sessions `huge0..huge2` (2^40, `max_int`, 2^33): the
+   OCaml KaMoHa runs out of memory under the 6 GB limit, KNOWN(UB-151) by the
+   rule of `UB-151.json`.
+5. `--backtrace` is accepted and ignored: the Rust tools print the same
+   fatal-error message without a backtrace. This is the one remaining
+   deviation: OCaml's backtrace is made of OCaml source locations, so it has
+   no Rust counterpart (no "correct" output to give). No gate case makes an
+   agent die with `--backtrace`.
+
+**Inherent nondeterminism.** The OCaml race of item 2 is timing, but it is
+not without a correct answer: an agent whose binary is missing is not
+running, and the switchman's own code answers "agent has died" in that
+case, which Rust now does every time. No DV-5 item is left where Rust had
+to pick among equally valid timing-dependent outcomes.
+
+**Where output can differ.**
+- Against the patched oracle (`runs/11/patched-ub144`, with UB-144/145,
+  UB-146, UB-147): huge positions (KNOWN(UB-151)), a missing agent binary
+  when OCaml did not refuse in any of its runs (KNOWN(UB-152)), and
+  `--backtrace` on a fatal error (not exercised).
+- Against the unpatched OCaml, also negative positions and refused
+  `FileCreate`/`FileMove` (UB-144, UB-145), and the UB-3 models of item 3.
+
+**Decision.** 2026-12-20: accepted as "Rust picks one OCaml outcome"
+(user). 2026-12-25 (user policy, relayed by the coordinator): the emulation
+is removed; UB-144 and UB-145 are fixed in Rust and in the oracle, UB-151
+and UB-152 are filed and fixed in Rust (OCaml unchanged), and the gates
+report OCaml's other outcomes as KNOWN through registry rules.

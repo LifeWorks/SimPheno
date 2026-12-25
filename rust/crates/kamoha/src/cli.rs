@@ -133,17 +133,6 @@ impl LwtStdout {
     }
 }
 
-/// Die as OCaml does on a segmentation fault (`SIGSEGV`, no output flushed)
-pub fn segfault() -> ! {
-    // SAFETY: restoring the default action of SIGSEGV (Rust installs a
-    // handler for its stack guard) and raising it
-    unsafe {
-        libc::signal(libc::SIGSEGV, libc::SIG_DFL);
-        libc::raise(libc::SIGSEGV);
-    }
-    std::process::abort()
-}
-
 /// Never return, as an OCaml computation that does not terminate
 pub fn hang() -> ! {
     loop {

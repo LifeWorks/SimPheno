@@ -859,6 +859,7 @@ fn ub116_seed2325_terminates() {
     std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(|| {
+            work_dir();
             let p = get_parameters(None, CalledFrom::KaSa).unwrap();
             for mode in ["plain", "opt"] {
                 let ops = seq_ops(2325, mode);
@@ -882,6 +883,7 @@ fn ub116_no_refresh_without_resume() {
     std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(|| {
+            work_dir();
             let p = get_parameters(None, CalledFrom::KaSa).unwrap();
             let before = kappa_mvbdu::boolean_mvbdu::stale_resume_count();
             for seed in 1..=300 {
@@ -897,14 +899,20 @@ fn ub116_no_refresh_without_resume() {
         .unwrap_or_else(|e| std::panic::resume_unwind(e));
 }
 
-fn run_all() {
-    // KaSa's parameters (and the oracle) write output/profiling.html in the
-    // current directory: work outside the source tree
+/// KaSa's parameters (and the oracle) write output/profiling.html in the
+/// current directory: every test that builds parameters first moves the
+/// process outside the source tree (all of them to the same directory, so
+/// the tests running in parallel cannot leave a stray file in the crate)
+fn work_dir() {
     let dir = std::env::var("KAPPA_MVBDU_OUT")
         .map_or_else(|_| std::env::temp_dir().join("kappa-mvbdu-oracle"), std::path::PathBuf::from);
     // (the oracle dies at start-up when output/ is missing)
     std::fs::create_dir_all(dir.join("output")).unwrap();
     std::env::set_current_dir(&dir).unwrap();
+}
+
+fn run_all() {
+    work_dir();
     let mut oracle = match Oracle::spawn_kasa("oracle_kasa_mvbdu") {
         Ok(o) => o,
         Err(e) if skip_requested() => {

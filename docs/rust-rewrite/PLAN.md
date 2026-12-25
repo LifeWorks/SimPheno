@@ -17,7 +17,8 @@ Remaining wrap-up items:
   on an idle node. Record the final numbers here and in the README.
 - **Upstream fixes:** the Medium, Low and Cosmetic bugs. When UB-116,
   UB-140 and UB-144 are fixed, remove or reword DV-3, DV-4 and DV-5
-  (DV-3 and DV-4 reworded 2026-12-25: emulation removed).
+  (all three reworded 2026-12-25: emulation removed; DV-5 with group 17,
+  UB-144/145/146/147 fixed and UB-151, UB-152 filed and fixed in Rust).
 - **Harness gaps** (TESTING.md, "Harness gaps"):
   - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
     `integration_compare.sh`;
@@ -1737,7 +1738,10 @@ first wait of its event loop); a model whose syntax-error recovery makes
 no progress (OCaml collects errors until `Fatal error: out of memory`;
 Rust stops at a million errors and never answers; harness `SKIP(oom)`
 under a 6 GB address-space limit); huge positions (excluded); the
-backtrace of `--backtrace`.
+backtrace of `--backtrace`. (2026-12-25, group 17: this emulation is
+removed; UB-144/UB-145 are fixed, the missing agent and huge positions
+are UB-152 and UB-151, fixed in Rust, and the `SKIP(oom)` sessions were
+UB-3; only `--backtrace` remains a deviation: DEVIATIONS.md, DV-5.)
 
 Gates on the scratch workspace (`runs/10/ws`, same code): KaMoHa compare
 2335 sessions identical (job 316214); KaMoHa fuzz 6 × 5051 random/malformed

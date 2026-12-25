@@ -121,9 +121,12 @@ The ones a user may notice:
   computes the result, which is what OCaml gives once the bug behind the
   overflow is fixed (UB-116, UB-140). The comparison gates report such
   OCaml-only overflows as known differences.
-- **DV-5, agent behaviour that is not deterministic in OCaml.** For
-  example, negative file positions in KaMoHa, or a missing agent binary.
-  In these cases Rust picks one of the outcomes OCaml shows.
+- **DV-5, agent behaviour that is not deterministic in OCaml.** Rust no
+  longer copies any of these outcomes: KaMoHa refuses negative file
+  positions (UB-144) and answers huge ones (UB-151), and the switchman
+  refuses every request when an agent binary is missing (UB-152), where
+  OCaml segfaults, runs out of memory, or races. The only difference left
+  is that `--backtrace` adds no OCaml backtrace to a fatal error.
 
 ### Upstream bugs fixed in Rust
 
@@ -152,6 +155,11 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-120, UB-121 (with UB-122, UB-124) | KaSa | With `--no-views-domain`, the site-across-bonds domain recorded the states of the bond site instead of the tracked site when a rule modified one site of a pair (UB-120), and never re-examined a rule that tests a pair it does not keep, such as a rule that breaks the bond (UB-121). Both made KaSa report reachable rules as "will never be applied". The relations and dead rules of such runs change; with the views domain on, only the working-list traces at High/Full verbosity move. UB-122 and UB-124 have no visible effect. |
 | UB-142 | KaDE | `Alg_expr_extra.simplify` rewrote four expression shapes wrongly, for example `6*'k'/3` printed as `0`. ODE files of every backend change on such expressions. |
 | UB-148 | KaDE | DOTNET observable groups lost a division by an integer constant. |
+| UB-144, UB-145 | KaMoHa and KappaSwitchman | A negative file position read or wrote outside the slot array (segfault, garbage); a refused `FileCreate` or `FileMove` still changed the catalog. Both are now refused with no change (`Invalid position <n>` for a negative position). |
+| UB-146 | KaMoHa and KappaSwitchman | An unreadable message after a failed request was answered with that request's id. |
+| UB-147 | KappaSwitchman | `LOCAL_INFLUENCE_MAP` replies swapped `fwd` and `bwd`. |
+| UB-151 | KaMoHa | A huge file position made OCaml allocate its whole slot array (out of memory); Rust answers. OCaml not patched. |
+| UB-152 | KappaSwitchman | With an agent binary missing, OCaml's answers depended on timing (answered, refused, `SIGPIPE`, hang); Rust refuses every request. OCaml not patched. |
 
 Because UB-1 is fixed, three upstream integration tests no longer match
 their `.ref` files when you run them with the Rust KaSim:

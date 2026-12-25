@@ -284,11 +284,12 @@ with every `KappaSwitchman` replaced; `fork`/`execvp` as `Lwt_process`).
   (no space before the first `[`, nothing checked after the last `]`, the
   arguments read while the directive runs, so a bad tail is reported after
   the effect); the file catalog reproduces `Hashtbl` + `Mods.DynArray`
-  (UB-144: negative positions; UB-145: refused creates/moves still change
-  the catalog); `ProjectParse` parses every slot from the last one with
+  (sparse; UB-144 and UB-145 fixed 2026-12-25: negative positions and taken
+  slots are refused before any change; UB-151: no allocation up to a huge
+  position); `ProjectParse` parses every slot from the last one with
   `Klexer4.model` on one `Parsing.env` for the process; `ProjectOverwrite`
   prints the AST with `Ast.print_parsing_compil_kappa`; `current_id` is
-  kept after an exception (UB-146). Output goes through the `Lwt_io.stdout`
+  reset for every message (UB-146 fixed 2026-12-25). Output goes through the `Lwt_io.stdout`
   model of `KaSaAgent`, also flushed at the `Lwt.pause` of `ProjectParse`.
 - `KappaSwitchman` (core/agents/kappaswitchman_mpi.ml,
   kappaswitchman_agents_client.ml, core/api clients): one request at a
@@ -297,12 +298,14 @@ with every `KappaSwitchman` replaced; `fork`/`execvp` as `Lwt_process`).
   KaSa locators of `project_parse` go on after a failed load; a
   `ProjectParse` refused for a bad trailing token still loads the model).
   `KaSimAgent`'s answers are passed on as written; `KaSaAgent`'s are
-  decoded and re-encoded with `Public_data` (UB-147: `fwd`/`bwd` swapped);
+  decoded and re-encoded with `Public_data` (UB-147, fixed 2026-12-25:
+  `fwd`/`bwd` were swapped);
   KaMoHa's ASTs through `Ast.compil_of_json`/`compil_to_json`. A dead agent
   makes its pending request wait for ever, as in OCaml. A missing agent
   binary is a race in OCaml (the failed `exec` is noticed when the event
-  loop handles `SIGCHLD`): Rust notices it at the first wait of its event
-  loop, one of OCaml's outcomes.
+  loop handles `SIGCHLD`, UB-152): Rust knows at start-up that the `exec`
+  failed and refuses every request (2026-12-25; formerly it picked one of
+  OCaml's outcomes).
 
 Gates: `dev/oracle/kamoha_compare.py`, `dev/oracle/switchman_compare.py`
 (OCaml stack vs Rust stack: every directive on every corpus model,

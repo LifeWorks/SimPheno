@@ -82,8 +82,8 @@ for name, args, inp, agents in cases:
         eo, er = os.path.join(O, name), os.path.join(R, name)
     norm = lambda r, e: (r[0], r[1].replace(os.path.dirname(e).encode(), b'<dir>'), r[2])
     # with missing agents, OCaml notices the failed exec of an agent when
-    # its event loop handles SIGCHLD: a race with the first request; any
-    # outcome of up to 60 OCaml runs is accepted
+    # its event loop handles SIGCHLD: a race with the first request (UB-152);
+    # Rust's output is compared with up to 60 OCaml runs
     reps = 60 if agents is not None else 1
     to = 10 if agents is not None else 60
     b = norm(run(er, args, inp, timeout=to), er)
@@ -94,21 +94,21 @@ for name, args, inp, agents in cases:
             seen.append(a)
         if a == b:
             break
-    # DV-5: with a missing agent, the Rust switchman notices the failed
-    # exec at its first event-loop wait; when KaMoHa is the missing one,
-    # the first request then kills it with SIGPIPE, one of OCaml's own
-    # outcomes (job 316213), which a loaded node may not show in 60 runs
-    dv5 = agents is not None and b == (b'', b'', -13)
+    # with a missing agent the Rust switchman knows at once that the exec
+    # failed and refuses every request (UB-152); an OCaml race that ends
+    # otherwise in all its runs (an answer, SIGPIPE, a hang) is
+    # KNOWN(UB-152) when Rust gives the expected refusals (registry rule)
     known = None
-    if KD and not (b in seen or dv5):
+    if KD and b not in seen:
         # case id for the registry: the binary (or dir:AGENTS) and its arguments
         cid = ' '.join([name] + args)
         for a in seen:
-            k, bad = KD.explain_all('agents_cli_compare', cid, known_diffs.seq_items(('stdout', 'stderr', 'exit'), a, b))
+            k, bad = KD.explain_all('agents_cli_compare', cid, known_diffs.seq_items(('stdout', 'stderr', 'exit'), a, b),
+                                    {'input': inp})
             if not bad:
                 known = k
                 break
-    if b in seen or dv5:
+    if b in seen:
         ok += 1
         print('OK', name, args, '(OCaml outcomes: %d)' % len(seen) if len(seen) > 1 else '')
     elif known:

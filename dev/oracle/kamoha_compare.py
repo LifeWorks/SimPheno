@@ -13,8 +13,8 @@ must be identical. A message b'@OVERWRITE id' is replaced by a
 ProjectOverwrite of the AST of the last successful ProjectParse answer of
 that side.
 
-Sources: scripted (every directive, slots, moves, errors, negative
-positions, stale ids, overwrite round trips), corpus (every .ka of
+Sources: scripted (every directive, slots, moves, errors, negative and
+huge positions, stale ids, overwrite round trips), corpus (every .ka of
 tests/integration, examples, dev/oracle/agent/models: created, parsed,
 overwritten with its own AST, re-read, updated, moved, deleted), random
 (random request sequences over a few ids, positions and corpus contents,
@@ -33,10 +33,11 @@ SESSION = ('answers', 'rest', 'stderr', 'exit')
 D = b'\x1e'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 TIMEOUT = float(os.environ.get('KAMOHA_TIMEOUT', '30'))
-# address-space limit of both agents: OCaml's Klexer4.model collects the
-# syntax errors of a model whose recovery makes no progress for ever (the
-# Rust port stops at a million errors and hangs): with the limit, OCaml
-# answers "Out of memory" and the session is skipped (SKIP(oom))
+# address-space limit of both agents: the OCaml KaMoHa allocates its slot
+# array up to a huge position (UB-151) and the unpatched one loops on some
+# unterminated comments while its memory grows (UB-3); with the limit OCaml
+# raises Out_of_memory instead of taking the node's memory (the huge-position
+# sessions are KNOWN(UB-151) by a registry rule, nothing is skipped)
 MEM = int(os.environ.get('KAMOHA_MEM_GB', '6')) << 30
 
 
@@ -133,7 +134,8 @@ def compare(args, name, msgs):
         else:
             detail = 'interactive tail: O %r R %r' % ((len(ia[0]),) + ia[1:], (len(ib[0]),) + ib[1:])
         if KD:
-            k, bad = KD.explain_all('kamoha_compare', name, known_diffs.seq_items(SESSION, ia, ib))
+            k, bad = KD.explain_all('kamoha_compare', name, known_diffs.seq_items(SESSION, ia, ib),
+                                    {'ocaml_run': known_diffs._bytes(list(ia[0]) + [ia[1], ia[2]])})
             if not bad:
                 res, known = 'SAME', k
     if res == 'SAME' and args.batch:
@@ -147,7 +149,8 @@ def compare(args, name, msgs):
         kb, bad = [], [1]
         if ba != bb and not crash and KD:
             kb, bad = KD.explain_all('kamoha_compare', name,
-                                     known_diffs.seq_items(('stdout', 'stderr', 'exit'), ba, bb, 'batch-'))
+                                     known_diffs.seq_items(('stdout', 'stderr', 'exit'), ba, bb, 'batch-'),
+                                     {'ocaml_run': known_diffs._bytes([ba[0], ba[1]])})
         if ba != bb and not crash and not bad:
             known += kb
         elif ba != bb and not crash:
@@ -155,15 +158,7 @@ def compare(args, name, msgs):
             known = []
             detail = 'batch: O %r\n R %r' % (tuple(x[:600] if isinstance(x, bytes) else x for x in ba),
                                              tuple(x[:600] if isinstance(x, bytes) else x for x in bb))
-    oom = (any(b'Out of memory' in x for x in ia[0]) or b'Out_of_memory' in ia[2]
-           or b'out of memory' in ia[2].lower())
-    if res != 'SAME' and oom and ib[0] and ib[0][-1] == b'<timeout>':
-        res = 'SKIP(oom)'
-        d = os.path.join(args.out, 'skips', name)
-        os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, 'session'), 'wb').write(b'\n'.join(msgs))
-        open(os.path.join(d, 'detail.txt'), 'w').write(detail)
-    elif res != 'SAME':
+    if res != 'SAME':
         d = os.path.join(args.out, 'diffs', name)
         os.makedirs(d, exist_ok=True)
         open(os.path.join(d, 'session'), 'wb').write(b'\n'.join(msgs))
@@ -243,14 +238,31 @@ def scripted():
     S['negative'] = [msg(1, 'FileCreate', -4611686018427387904, 'a', a), msg(2, 'FileCatalog'), msg(3, 'FileGet', 'a'),
                      msg(4, 'FileCreate', -2305843009213693952, 'b', b), msg(5, 'FileCreate', 1, 'c', b),
                      msg(6, 'FileMove', -2305843009213693951, 'c'), msg(7, 'FileCatalog'), msg(8, 'ProjectParse'),
-                     msg(9, 'FileDelete', 'a'), msg(10, 'FileCatalog'), msg(11, 'FileMove', -1, 'c')]
-    # UB-144: a negative position i reads the slot i mod 2^61 when it is
-    # inside the array (-2^62, -2^61: slot 0), the array header for -1 (a
-    # segmentation fault); other negative positions read or write outside
-    # the array (garbage, heap corruption, or SIGSEGV): not compared
-    for k, n in enumerate([-1, -4611686018427387904, -2305843009213693952]):
+                     msg(9, 'FileDelete', 'a'), msg(10, 'FileCatalog'), msg(11, 'FileMove', -1, 'c'),
+                     msg(12, 'FileCatalog'), msg(13, 'FileGet', 'c'), msg(14, 'ProjectParse'),
+                     msg(15, 'FileMove', -1, 'zz'), msg(16, 'FileCreate', -2, 'c', a), msg(17, 'FileCreate', -2, 'd', a),
+                     msg(18, 'FileGet', 'd'), msg(19, 'FileCatalog')]
+    # UB-144 (fixed): every negative position is refused ("Invalid
+    # position n"), before any change; positions within OCaml's 63-bit int
+    # range only (-2^62 is min_int; a smaller number is a malformed message)
+    for k, n in enumerate([-1, -4611686018427387904, -2305843009213693952, -2, -7, -1000003,
+                           -2305843009213693951, -4611686018427387903]):
         S['neg%d' % k] = [msg(1, 'FileCreate', 0, 'a', a), msg(2, 'FileCreate', 3, 'c', a),
-                          msg(3, 'FileCreate', n, 'b', b), msg(4, 'FileCatalog')]
+                          msg(3, 'FileCreate', n, 'b', b), msg(4, 'FileCatalog'), msg(5, 'FileGet', 'b'),
+                          msg(6, 'FileMove', n, 'c'), msg(7, 'FileCatalog'), msg(8, 'ProjectParse')]
+    # UB-151: a huge position makes the OCaml KaMoHa allocate its slot
+    # array up to it (Out_of_memory under the address-space limit); the
+    # Rust catalog is sparse and answers: KNOWN(UB-151) by a registry rule
+    for k, n in enumerate([1 << 40, 4611686018427387903, 1 << 33]):
+        S['huge%d' % k] = [msg(1, 'FileCreate', 0, 'a', a), msg(2, 'FileCreate', n, 'b', b), msg(3, 'FileCatalog'),
+                           msg(4, 'FileGet', 'b'), msg(5, 'ProjectParse'), msg(6, 'FileMove', 1, 'b'),
+                           msg(7, 'FileCatalog'), msg(8, 'FileMove', n, 'a'), msg(9, 'FileCatalog')]
+    # former DV-5 item 3: a model ending inside an unclosed comment; the
+    # unpatched OCaml loops and runs out of memory (UB-3), the patched one
+    # and Rust answer the syntax error
+    S['eof_comment'] = [msg(1, 'FileCreate', 0, 'a', "%agent: A(x,c)\n'aith 2 sites\n\n/* Ru.b' A(x[./1]),B(x[./"),
+                        msg(2, 'ProjectParse'), msg(3, 'FileUpdate', 'a', "%agent: A(x)\nA(x[./1]),B(x[./ /* x"),
+                        msg(4, 'ProjectParse'), msg(5, 'FileCatalog')]
     S['large'] = [msg(1, 'FileCreate', 100000, 'a', a), msg(2, 'FileCreate', 3, 'b', b), msg(3, 'FileCatalog'),
                   msg(4, 'ProjectParse'), msg(5, 'FileMove', 4611686018427387903 // (1 << 40), 'b'), msg(6, 'FileCatalog')]
     S['strings'] = [msg(1, 'FileCreate', 0, 'é\x01"\\\x7f', a), msg(2, 'FileCatalog'), msg(3, 'FileGet', 'é\x01"\\\x7f'),
@@ -314,7 +326,7 @@ def random_sessions(files, n, seed):
             r = rng.random()
             pos = rng.choice([0, 0, 1, 1, 2, 3, 5, 7, 10, 33, rng.randint(0, 3000)])
             if rng.random() < 0.03:
-                pos = rng.choice([-4611686018427387904, -2305843009213693952, -1])
+                pos = rng.choice([-4611686018427387904, -2305843009213693952, -1, -2, -rng.randint(3, 3000)])
             fid = rng.choice(ids)
             c = rng.choice(contents)
             if rng.random() < 0.4:

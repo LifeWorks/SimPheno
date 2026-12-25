@@ -174,8 +174,6 @@ struct Child {
     inbuf: Vec<u8>,
     eof: bool,
     exited: bool,
-    /// the `exec` failed (the child is already reaped)
-    failed_exec: bool,
 }
 
 fn set_nonblock(fd: i32) {
@@ -202,8 +200,10 @@ fn char_escaped(c: u8) -> String {
 
 impl Child {
     /// `Lwt_process.open_process_full (command, [|command; "--delimiter";
-    /// Char.escaped delimiter|])`: `fork`, then `execvp` in the child (exit
-    /// 127 if it fails, noticed later as an exit: `Lwt_process` does so)
+    /// Char.escaped delimiter|])`: `fork`, then `execvp` in the child. A
+    /// failed `exec` is known at once: the agent counts as exited before
+    /// any request (UB-152, fixed: OCaml noticed it only when its event
+    /// loop handled the `SIGCHLD`, racing with the first requests)
     fn spawn(command: &std::ffi::OsStr, delimiter: u8) -> Child {
         use std::os::unix::ffi::OsStrExt;
         let cstr = |b: &[u8]| std::ffi::CString::new(b.to_vec()).unwrap_or_default();
@@ -234,11 +234,8 @@ impl Child {
             libc::close(p_out[1]);
             libc::close(p_err[1]);
             libc::close(p_exec[1]);
-            // OCaml notices a failed exec when its event loop handles the
-            // SIGCHLD, racing with the first request: here the child is
-            // reaped at once (so that writing to it is an EPIPE) and its
-            // exit noticed at the first wait of the event loop, which is
-            // the most frequent outcome in OCaml
+            // the child writes to the close-on-exec pipe only if its exec
+            // failed: then it is reaped at once and counts as exited
             let mut b = [0u8; 1];
             let failed = pid > 0 && libc::read(p_exec[0], b.as_mut_ptr().cast(), 1) == 1;
             libc::close(p_exec[0]);
@@ -255,8 +252,7 @@ impl Child {
                 outq: Vec::new(),
                 inbuf: Vec::new(),
                 eof: false,
-                exited: pid < 0,
-                failed_exec: failed,
+                exited: pid < 0 || failed,
             };
             // `Lwt_unix.wait4 [] pid` checks once at once (WNOHANG)
             if !failed {
@@ -268,9 +264,6 @@ impl Child {
 
     /// The SIGCHLD handler of Lwt: notice an exit (an event-loop step)
     fn reap(&mut self) {
-        if self.failed_exec {
-            self.exited = true;
-        }
         if !self.exited {
             let mut st = 0;
             // SAFETY: waitpid on our own child
@@ -736,6 +729,8 @@ impl Switchman {
     /// `Kappaswitchman_mpi.on_message`: the message to post, or the fatal
     /// exception
     pub fn on_message(&mut self, text: &[u8]) -> Result<Vec<u8>, Fatal> {
+        // UB-146 (fixed): the id of an earlier failed request is forgotten
+        self.current_id = None;
         let mut lb = Lb::new(text);
         match self.read(&mut lb) {
             Ok(Ok((id, h, r))) => {
@@ -990,11 +985,8 @@ impl Switchman {
                 l.push(origin.as_ref().map_or(Json::Null, pj::short_influence_node_to_json));
                 Kasa(
                     Box::new(|x| {
-                        // of_json gives (accuracy, total, fwd, bwd, origin,
-                        // map); to_json reads (accuracy, total, bwd, fwd,
-                        // origin, map): fwd and bwd are swapped (UB-147)
-                        let (a, total, x3, x4, origin, map) = pj::local_influence_map_of_json(x)?;
-                        Ok(V::Raw(jbytes(&pj::local_influence_map_to_json(a, total, x3, x4, &origin, &map))))
+                        let (a, total, bwd, fwd, origin, map) = pj::local_influence_map_of_json(x)?;
+                        Ok(V::Raw(jbytes(&pj::local_influence_map_to_json(a, total, bwd, fwd, &origin, &map))))
                     }),
                     H::Raw,
                     self.kasa(&Json::List(l)),

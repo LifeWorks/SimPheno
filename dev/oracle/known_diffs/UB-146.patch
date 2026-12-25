@@ -1,0 +1,22 @@
+--- a/core/grammar/kamoha_mpi.ml
++++ b/core/grammar/kamoha_mpi.ml
+@@ -43,7 +43,7 @@
+ 
+ let on_message yield post =
+   let current_id = ref None in
+-  fun text ->
++  fun text -> let () = current_id := None (* UB-146 *) in
+     try
+       Lwt.bind
+         (JsonUtil.read_of_string
+--- a/core/agents/kappaswitchman_mpi.ml
++++ b/core/agents/kappaswitchman_mpi.ml
+@@ -87,7 +87,7 @@
+   in
+   let () = at_exit (fun () -> manager#terminate) in
+   let current_id = ref None in
+-  fun text ->
++  fun text -> let () = current_id := None (* UB-146 *) in
+     try
+       Lwt.bind
+         (JsonUtil.read_of_string

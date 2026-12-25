@@ -65,7 +65,7 @@ def mkbin(src, dst, kamoha_rec=None):
 
 def limit():
     # every process of a stack (inherited): an agent that runs out of
-    # memory (e.g. OCaml KaMoHa collecting syntax errors for ever, see
+    # memory (e.g. the OCaml KaMoHa on a huge file position, UB-151, see
     # kamoha_compare.py) dies instead of filling the node
     m = int(os.environ.get('SWITCHMAN_MEM_GB', '12')) << 30
     resource.setrlimit(resource.RLIMIT_AS, (m, m))
@@ -343,8 +343,9 @@ def scripted_sessions(args, files):
                      b'[21,["SimulationStart",{"plot_period":1,"pause_condition":"[T]>1","seed":1,"store_trace":false}]]',
                      b'[22,["SimulationInfo"]]']
     q = Ids()
-    # UB-144 through the switchman: KaMoHa dies, the request is never answered
-    S['kamoha-dies'] = [q('FileCreate', 0, 'a.ka', a), q('FileCreate', -1, 'b.ka', a), q('FileCatalog')]
+    S['kamoha-negative'] = [q('FileCreate', 0, 'a.ka', a), q('FileCreate', -1, 'b.ka', a), q('FileCatalog'),
+                            q('FileCreate', 0, 'c.ka', a), q('FileMove', -2, 'a.ka'), q('FileGet', 'c.ka'),
+                            q('FileCatalog'), q('ProjectParse', 'compatible_patterns', [])]
     q = Ids()
     # UB-25: a plot offset past the end killed KaSimAgent (the session ended
     # in SAME(timeout)); with the fix (patched oracle) the plot is empty and

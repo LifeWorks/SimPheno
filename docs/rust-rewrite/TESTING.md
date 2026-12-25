@@ -118,8 +118,8 @@ step compares OCaml with Rust; the last run's result is shown.
 | `kade_compare.py --sources integration,cli,fuzz --fuzz 9810000:300` | The whole KaDE binary: integration commands, CLI cases, 300 kafuzz models in every backend | SAME 67 / 112 / 2440, KNOWN(UB-142) 47, DIFF 0 |
 | `kasa_agent_compare.sh $O $B OUT 4 9610000:200` | KaSaAgent on the AST of every corpus model and on random request streams | SAME 2010, DIFF 0 |
 | `lockstep_suite.sh "$B/" OUT 100`, then `lockstep_compare.sh REF OUT` | Event-by-event traces of the Tier-A integration tests against the **patched** reference ([LOCKSTEP.md](LOCKSTEP.md)) | 57 OK |
-| `kamoha_compare.py --random 2000 --mutants 1500 --seed 1111` | KaMoHa sessions: scripted, random and malformed | 3835/3835 |
-| `agents_cli_compare.py $OP $B OUT` | KaMoHa and KappaSwitchman command lines, including the DV-5 missing-agent race | 82/82 |
+| `kamoha_compare.py --random 2000 --mutants 1500 --seed 1111` | KaMoHa sessions: scripted (incl. negative positions, UB-144, and huge positions, KNOWN(UB-151)), random and malformed | 3835/3835 |
+| `agents_cli_compare.py $OP $B OUT` | KaMoHa and KappaSwitchman command lines, including missing agent binaries (Rust refuses every request at once, UB-152; compared with up to 60 OCaml runs, otherwise KNOWN(UB-152) through the hook `UB-152.py`) | 82/82 |
 | `RUST_SWITCHMAN=1 RUST_KAMOHA=1 RUST_KASA_AGENT=1 agent_compare.sh $O $B OUT` | KaSimAgent directly (453), kappy scenarios through the all-Rust switchman stack (39), `tests/kappy`, malformed requests (540), AST mutants (2000 × 2) | all identical, `tests/kappy` OK |
 | `switchman_compare.py --left $OP --right $B --recorded ".../ag-rust/swrec/*.req" --random 700 --mutants 500` | The OCaml agent stack against the Rust stack | SAME 1494, SAME(timeout) 5 |
 | `git status` stray check | No gate wrote into the source tree (`output/`, `profiling.html`) | clean |
@@ -332,8 +332,9 @@ patch and the docs.
     for the next fix.
 
 When a fix also removes the reason for a deviation, remove or reword the
-deviation in [DEVIATIONS.md](DEVIATIONS.md). Fixing UB-116 affects DV-3,
-UB-140 affects DV-4, and UB-144 affects DV-5.
+deviation in [DEVIATIONS.md](DEVIATIONS.md). Fixing UB-116 affected DV-3,
+UB-140 DV-4, and UB-144 DV-5 (all three reworded on 2026-12-25: no
+emulation of OCaml's non-reproducible outcomes is left).
 
 ### Harness gaps
 

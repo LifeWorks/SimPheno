@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/type_interface/public_data.ml
++++ b/core/KaSa_rep/type_interface/public_data.ml
+@@ -763,7 +763,7 @@
+                       x )))
+              (List.assoc map l')
+          in
+-         accuracy, total, fwd, bwd, origin, influence_map
++         accuracy, total, bwd, fwd, origin, influence_map (* UB-147 *)
+        | _ ->
+          raise
+            (Yojson.Basic.Util.Type_error

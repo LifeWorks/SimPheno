@@ -1,0 +1,51 @@
+--- a/core/grammar/kfiles.ml
++++ b/core/grammar/kfiles.ml
+@@ -47,17 +47,27 @@
+     ast = ref None;
+   }
+ 
++(* UB-144: no negative position; UB-145: no side effect before the checks *)
++let check_slot ?self ~position:rank catalog =
++  if rank < 0 then
++    Result.Error ("Invalid position " ^ string_of_int rank)
++  else (
++    match Mods.DynArray.get catalog.index rank with
++    | None -> Result.Ok ()
++    | Some aie when Some aie = self -> Result.Ok ()
++    | Some aie ->
++      Result.Error
++        ("Slot " ^ string_of_int rank ^ " is not available. There is already "
++       ^ aie))
++
+ let put ~position:rank ~id ~content catalog =
+-  let () = Hashtbl.replace catalog.elements id { rank; content } in
+-  match Mods.DynArray.get catalog.index rank with
+-  | None ->
++  match check_slot ~position:rank catalog with
++  | Result.Error _ as e -> e
++  | Result.Ok () ->
++    let () = Hashtbl.replace catalog.elements id { rank; content } in
+     let () = Mods.DynArray.set catalog.index rank (Some id) in
+     let () = catalog.ast := None in
+     Result.Ok ()
+-  | Some aie ->
+-    Result.Error
+-      ("Slot " ^ string_of_int rank ^ " is not available. There is already "
+-     ^ aie)
+ 
+ let file_create ~position ~id ~content catalog =
+   if Hashtbl.mem catalog.elements id then
+@@ -71,8 +81,11 @@
+   | [] -> Result.Error ("Missing file \"" ^ id ^ "\" in the catalog")
+   | _ :: _ :: _ -> Result.Error "File catalog has serious problems"
+   | [ { rank; content } ] ->
+-    let () = Mods.DynArray.set catalog.index rank None in
+-    put ~position ~id ~content catalog
++    (match check_slot ~self:id ~position catalog with
++    | Result.Error _ as e -> e
++    | Result.Ok () ->
++      let () = Mods.DynArray.set catalog.index rank None in
++      put ~position ~id ~content catalog)
+ 
+ let file_patch ~id content catalog =
+   match Hashtbl.find_all catalog.elements id with

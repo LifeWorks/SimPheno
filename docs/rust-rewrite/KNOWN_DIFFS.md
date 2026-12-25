@@ -860,6 +860,40 @@ OK (2887 cases, the same verdicts as group 16; UB-140 explained nothing),
 kasa agent SAME 2010, lockstep 57 OK, kamoha 3835 SAME, agents cli 82/82,
 agent stack OK, switchman 1499 SAME (4 after a timeout), no stray files.
 
+### Patched agents (UB-144/UB-145, UB-146, UB-147) and the agents' rules (UB-151, UB-152)
+
+Group 17 (**Fixed in Rust (2026-12-25)**): `UB-144.patch`
+(kfiles.ml: `check_slot`, position and slot checked before any side effect;
+also UB-145, whose entry is `patch_of: UB-144`), `UB-146.patch`
+(kamoha_mpi.ml and kappaswitchman_mpi.ml: `current_id := None` per message,
+line-neutral) and `UB-147.patch` (public_data.ml: `of_json` in the `to_json`
+order, line-neutral), with `"rules": []`: KaMoHa and KappaSwitchman are in
+`PATCHED_SIM_TOOLS`, so kamoha_compare, switchman_compare and
+agents_cli_compare compare strictly against `runs/11/patched-ub144/bin`
+(patched-ub140 set + the three patches). The rest of DV-5 is removed
+(DEVIATIONS.md, DV-5); two OCaml behaviours stay unpatched and get rules:
+
+- `UB-151.json` (huge file positions; the OCaml slot array is dense): gate
+  `kamoha_compare`, cases `scripted-huge*`, `when_ocaml_run:
+  Out_of_memory` -> accept. kamoha_compare.py now passes `ocaml_run` (the
+  OCaml answers, rest and stderr; batch: stdout and stderr) to the
+  registry. Its `SKIP(oom)` class is gone (it hid the former DV-5 item 3,
+  which was UB-3: the patched oracle answers those sessions).
+- `UB-152.json` (a missing agent binary; the OCaml switchman races with the
+  `SIGCHLD`): gate `agents_cli_compare`, cases `dir:*`, hook `UB-152.py`:
+  the expected Rust artifacts are a `kamoha agent has died` refusal for
+  every request of the case's input (`ctx["input"]`, now passed by the
+  gate), an empty stderr and exit 0. Used only when none of the up to 60
+  OCaml runs equals Rust's output. The old acceptance of Rust's `SIGPIPE`
+  death ("DV-5") is removed.
+
+Reach (OCaml vs OCaml, strict, seed 1111, runs/11/ub144/reach): UB-146 alone
+(patched-ub140 vs ub140 + UB-146) KaMoHa 5 / 3844 sessions, switchman 1 /
+1460; UB-144 + UB-145 (+ UB-147 in the switchman) KaMoHa 472 / 3844 (461 of
+2000 random sessions: 200 with a negative position, 261 through taken slots
+only), switchman 111 / 1460 (22 with `fwd`/`bwd` differences, UB-147).
+Gate (runs/11/ub144 build.sh / tests.sh / rest1.sh / rest2.sh, PBS 348817, 348835, 348836, 348837, every part under 1 h, `KNOWN_DIFFS_PATCHED_BIN` = runs/11/patched-ub144/bin): release build and clippy 0 warnings; 105 test binaries 0 failures (252 tests); fuzz_regressions 20/20 under load; integration 159 OK and 264 OK with the Rust KaSim/KaStor/KaSa/KaDE; kasa cli 124 OK; kade compare integration SAME 67, cli SAME 112 KNOWN 8, fuzz SAME 2369 SKIP 239 KNOWN 92 (UB-15 1, UB-135 2, UB-137 37, UB-142 47, UB-143 13), DIFF 0; kasa agent SAME 2010; lockstep 57 OK; kamoha 3841 SAME + 3 KNOWN(UB-151) (huge0-2) of 3844; agents cli 81/82 identical + 1 KNOWN(UB-152) (`dir:KaMoHa,KaSimAgent`: OCaml answered the first request in its runs); agent stack (all-Rust) direct 453/453, switchman 39/39, tests/kappy OK, malformed 540/540, AST mutants 2000/2000 x 2; switchman 1496 SAME + 3 SAME(timeout) of 1499; no stray files (`kappa-mvbdu` tests now work in a temporary directory).
+
 ## Option alias substitution (UB-141)
 
 Some fixes make an option behave exactly like another option does in the

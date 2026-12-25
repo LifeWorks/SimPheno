@@ -788,7 +788,9 @@ pub fn local_influence_map_to_json(
     )])
 }
 
-/// `local_influence_map_of_json`: (accuracy, total, fwd, bwd, origin, map)
+/// `local_influence_map_of_json`: (accuracy, total, bwd, fwd, origin, map),
+/// the order of [`local_influence_map_to_json`] (UB-147, fixed: OCaml
+/// returned fwd before bwd, so a decode and re-encode swapped them)
 #[allow(clippy::type_complexity)]
 pub fn local_influence_map_of_json(
     j: &Json,
@@ -807,7 +809,7 @@ pub fn local_influence_map_of_json(
                     let bwd = jr::to_option(jr::assoc_nf(l2, BWD_STRING)?, |x| to_int_msg(x, &m))?;
                     let origin = jr::to_option(jr::assoc_nf(l2, ORIGIN)?, refined_influence_node_of_json)?;
                     let im = im_body_of_json(jr::assoc_nf(l2, MAP)?, "local influence map")?;
-                    Ok((accuracy, total, fwd, bwd, origin, im))
+                    Ok((accuracy, total, bwd, fwd, origin, im))
                 }
                 _ => Err(bad()),
             }

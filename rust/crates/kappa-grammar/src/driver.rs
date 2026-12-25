@@ -146,6 +146,11 @@ pub(crate) fn other_failure<E: std::fmt::Debug>(f: ParseFailure<E>) -> ParseOutc
 fn model4(lb: &mut LexBuf, env: &mut Env<V>, compil: ParsingCompil) -> Result<ParsingCompil, ParseOutcome> {
     let mut p = Parser4::default();
     let mut errs = Vec::new();
+    // syntax errors raised at the end of the input: a second one means that
+    // the recovery can make no progress, so the parse stops with the errors
+    // collected (no such input is known: a fresh parse at the end of the
+    // input accepts; OCaml's `Klexer4.model` would collect errors for ever)
+    let mut errs_at_eof = 0;
     loop {
         match yyparse_env(&mut p, MODEL, lb, None, env) {
             Ok(V::Model(n, instrs)) => {
@@ -157,8 +162,11 @@ fn model4(lb: &mut LexBuf, env: &mut Env<V>, compil: ParsingCompil) -> Result<Pa
             Ok(other) => return Err(ParseOutcome::Escaped(format!("BUG model value {other:?}"))),
             Err(ParseFailure::Action(Raised::Syntax(m, l)) | ParseFailure::Lex(LexError::Syntax(m, l))) => {
                 errs.push((m, l));
-                if errs.len() > 1_000_000 {
-                    return Err(ParseOutcome::Diverges);
+                if lb.at_eof() {
+                    errs_at_eof += 1;
+                    if errs_at_eof > 1 {
+                        return Err(ParseOutcome::Errors(errs));
+                    }
                 }
                 if let Err(e) = crate::lexer4::recovery(lb) {
                     return Err(other_failure::<Raised>(ParseFailure::Lex(e)));

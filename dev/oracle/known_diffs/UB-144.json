@@ -1,0 +1,16 @@
+{
+  "ub": "UB-144",
+  "status": "fixed",
+  "commit": "",
+  "summary": "KaMoHa's file catalog (kfiles.ml) passed any position to Mods.DynArray.get/set, whose LargeArray accessors are unsafe: a negative position read or wrote outside the slot array (SIGSEGV for -1, an alias of slot i mod 2^61 for -2^61/-2^62, heap bytes or silent heap corruption otherwise; behind KappaSwitchman the request was never answered). Fixed with UB-145 in one patch (UB-144.patch, kfiles.ml, not line-neutral, no __POS__ in the file): Kfiles.check_slot refuses a negative position with \"Invalid position <n>\" before the slot check and before any side effect; FileCreate keeps its name check first, FileMove its missing-file check first. Rust kamoha kfiles.rs Catalog::check_slot; the DV-5 negative-position emulation (DynArr::slot, Fault::Segv, Outcome::Segv, cli::segfault) is gone. Compared strictly against the patched KaMoHa and KappaSwitchman (kamoha_compare, switchman_compare).",
+  "oracle_patch": "UB-144.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

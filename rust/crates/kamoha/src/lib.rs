@@ -32,23 +32,13 @@ pub fn main() -> i32 {
                 continue;
             }
             let m = std::mem::take(&mut message);
-            match agent.on_message(&m) {
-                mpi::Outcome::Post(r, yielded) => {
-                    if yielded {
-                        lwt.flush();
-                    }
-                    let mut b = ocaml_compat::ostr::into_bytes(r);
-                    b.push(delimiter);
-                    lwt.print(&b);
-                }
-                mpi::Outcome::Segv => cli::segfault(),
-                mpi::Outcome::Hang(flushed) => {
-                    if flushed {
-                        lwt.flush();
-                    }
-                    cli::hang()
-                }
+            let mpi::Outcome::Post(r, yielded) = agent.on_message(&m);
+            if yielded {
+                lwt.flush();
             }
+            let mut b = ocaml_compat::ostr::into_bytes(r);
+            b.push(delimiter);
+            lwt.print(&b);
         }
     }
 }

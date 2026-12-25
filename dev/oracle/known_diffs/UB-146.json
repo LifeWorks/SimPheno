@@ -1,0 +1,16 @@
+{
+  "ub": "UB-146",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kamoha_mpi.on_message and Kappaswitchman_mpi.on_message kept current_id, shared by all messages, after a request failed with an exception: a later unreadable message was answered [old_id,[\"Error\",[\"Exception raised: ...\"]]] instead of the plain \"Message format must be ...\" string. Fixed: every message starts with current_id := None (UB-146.patch, kamoha_mpi.ml and kappaswitchman_mpi.ml, line-neutral, no __POS__). Rust kamoha mpi.rs Agent::on_message, switchman lib.rs Switchman::on_message. Strict against the patched KaMoHa and KappaSwitchman (kamoha_compare stale_id, switchman_compare bad-args).",
+  "oracle_patch": "UB-146.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

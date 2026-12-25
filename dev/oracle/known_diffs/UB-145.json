@@ -1,0 +1,17 @@
+{
+  "ub": "UB-145",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kfiles.put recorded the file (Hashtbl.replace) before checking that its slot was free, and file_move released the old slot before put checked the new one: a refused FileCreate still recorded the file (a later FileDelete of it cleared the slot of the file that held it), a refused FileMove left the file out of its slot and out of the project while the parse cache kept the old AST. Fixed in UB-144.patch: put and file_move check the position and the slot first (file_move accepts the file's own slot) and change nothing when they refuse. Rust kamoha kfiles.rs Catalog::put / file_move. Strict against the patched KaMoHa and KappaSwitchman.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaMoHa",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-144"
+  },
+  "rules": []
+}
