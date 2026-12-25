@@ -41,10 +41,10 @@ Three switches control this:
 The details are in [KNOWN_DIFFS.md](KNOWN_DIFFS.md).
 
 **Current patched oracle** (2026-12-24):
-`/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`. Its `PATCHES` file lists
+`/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`. Its `PATCHES` file lists
 UB-142, UB-148, UB-18, UB-1, UB-61, UB-3, UB-7, UB-11, UB-15, UB-14, UB-23,
-UB-27, UB-28 and UB-29. UB-8, UB-9,
-UB-62, UB-4, UB-5, UB-6 and UB-12 are part of these patches.
+UB-27, UB-28, UB-29, UB-25, UB-26 and UB-32. UB-8, UB-9,
+UB-62, UB-4, UB-5, UB-6, UB-12 and UB-31 are part of these patches.
 
 **Current lockstep reference**:
 `/data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched`. It was made
@@ -56,7 +56,7 @@ Both paths change whenever a new fix is added (section 5).
 
 Each change is tested by one gate run of three parts. Since 2026-12-22 the
 parts are split into PBS jobs of under an hour each. The template is
-`/data/fengs/kappa-hpc/runs/11/ub29/{build,tests,rest}.sh`. To make the
+`/data/fengs/kappa-hpc/runs/11/ub31/{build,tests,rest}.sh`. To make the
 gate for a new change, copy the three scripts to a new run directory.
 Then change `V=` (the output directory), `KNOWN_DIFFS_PATCHED_BIN`, and
 the lockstep reference.

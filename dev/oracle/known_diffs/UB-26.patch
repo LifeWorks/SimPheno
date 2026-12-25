@@ -1,0 +1,15 @@
+--- a/core/api/kappa_facade.ml
++++ b/core/api/kappa_facade.ml
+@@ -147,10 +147,10 @@
+   let log_form = Format.formatter_of_buffer log_buffer in
+   let inputs_buffer = Buffer.create 512 in
+   let inputs_form = Format.formatter_of_buffer inputs_buffer in
+-  let conf, _, _, _ = Configuration.parse parsing_compil.Ast.configurations in
++  (* UB-26: Configuration.parse is in the Lwt.catch (a bad %def value used to kill the agent) *)
+   let warning ~pos msg = Data.print_warning ~pos log_form msg in
+   Lwt.catch
+-    (fun () ->
++    (fun () -> let conf, _, _, _ = Configuration.parse parsing_compil.Ast.configurations in
+       Lwt.wrap2
+         (fun var_overwrite ->
+           LKappa_compiler.compil_of_ast ~warning ~debug_mode:false

@@ -218,21 +218,15 @@ pub struct Facade {
     pub error_messages: Vec<Message>,
 }
 
-/// `Kappa_facade.parse` failing: the messages (`Err`) or an exception
-/// escaping the agent (`Configuration.parse` is called outside of the
-/// `Lwt.catch`)
-pub enum ParseError {
-    Messages(Vec<Message>),
-    Fatal(String),
-}
-
 impl Facade {
-    /// `Kappa_facade.parse ~patternSharing ast var_overwrite`
-    pub fn parse(sharing: SharingLevel, ast: ParsingCompil, var_overwrite: &[(String, Nbr)]) -> Result<Facade, ParseError> {
-        let (conf, _, _, _): (Configuration, _, _, _) = configuration::parse(&ast.configurations)
-            .map_err(|e| ParseError::Fatal(fatal_text(&e)))?;
+    /// `Kappa_facade.parse ~patternSharing ast var_overwrite`; failing: the
+    /// messages. A bad `%def` value is one of them (UB-26: upstream calls
+    /// `Configuration.parse` outside of the `Lwt.catch` and the exception
+    /// kills the agent)
+    pub fn parse(sharing: SharingLevel, ast: ParsingCompil, var_overwrite: &[(String, Nbr)]) -> Result<Facade, Vec<Message>> {
         let mut log = LogBuf::default();
         let r = (|| {
+            let (conf, _, _, _): (Configuration, _, _, _) = configuration::parse(&ast.configurations)?;
             let d = {
                 let mut warning = |pos: &kappa_ds::loc::Loc, pr: &mut dyn FnMut(&mut Formatter)| {
                     log.push(&kappa_sim::data::render_warning(Some(pos), pr));
@@ -276,9 +270,9 @@ impl Facade {
             kappa_sim::model_print::print_initial_inputs(&mut f, None, &conf, &env, &init_l)?;
             f.print_flush();
             let inputs = f.take_buffer();
-            Ok::<_, KappaError>((d.contact_map, env, init_l, counter, inputs, lastyield))
+            Ok::<_, KappaError>((conf, d.contact_map, env, init_l, counter, inputs, lastyield))
         })();
-        let (contact_map, env, init_l, counter, inputs, lastyield) = r.map_err(|e| ParseError::Messages(vec![catch_error(&e)]))?;
+        let (conf, contact_map, env, init_l, counter, inputs, lastyield) = r.map_err(|e| vec![catch_error(&e)])?;
         let sink = Sink { log, legend: init_plot(&env), ..Sink::default() };
         Ok(Facade {
             is_running: false,

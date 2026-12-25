@@ -71,14 +71,14 @@ Counts: High 4, Medium 20, Low 102, Cosmetic 6, None 1. Columns: severity; tools
 | UB-22 | Low | KaSim CLI stderr warnings | `kappa-sim/data.rs CounterWarning + kasim/outputs.rs counter_now` | M |  |
 | UB-23 | Medium | KaSim CLI crash (exit 3), later effects lost | `kasim/outputs.rs Outputs::plot_now + kappa-sim state_interpreter PlotEntry` | S | fixed in Rust |
 | UB-24 | Low | KaSim interactive / KaSimAgent SimulationIntervention | `kasim/evaluator.rs do_interactive_directives` | S |  |
-| UB-25 | Medium | KaSimAgent dies; switchman/kappy client hangs | `kasim/agent/mod.rs select` | S | UB-26; agent robustness |
-| UB-26 | Low | KaSimAgent dies on bad %def | `kasim/agent/facade.rs Facade::parse` | S | UB-25; agent robustness |
+| UB-25 | Medium | KaSimAgent dies; switchman/kappy client hangs | `kasim/agent/mod.rs select` | S | UB-26; agent robustness; fixed in Rust |
+| UB-26 | Low | KaSimAgent dies on bad %def | `kasim/agent/facade.rs Facade::parse` | S | UB-25; agent robustness; fixed in Rust |
 | UB-27 | Medium | KaSim/agents hang (time limit + alarm) | `kappa-sim/state_interpreter.rs perturbate_until_first_backtrack` | S | fuzzer hangs; fixed in Rust |
 | UB-28 | Low | KaSim/agents OOM on $ADD inf | `kappa-sim/state_interpreter.rs IterRule arm` | S | fuzzer hangs; fixed in Rust |
 | UB-29 | Low | KaSim (snapshot/inputs/cflow files) hang on open errors | `kasim/kappa_files.rs open_out_fresh + kappa-params/kappa_files.rs` | S | fuzzer hangs; fixed in Rust |
 | UB-30 | Medium | KaSim/agents crash on valid model (created agents with counters) | `kappa-sitegraph/edges.rs Edges::remove_internal` (cause: UB-18) | L | UB-18; repro fixed with UB-18 in Rust |
-| UB-31 | Low | KaStor (trace env decode); API model load | `kappa-terms/pattern.rs raw_find_ty+cc_of_yojson` | S | UB-32,UB-14; Model.of_yojson validation |
-| UB-32 | Low | KaStor (trace env decode); API model load | `kappa-terms/model.rs Model::of_yojson` | M | UB-31,UB-14; Model.of_yojson validation |
+| UB-31 | Low | KaStor (trace env decode); API model load | `kappa-terms/pattern.rs raw_find_ty+cc_of_yojson` | S | UB-32,UB-14; Model.of_yojson validation; fixed in Rust |
+| UB-32 | Low | KaStor (trace env decode); API model load | `kappa-terms/model.rs Model::of_yojson` | M | UB-31,UB-14; Model.of_yojson validation; fixed in Rust |
 | UB-33 | Low | KaStor (trace reader, CLI and agent RUN) | `kappa-trace/read.rs fold_trace` | M |  |
 | UB-34 | Low | KaStor/KaSim stories: profiling.html + stdout | `kappa-params/story_profiling.rs close_event` | S | UB-64,UB-65; story profiling |
 | UB-35 | Low (latent) | none (latent) | `kappa-logging/circular_buffers.rs CircularBuffer::clean` | S |  |
@@ -230,13 +230,18 @@ per-artifact rules.
    patched oracle incl. the Layer-2 trace oracles; reach: every trace of a
    model with a radius rule, i.e. 13 of the 899 KaStor corpus traces, 4
    corpus models, 196 of 1500 kafuzz story models; see the UB-14 entry);
-   then UB-31 and UB-32 (Low, same readers),
-   UB-10, UB-13, UB-17.
+   then UB-31 and UB-32 (Low, same readers): fixed in Rust (
+   2026-12-24; one line-neutral patch UB-32.patch, patched oracle
+   runs/11/patched-ub31; garbled environments only, valid traces
+   unchanged; see the entries), UB-10, UB-13, UB-17.
 9. KaSim run-time crashes and hangs: UB-23, UB-27, then UB-28, UB-29 (Low):
    fixed in Rust (2026-12-24; one line-neutral patch each,
    patched oracle runs/11/patched-ub29; the kafuzz "OCaml and Rust hang"
    skips of these classes became comparisons; see the entries).
-10. KaSimAgent: UB-25 with UB-26.
+10. KaSimAgent: UB-25 with UB-26: fixed in Rust (2026-12-24;
+    one line-neutral patch each, patched oracle runs/11/patched-ub25; the
+    agent sessions with a bad plot range or `%def` value go on; see the
+    entries).
 11. KaSa options: UB-141.
 12. KaSa site-across-bonds domain: UB-120, with UB-121, UB-122, UB-124 (same
     file; Low/Cosmetic).
@@ -562,6 +567,7 @@ known diff).
 
 ## UB-25: a plot request past the last line kills `KaSimAgent` (Medium)
 
+- **Status:** **Fixed in Rust (2026-12-24)**, by the clamp (first option below): `o = clamp 0 size offset`, `len = size - o` (no number of points) or `clamp 0 (size - o) nb`; without an offset `start = size - clamp 0 size nb`. Every in-range request selects the same lines as before; an offset at or past the end gives an empty series, a negative offset or number of points counts as 0 (OCaml `max_int`/`min_int` offsets included: no overflow). Decision (NEXT_FIXES group 10, "clamp vs `Bad_request`"): clamp, the smaller change, and what a polling client expects (asking from the last offset it saw returns nothing new instead of an error). Not taken: the entry's "turn unexpected exceptions of the request loop into error answers" (it would change every other fatal path, e.g. the switchman protocol on internal errors; needs its own decision). Rust: `kasim/src/agent/mod.rs` `select` returns the `Vec` (cannot fail), the `DetailPlot` fatal path is gone. OCaml: `UB-25.patch` (core/api/kasim_runtime.ml, line-neutral); `UB-25.json` strict against the patched KaSimAgent, `"rules": []`. Tests: `kasim/tests/ub25_26_agent.rs` `ub25_plot_out_of_range_is_clamped` (18 in-range and out-of-range requests in one session, then the session goes on; fails on the unfixed sources: the agent dies at the first out-of-range request); probes runs/11/ub25/probes p25a-d (Rust = patched OCaml on all; the unpatched agent died after 2-14 of the 7-26 answers). Reach: see the UB-26 status.
 - **Severity:** Medium — agent process dies on a plausible client request (polling from the last offset) and the client hangs (unchanged).
 - **Affects:** KaSimAgent (`simulation_detail_plot`), hence KappaSwitchman/kappy/JS clients (`simulation_plot(PlotLimit(offset=...))` hangs).
 - **OCaml:** `core/api/kasim_runtime.ml` `select_observables` lines 113–129, `Array.sub plot_time_series start len` at line 127 (`len` clamped, `start` not; negative values unchecked); called from `manager_plot#get_plot` (lines 136–143).
@@ -572,6 +578,7 @@ known diff).
 
 ## UB-26: a bad `%def` value kills `KaSimAgent` (Low)
 
+- **Status:** **Fixed in Rust (2026-12-24)**, as proposed: `Configuration.parse` runs first inside the `Lwt.catch` of `Kappa_facade.parse`, so its `Malformed_Decl` is caught by `catch_error` like a compile error: `SimulationLoad` answers `Ok`, the next request that needs the model (`SimulationStart`, ...) answers the message with its range (e.g. `Value abc should be an integer` at the value's location), and a later valid load in the same session works. Rust: `kasim/src/agent/facade.rs` `Facade::parse` (the `configuration::parse` call moved into the closure; `ParseError` and its `Fatal` variant removed, `Facade::parse` returns `Result<Facade, Vec<Message>>`), `agent/mod.rs` `Request::Load`. OCaml: `UB-26.patch` (core/api/kappa_facade.ml, line-neutral); `UB-26.json` strict, `"rules": []`. Tests: `kasim/tests/ub25_26_agent.rs` `ub26_bad_def_value_is_an_error_answer` (four error classes: bad integer, wrong number of arguments, unknown parameter, bad boolean; text and range checked; then a valid load; fails on the unfixed sources); probes p26a-f (Rust = patched OCaml; the unpatched agent died on p26a-e, answering nothing). Reach of UB-25 + UB-26 (patched-ub29 vs patched-ub25 OCaml KaSimAgent on the agent gate inputs, runs/11/ub25/cmp): 172 of the 453 `agent_compare.sh` direct sessions differ: 171 ended at a bad plot request with `Invalid_argument("Array.sub")` (UB-25; the old answers are a prefix of the new ones), 1 (fuzz099) goes on for ~15 min in OCaml (agent_compare.sh's direct timeout raised to 1800 s, and a timeout is now reported instead of dropped); 15 774 answers before, 27 246 after; 1 of 4000 astfuzz mutants (a bad `%def`, UB-26); malformed 0/540; switchman_compare: the `scripted-kasim-dies` session (built on UB-25) is now a plain SAME (SAME(timeout) 5 -> 4; the four others are unrelated).
 - **Severity:** Low — invalid input; the agent dies instead of answering the configuration error (unchanged).
 - **Affects:** KaSimAgent `SimulationLoad` (JS UI, kappy): process exit 2, no error answer.
 - **OCaml:** `core/api/kappa_facade.ml` `parse` lines 143–208: `Configuration.parse` at line 150, outside the `Lwt.catch` that starts at line 152 (handler `catch_error`, lines ~206–208). `core/term/configuration.ml` `parse` (line 38) raises `Malformed_Decl` for bad values.
@@ -635,6 +642,7 @@ known diff).
 
 ## UB-31: `Pattern.raw_find_ty` (via `Model.of_yojson`): untyped node in a garbled environment hits `assert (i >= 0)` (Low)
 
+- **Status:** **Fixed in Rust (2026-12-24)**, with UB-32 (one OCaml patch, `UB-32.patch`; registry `UB-31.json` with `patch_of` UB-32). As proposed below: after reading a pattern, `Pattern.of_yojson` checks that every node of `"nodes"` has a type (is in some `nodes_by_type` list) and that every link `(n, s)` targets a node of `"nodes"` with `0 <= s <` its arity, else `Type_error ("Invalid pattern", <the pattern>)` (KaStor: `Json error: "Invalid pattern" in {...}`, exit 0, as for the other JSON errors); `raw_find_ty` keeps its assertion. The out-of-range type is UB-32's part (`Wrong node type`). Rust: `kappa-terms/src/pattern.rs` `cc_of_yojson` + `check_cc_consistency`; a negative link node or site (OCaml takes any `Int`) is read as `usize::MAX` so that it fails the same check instead of the former `Invalid node`. Tests: `kappa-trace/tests/ub31_ub32_env.rs` `ub31_inconsistent_pattern_is_a_type_error` (untyped node, unknown node, site past the arity, negative node and site, type too big / negative; fails on the unfixed sources); probes and reach: see UB-32.
 - **Severity:** Low — crash with a bad message on invalid input (garbled trace); valid traces unaffected.
 - **Affects:** KaStor (reading the environment of a trace: `Fatal error: exception Assert_failure(...)`, exit 2, instead of `Json error: ...`); any API/JS client loading a model with `Model.of_yojson`.
 - **OCaml:** `core/term/pattern.ml` lines 103–109 (`raw_find_ty`, `assert (i >= 0)` at line 105, was "line 104"). Reached from `Pattern.of_yojson` (CC reader, lines 892–953; `nodes_by_type` built at line 942) → `raw_to_navigation` (line 325) → `raw_find_ty`; called by `Pattern.Env.of_yojson` ← `Model.of_yojson` (`core/term/model.ml` line 390, env read at line 398).
@@ -646,6 +654,7 @@ known diff).
 
 ## UB-32: `Model.of_yojson` lets `Failure`/`Malformed_Decl`/`Invalid_argument` escape on bad JSON (Low)
 
+- **Status:** **Fixed in Rust (2026-12-24)**, with UB-31. `"filenames": []` is `Type_error ("Empty filenames", env)`; a `Failure`, `Invalid_argument` or `Malformed_Decl` raised while reading is `Type_error ("Not a correct environment: <msg>", env)` (the handler of `Not_found` extended: e.g. `...: index out of bounds` for an out-of-range file index, `...: Label 'AA' already defined` for duplicate alg names); an out-of-range agent type in a pattern's `"sorts"` is `Type_error ("Wrong node type", <the type>)`. Decisions (NEXT_FIXES group 8 left them open): (1) the file-index bound check is **not** put in the shared `Loc.of_compact_yojson`: it would also change the AST JSON readers (KaSimAgent and KaSaAgent loads, `kappa_oracle`) on garbled input, against unpatched oracles (`kasa_agent_compare.sh` uses an unpatched KaSaAgent); inside `Model.of_yojson` the extended handler already turns that `Invalid_argument` into a `Type_error`, which is what a KaStor/API user sees (a JSON error naming the environment); (2) `check_env` (ids validated against the arrays; the failures happen only later, when printed) is deferred: open-ended, no crash at reading. Other exceptions (e.g. `Assert_failure` outside UB-31) still escape. Rust: `kappa-terms/src/model.rs` `Model::of_yojson` (maps the errors with the new `kappa_ds::json_read::exn_message`), `pattern.rs` `cc_of_yojson`. OCaml: `UB-32.patch` (core/term/model.ml, core/term/pattern.ml; line-neutral, so `Assertion failed` locations do not move); `UB-32.json` strict against the patched oracle (KaStor, KaSim, the Layer-2 trace oracles), `"rules": []`. Tests: `kappa-trace/tests/ub31_ub32_env.rs` `ub32_env_errors_are_type_errors` (file index, empty table with and without index, duplicate alg; fails on the unfixed sources); `oracle_trace.rs` `malformed_traces` compares strictly against the patched `oracle_trace` and, without UB-32 in the oracle, skips (counts) the mutants where OCaml raises one of the converted exceptions and Rust a `Type_error`. Probes runs/11/ub31/probes (KaStor `--weak` on 11 garbled variants of the UB-14 fixture, and the fixture): Rust = patched-ub31 OCaml on all 12; against patched-ub25 (UB-14, no UB-32) 11 differ: 9 were crashes (`Assertion failed` x3, `index out of bounds` x4, `Malformed_Decl`, `Failure("tl")`), 2 (a link to a site past the arity, a negative site) were silently accepted (stories computed from the inconsistent pattern) and are now `Json error: "Invalid pattern"`; the valid fixture is unchanged. Reach (runs/11/ub31/cmp): garbled environments only: `malformed_traces` (4 traces x 2000 mutants) 3 of 8000 mutants change from another exception to a `Type_error` (patched-ub25 oracle: skipped and counted; patched-ub31: 8000 identical); integration KaSim+KaStor patched-ub25 vs patched-ub31 OCaml 0 of 159; `kastor compare_ocaml` passes against either oracle; kafuzz story mode Rust vs patched-ub31 (seeds 7180000+1500) 3165 identical, 0 DIFF.
 - **Severity:** Low — crash with a non-JSON exception on invalid input only.
 - **Affects:** KaStor (environment of a trace: `Fatal error: exception ...`, exit 2, instead of `Json error: ...`); API/JS clients loading a model from JSON.
 - **OCaml:** `core/term/model.ml` lines 390–478 (`of_yojson`): `filenames = List.tl (...)` at line 400 (`Failure "tl"` on `[]`); `tokens`/`algs` via `NamedDecls.of_json` at lines 406–414 (`core/dataStructures/namedDecls.ml` `name_map_of_array`, lines 11–25, raises `Malformed_Decl` on a duplicate name); the only handler converts `Not_found` (lines 475–476). Unchecked indices: `Loc.of_compact_yojson` (`core/dataStructures/loc.ml` line 114, `` `Int i -> filenames.(i) ``; issue says 113), `Pattern.of_yojson` (`nodes_by_type.(ty)`, `core/term/pattern.ml` line 942), and the printers that index `env.rules`/`env.algs`/signatures with never-checked ids.

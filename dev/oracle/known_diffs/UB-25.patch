@@ -1,0 +1,19 @@
+--- a/core/api/kasim_runtime.ml
++++ b/core/api/kasim_runtime.ml
+@@ -116,12 +116,12 @@
+   let plot_detail_size = Array.length plot_time_series in
+   let plot_limit_offset = plot_limit.Api_types_t.plot_limit_offset in
+   let plot_limit_points = plot_limit.Api_types_t.plot_limit_points in
+-  let start, len =
++  let clamp hi x = max 0 (min hi x) (* UB-25: no Array.sub out of range *) in let start, len =
+     match plot_limit_offset, plot_limit_points with
+     | None, None -> 0, plot_detail_size
+-    | Some offset, None -> offset, max 0 (plot_detail_size - offset)
+-    | None, Some nb -> max 0 (plot_detail_size - nb), min nb plot_detail_size
+-    | Some offset, Some nb -> offset, min nb (max 0 (plot_detail_size - offset))
++    | Some offset, None -> let o = clamp plot_detail_size offset in o, plot_detail_size - o
++    | None, Some nb -> let nb = clamp plot_detail_size nb in plot_detail_size - nb, nb
++    | Some offset, Some nb -> let o = clamp plot_detail_size offset in o, clamp (plot_detail_size - o) nb
+   in
+   let new_plot_time_series =
+     List.rev (Array.to_list (Array.sub plot_time_series start len))

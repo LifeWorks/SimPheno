@@ -1,0 +1,23 @@
+{
+  "ub": "UB-31",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Pattern.of_yojson built the node table (\"nodes\") and the types (\"sorts\") of a pattern independently, so a garbled environment with a node that has links but no type made raw_find_ty fail its assertion (KaStor: 'Fatal error: exception File \"core/term/pattern.ml\", line 105, characters 4-10: Assertion failed'), and a link to a missing node or site other crashes. After reading, every node of \"nodes\" must have a type and every link (node, site) must target a node of \"nodes\" and 0 <= site < its arity, else Type_error (\"Invalid pattern\", <the pattern>) (KaStor: 'Json error: \"Invalid pattern\" in {...}'). raw_find_ty keeps its assertion as an internal invariant. Rust: kappa-terms/src/pattern.rs cc_of_yojson + check_cc_consistency (a negative link node or site, read as usize::MAX, fails the check as in OCaml). Its OCaml change is part of UB-32.patch; compared strictly against $KNOWN_DIFFS_PATCHED_BIN.",
+  "oracle_patch": "",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_trace",
+      "oracle_kastor",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_cflow1",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-32"
+  },
+  "rules": []
+}

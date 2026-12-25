@@ -144,6 +144,10 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-27 | KaSim and agents | With `-u time -l L`, an alarm past `L` reached before the next event made the run loop forever. The run now stops at the limit, with the same output as without the alarm. |
 | UB-28 | KaSim and agents | `$ADD`, `$DEL` or `$APPLY` of an infinite quantity (or a float of at least 2^53) never ended when every application leaves a match (`$ADD inf A()` ran out of memory). It is now the error "Cannot apply an intervention an infinite number of times", unless the rule removes more agents than it creates (`$DEL inf` still works). |
 | UB-29 | KaSim and KaStor | A snapshot, `inputs.ka` or story file that could not be opened for another reason than an existing file (no file descriptor left, no write permission) made the search for a fresh name loop forever. It is now a `Sys_error`. |
+| UB-25 | KaSimAgent | A plot request with an offset past the last plot line, or a negative offset or number of points, killed the agent (`Invalid_argument "Array.sub"`) and the session was lost. The range is now clamped (empty series past the end). |
+| UB-26 | KaSimAgent | A bad `%def` value (e.g. `%def: "seed" "abc"`) killed the agent on `SimulationLoad`. It is now an error answer with the value's location, like any model error. |
+| UB-31 | KaStor and trace readers | A garbled trace environment with an untyped pattern node (or a link to a missing node or site) failed an assertion. It is now the JSON error "Invalid pattern". |
+| UB-32 | KaStor and trace readers | A garbled trace environment with an empty file table, duplicate names or an out-of-range index raised `Failure`, `Malformed_Decl` or `Invalid_argument`. These are now JSON errors ("Empty filenames", "Not a correct environment: ...", "Wrong node type"). |
 | UB-142 | KaDE | `Alg_expr_extra.simplify` rewrote four expression shapes wrongly, for example `6*'k'/3` printed as `0`. ODE files of every backend change on such expressions. |
 | UB-148 | KaDE | DOTNET observable groups lost a division by an integer constant. |
 
@@ -273,7 +277,7 @@ silently. Set `KAPPA_SKIP_ORACLE=1` to skip them, or `KAPPA_ORACLE` to
 point at `kappa_oracle.exe`. Some tests compare with OCaml binaries
 patched for the fixed upstream bugs. They take them from
 `KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md; the gates currently use
-`/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`, see TESTING.md).
+`/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`, see TESTING.md).
 
 ### Comparison scripts
 

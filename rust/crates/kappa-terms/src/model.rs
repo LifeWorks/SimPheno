@@ -192,12 +192,16 @@ impl Model {
     /// for the `counters_info` fallback), then the record fields in reverse
     /// order of the type definition (`counters_info`, `contact_map`, ...,
     /// `domain` again, `filenames`); `Not_found` anywhere inside becomes
-    /// `Type_error ("Not a correct environment", x)`; other errors (e.g.
-    /// `Failure "tl"` on an empty `filenames`, `Invalid_argument`) escape.
+    /// `Type_error ("Not a correct environment", x)`, a `Failure`,
+    /// `Invalid_argument` or `Malformed_Decl` (e.g. an out-of-range file
+    /// index, duplicate alg names) `Type_error ("Not a correct environment:
+    /// <msg>", x)`, an empty `filenames` `Type_error ("Empty filenames", x)`
+    /// (UB-32: upstream lets these escape); other errors (e.g.
+    /// `Assert_failure`) escape.
     pub fn of_yojson(x: &Json) -> kappa_ds::json_read::JResult<Model> {
         use crate::pattern::depset_of_yojson;
         use kappa_ds::json_read::{
-            assoc_nf, catch_nf, failure, member, to_array, to_string, type_error, NOT_FOUND,
+            assoc_nf, catch_nf, exn_message, member, to_array, to_string, type_error, NOT_FOUND,
         };
         const MSG: &str = "Not a correct environment";
         let l = match x {
@@ -263,7 +267,7 @@ impl Model {
             // `domain` is read a second time: same result
             let filenames = match filenames.split_first() {
                 Some((_, tl)) => tl.to_vec(),
-                None => return Err(failure("tl")),
+                None => return Err(type_error("Empty filenames", x)),
             };
             Ok(Model {
                 filenames,
@@ -282,6 +286,10 @@ impl Model {
                 counters_info,
             })
         })();
+        let r = r.map_err(|e| match exn_message(&e) {
+            Some(m) => type_error(&format!("{MSG}: {m}"), x),
+            None => e,
+        });
         catch_nf(r, MSG, x)
     }
 }

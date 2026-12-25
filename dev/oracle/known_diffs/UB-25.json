@@ -1,0 +1,16 @@
+{
+  "ub": "UB-25",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kasim_runtime.select_observables passed an unchecked offset to Array.sub, so a SimulationDetailPlot request with an offset past the number of plot lines, a negative offset or a negative number of points raised Invalid_argument \"Array.sub\", which escapes the request loop: KaSimAgent died (exit 2) and every later request of the session was lost (KappaSwitchman/kappy clients hang). Offset and number of points are now clamped to the series: o = clamp 0 size offset, len = size - o (no points given) or clamp 0 (size - o) nb, start = size - clamp 0 size nb (no offset given); every in-range request selects the same lines as before, an offset at or past the end gives an empty series, a negative offset counts as 0, a negative number of points as 0. The entry's optional 'turn unexpected exceptions of the request loop into error answers' is not taken (it would change every other fatal path). Rust: kasim/src/agent/mod.rs select (cannot fail; the DetailPlot fatal path is gone). OCaml: UB-25.patch (core/api/kasim_runtime.ml, line-neutral); compared strictly against the patched KaSimAgent of $KNOWN_DIFFS_PATCHED_BIN (agent_compare.sh direct/switchman/astfuzz sessions, whose generated plot(100000, None) / offset -1 / points -2 requests no longer end the session; switchman_compare.py through the patched switchman directory).",
+  "oracle_patch": "UB-25.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSimAgent",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

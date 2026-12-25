@@ -1,0 +1,16 @@
+{
+  "ub": "UB-26",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Kappa_facade.parse called Configuration.parse outside of its Lwt.catch, so a bad %def value (\"Value abc should be an integer\", \"Unknown parameter ...\", \"Wrong number of arguments for parameter ...\", ...) raised Malformed_Decl out of the SimulationLoad request: KaSimAgent died (exit 2, 'Fatal error: exception Kappa_data_structures.ExceptionDefn.Malformed_Decl(_)') and the session was lost. Configuration.parse now runs first inside the Lwt.catch, so the error is the parse result like any other model error: SimulationLoad answers Ok and the next request that needs the model (SimulationStart, ...) answers the message with its range (catch_error: Api_common.error_msg ~range), as for a compile error; a later valid load in the same session works. Rust: kasim/src/agent/facade.rs Facade::parse (configuration::parse inside the closure; ParseError and its Fatal variant removed, Facade::parse returns Result<Facade, Vec<Message>>), agent/mod.rs Request::Load. OCaml: UB-26.patch (core/api/kappa_facade.ml, line-neutral); compared strictly against the patched KaSimAgent of $KNOWN_DIFFS_PATCHED_BIN (agent_compare.sh: astfuzz mutants of configurations; probes runs/11/ub25 p26*).",
+  "oracle_patch": "UB-26.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSimAgent",
+      "KappaSwitchman"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

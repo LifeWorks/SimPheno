@@ -12,7 +12,7 @@ pub mod yojson;
 pub mod zip;
 
 use crate::outputs::{print_dot_din, print_dot_snapshot, print_html_din, write_din, write_snapshot, Colors};
-use facade::{Facade, ParseError, RunTask};
+use facade::{Facade, RunTask};
 use ocaml_compat::format::Formatter;
 use ocaml_compat::printf::{format_e, yojson_float};
 use proto::{err, jstr, jstr_list, variant, ApiResult, Message, Request, SimParam, Status};
@@ -111,11 +111,7 @@ impl Manager {
         let unit = |name: &str, r: Result<(), (Vec<Message>, Status)>| r.map(|()| proto::unit_variant(name));
         Ok(match req {
             Request::Load(sharing, ast, ov) => {
-                self.parse_state = Some(match Facade::parse(sharing, *ast, &ov) {
-                    Ok(f) => Ok(Rc::new(RefCell::new(f))),
-                    Err(ParseError::Messages(l)) => Err(l),
-                    Err(ParseError::Fatal(e)) => return Err(e),
-                });
+                self.parse_state = Some(Facade::parse(sharing, *ast, &ov).map(|f| Rc::new(RefCell::new(f))));
                 Ok(proto::unit_variant("SimulationLoad"))
             }
             Request::Delete => {
@@ -203,20 +199,9 @@ impl Manager {
             Request::DetailLogMessage => self.detail(|f| {
                 Ok(variant("SimulationDetailLogMessage", &jstr(&ocaml_compat::ostr::of_bytes(&f.sink.log.bytes))))
             }),
-            Request::DetailPlot(offset, points) => {
-                let mut fatal = false;
-                let r = self.detail(|f| match select(&f.sink.series, offset, points) {
-                    Some(l) => Ok(variant("SimulationDetailPlot", &write_plot(&f.sink.legend, &l))),
-                    None => {
-                        fatal = true;
-                        Ok(String::new())
-                    }
-                });
-                if fatal {
-                    return Err("Invalid_argument(\"Array.sub\")".into());
-                }
-                r
-            }
+            Request::DetailPlot(offset, points) => self.detail(|f| {
+                Ok(variant("SimulationDetailPlot", &write_plot(&f.sink.legend, &select(&f.sink.series, offset, points))))
+            }),
             Request::CatalogSnapshot => self.detail(|f| {
                 Ok(variant("SimulationCatalogSnapshot", &jstr_list(f.sink.snapshots.keys().rev())))
             }),
@@ -263,21 +248,28 @@ impl Manager {
     }
 }
 
-/// `select_observables plot_limit plot`: the series, oldest first
-fn select(series: &[Vec<Option<f64>>], offset: Option<i64>, points: Option<i64>) -> Option<Vec<Vec<Option<f64>>>> {
+/// `select_observables plot_limit plot`: the series, oldest first. Offset
+/// and number of points are clamped to the series (UB-25: upstream's
+/// `Array.sub` raises on an out-of-range request and kills the agent);
+/// every in-range request selects what upstream selects
+fn select(series: &[Vec<Option<f64>>], offset: Option<i64>, points: Option<i64>) -> Vec<Vec<Option<f64>>> {
     let size = series.len() as i64;
     let (start, len) = match (offset, points) {
         (None, None) => (0, size),
-        (Some(o), None) => (o, 0.max(size - o)),
-        (None, Some(nb)) => (0.max(size - nb), nb.min(size)),
-        (Some(o), Some(nb)) => (o, nb.min(0.max(size - o))),
+        (Some(o), None) => {
+            let o = o.clamp(0, size);
+            (o, size - o)
+        }
+        (None, Some(nb)) => {
+            let nb = nb.clamp(0, size);
+            (size - nb, nb)
+        }
+        (Some(o), Some(nb)) => {
+            let o = o.clamp(0, size);
+            (o, nb.clamp(0, size - o))
+        }
     };
-    // Array.sub raises Invalid_argument on a bad range: the exception
-    // escapes and kills the agent
-    if start < 0 || len < 0 || start + len > size {
-        return None;
-    }
-    Some(series[start as usize..(start + len) as usize].to_vec())
+    series[start as usize..(start + len) as usize].to_vec()
 }
 
 /// `Data.write_plot` (series newest first)

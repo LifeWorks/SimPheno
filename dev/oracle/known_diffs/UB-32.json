@@ -1,0 +1,22 @@
+{
+  "ub": "UB-32",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Model.of_yojson (the environment of a trace: KaStor, the trace oracles) let non-JSON exceptions escape on a garbled environment: Failure \"tl\" for \"filenames\": [], Malformed_Decl for duplicate alg/token names, Invalid_argument \"index out of bounds\" for an out-of-range file index or agent type (KaStor: 'Fatal error: exception ...', exit 2). Now: an empty filenames table is Type_error (\"Empty filenames\", env); a Failure, Invalid_argument or Malformed_Decl raised while reading is Type_error (\"Not a correct environment: <msg>\", env) (same handler as Not_found); an out-of-range agent type in a pattern's \"sorts\" is Type_error (\"Wrong node type\", <the type>) (Pattern.of_yojson, like any other non-type). KaStor then prints 'Json error: ...' (exit 0, as for the other JSON errors). Decisions: the file-index bound check is not put in the shared Loc.of_compact_yojson (it would change the AST JSON readers of KaSimAgent/KaSaAgent and kappa_oracle on garbled input; inside Model.of_yojson the handler already turns its Invalid_argument into a Type_error); the optional check_env (ids validated against the arrays, failures only later when printed) is deferred. Rust: kappa-terms/src/model.rs Model::of_yojson (kappa_ds::json_read::exn_message), pattern.rs cc_of_yojson. OCaml: UB-32.patch (core/term/model.ml, core/term/pattern.ml; line-neutral; also holds UB-31); compared strictly against the patched oracle $KNOWN_DIFFS_PATCHED_BIN (oracle_trace malformed_traces: without UB-32 in the oracle the mutants where OCaml raises another exception and Rust a Type_error are skipped, counted 'UB-31/32 skipped'; KaStor through patched_bin.sh). Valid traces are unchanged.",
+  "oracle_patch": "UB-32.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_trace",
+      "oracle_kastor",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_cflow1",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

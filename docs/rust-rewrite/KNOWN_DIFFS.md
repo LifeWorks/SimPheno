@@ -120,7 +120,7 @@ masked bytes.
 | `integration_compare.sh` | yes | lines `KNOWN(UB-n) DIFF/RAWDIFF/STATUS/MISSING ...`; test line `KNOWN    KIND/TEST`; the REFFAIL check is skipped for a known file; final line `, KNOWN: k` |
 | `kasa_cli_compare.sh` | yes | line `KNOWN(UB-n,...) NAME: UB-n:artifact ...`; final line `, KNOWN: k` |
 | `dev/fuzz/kafuzz.py` (KaSim, kasa, kade) | yes | run verdict `known` (with `known`), `runs:` line gets `, k known (fixed UBs)`; not a divergence; KaDE mode hooks get `rerun(binary)` (the run's options on ../model.ka in a fresh `RUNDIR/rerunN`, kade_compare's masks) |
-| `agent_compare.sh` (agent/diff.py, diff_sw.py, malformed.py, astfuzz.py) | no | per-request diffs live in five helper scripts; wire with `seq_items` when a KaSimAgent-visible UB is fixed (UB-25, UB-26) |
+| `agent_compare.sh` (agent/diff.py, diff_sw.py, malformed.py, astfuzz.py) | no | per-request diffs live in five helper scripts; wire with `seq_items` when a KaSimAgent-visible UB needs rules (UB-25 and UB-26 need none: strict against the patched KaSimAgent, "Patched KaSimAgent fixes") |
 | `lockstep_*.sh`, `examples_compare.sh`, `interactive_compare.sh`, the `kasa_*_oracle.sh` stage oracles | no | trajectories and internal dumps: see "Patched oracle" below (`lockstep_examples.sh`, `examples_compare.sh`, `integration_compare.sh`, `agent_compare.sh` and kafuzz's KaSim mode take the OCaml simulation tools from the patched oracle: "Patched KaSim oracle") |
 
 A case is `KNOWN` only when *every* difference of the case is explained;
@@ -207,10 +207,12 @@ incrementally; the copy prints the version string of the repository's OCaml
 KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
 UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62) + UB-3 (with UB-4, UB-5,
 UB-6) + UB-7 + UB-11 (with UB-12) + UB-15 + UB-14 + UB-23 + UB-27 + UB-28 +
-UB-29, 2026-12-24):
-`/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub29/bin`
-(older builds: `runs/11/patched-ub14/bin` has everything but the KaSim
+UB-29 + UB-25 + UB-26 + UB-32 (with UB-31), 2026-12-24):
+`/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`; gates
+export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`
+(older builds: `runs/11/patched-ub25/bin` has everything but the
+environment reader fix UB-32/UB-31, `runs/11/patched-ub29/bin` has everything but the KaSimAgent
+fixes UB-25 and UB-26, `runs/11/patched-ub14/bin` has everything but the KaSim
 run-time fixes UB-23, UB-27, UB-28 and UB-29, `runs/11/patched-ub15/bin` has everything but the trace
 reader fix UB-14 (its trace oracles are built without it),
 `runs/11/patched-ub11/bin` has everything but UB-14 and the pattern
@@ -517,6 +519,53 @@ names exist (any other `Sys_error` is raised; was an endless loop).
 - Lockstep reference unchanged (no corpus model reaches these paths;
   checked: the patched-ub29 OCaml traces equal
   /data/fengs/kappa-hpc/runs/11/ub1/lockstep-ocaml-patched).
+
+### Patched KaSimAgent fixes (UB-25, UB-26)
+
+**Status: Fixed in Rust (2026-12-24).** Two KaSimAgent deaths,
+one patch each (`UB-25.patch`: core/api/kasim_runtime.ml, the plot range is
+clamped; `UB-26.patch`: core/api/kappa_facade.ml, `Configuration.parse`
+inside the `Lwt.catch`), both line-neutral. Each entry has `"oracle_patch"`
+and `"rules": []`: both change what happens *after* the request (the agent
+used to die and every later request of the session was lost), which no
+per-answer rule can describe, so KaSimAgent is compared **strictly against
+the patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (the two ids in its
+`PATCHES`).
+
+- Nothing new to wire: `agent_compare.sh` takes the OCaml KaSimAgent (and
+  switchman, KaMoHa) from the patched directory through `patched_bin.sh`;
+  the gates pass that directory to `agents_cli_compare.py` and
+  `switchman_compare.py --left`, so the OCaml switchman spawns the patched
+  KaSimAgent.
+- `agent/gen.py` already sends `plot(100000, None)` and random offsets -1 /
+  points -2: with the patched oracle those sessions go on, so the gates
+  compare more answers per session (counts in UPSTREAM_BUGS.md, UB-26
+  status). Without a patched oracle holding UB-25/UB-26 these sessions
+  differ (unpatched: the session ends at the bad request).
+- `kasim/tests/ub25_26_agent.rs`: Rust-only regression tests (no oracle).
+
+### Patched environment reader (UB-31, UB-32)
+
+**Status: Fixed in Rust (2026-12-24).** `Model.of_yojson` and
+`Pattern.of_yojson` turn the exceptions of a garbled trace environment into
+`Type_error`s (KaStor: `Json error: ...`): one line-neutral patch,
+`UB-32.patch` (core/term/model.ml, core/term/pattern.ml); `UB-31.json` has
+`"oracle_patch": ""` and `patch_of` UB-32. Compared **strictly against the
+patched OCaml** of `$KNOWN_DIFFS_PATCHED_BIN` (UB-32 in its `PATCHES`),
+`"rules": []`.
+
+- KaStor and KaSim come from the patched directory through
+  `patched_bin.sh`; the Layer-2 trace oracles (`oracle_trace`, ...) are
+  built by `build_patched.sh` as for UB-14: nothing new to wire.
+- `kappa-trace/tests/oracle_trace.rs` `malformed_traces`: without UB-32 in
+  the oracle, a mutant on which OCaml raises `Assert_failure`,
+  `Invalid_argument`, `Failure` or `Malformed_Decl` and Rust a `Type_error`
+  is skipped and counted ("UB-31/32 skipped").
+- Valid traces and models are unchanged (`models_roundtrip`,
+  `traces_match`, KaStor corpus, integration: see the UB-32 entry).
+- The shared `Loc.of_compact_yojson` is not changed (decision in the UB-32
+  entry), so the AST JSON readers (KaSimAgent, KaSaAgent, `kappa_oracle`)
+  do not move.
 
 ## Option alias substitution (UB-141)
 

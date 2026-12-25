@@ -87,6 +87,70 @@ pub fn failure(msg: &str) -> String {
     format!("{EXN}Failure({})", ocaml_quoted(msg))
 }
 
+/// The message of a `Failure msg`, `Invalid_argument msg` or
+/// `Malformed_Decl (msg, _)` error string of the readers (as [`failure`] /
+/// [`invalid_argument`] build them, or as a `KappaError`'s text), for
+/// `with Failure msg | Invalid_argument msg | Malformed_Decl (msg, _) ->`
+pub fn exn_message(e: &str) -> Option<String> {
+    let e2 = e.strip_prefix(EXN).unwrap_or(e);
+    for k in ["Failure(", "Invalid_argument("] {
+        if let Some(q) = e2.strip_prefix(k).and_then(|r| r.strip_suffix(')')) {
+            return unquote(q);
+        }
+    }
+    // `Malformed_Decl(msg, loc)` (`KappaError`'s `Display`: the message as
+    // is, then the location as OCaml prints it)
+    let r = e.strip_prefix("Malformed_Decl(")?.strip_suffix(')')?;
+    let dummy = format!(", {}", Loc::dummy().to_ocaml_string());
+    match r.strip_suffix(dummy.as_str()) {
+        Some(m) => Some(m.to_string()),
+        None => r.rfind(", File \"").or_else(|| r.rfind(", line")).map(|i| r[..i].to_string()),
+    }
+}
+
+/// The contents of a string quoted by [`ocaml_quoted`] or by Rust's `{:?}`
+fn unquote(q: &str) -> Option<String> {
+    let q = q.strip_prefix('"')?.strip_suffix('"')?;
+    let mut b: Vec<u8> = Vec::with_capacity(q.len());
+    let mut it = q.bytes().peekable();
+    while let Some(c) = it.next() {
+        if c != b'\\' {
+            b.push(c);
+            continue;
+        }
+        match it.next()? {
+            b'n' => b.push(b'\n'),
+            b't' => b.push(b'\t'),
+            b'r' => b.push(b'\r'),
+            b'b' => b.push(8),
+            // Rust's `\0`; OCaml's `\000` is the next arm
+            b'0' if !it.peek().is_some_and(u8::is_ascii_digit) => b.push(0),
+            d @ b'0'..=b'9' => {
+                let (d2, d3) = (it.next()?, it.next()?);
+                let v = [d, d2, d3].iter().try_fold(0u32, |a, &x| x.is_ascii_digit().then(|| a * 10 + u32::from(x - b'0')))?;
+                b.push(u8::try_from(v).ok()?);
+            }
+            b'u' => {
+                // Rust's `\u{..}`
+                if it.next()? != b'{' {
+                    return None;
+                }
+                let mut h = String::new();
+                loop {
+                    match it.next()? {
+                        b'}' => break,
+                        x => h.push(char::from(x)),
+                    }
+                }
+                let c = char::from_u32(u32::from_str_radix(&h, 16).ok()?)?;
+                b.extend_from_slice(c.to_string().as_bytes());
+            }
+            c => b.push(c),
+        }
+    }
+    String::from_utf8(b).ok()
+}
+
 /// `try r with Not_found -> raise (Type_error (msg, x))`
 pub fn catch_nf<T>(r: JResult<T>, msg: &str, x: &Json) -> JResult<T> {
     match r {

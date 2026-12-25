@@ -74,7 +74,11 @@ rm -rf "$OUT/scen" "$OUT/direct"; mkdir -p "$OUT/direct"
 python3 "$A/gen.py" "$OUT/corpus" "$OUT/scen" "$NFUZZ"
 for f in "$OUT"/scen/*.req; do
   n=$(basename "$f" .req)
-  timeout 600 python3 "$A/diff.py" "$OEXE" "$R/KaSimAgent" "$f" "$OUT/direct/$n" > "$OUT/direct/$n.log" 2>&1
+  # 1800 s: since UB-25 (plot range) the sessions with a bad plot request go
+  # on; the OCaml agent needs ~15 min for some of them (e.g. fuzz099); a
+  # timeout is reported, not dropped
+  timeout 1800 python3 "$A/diff.py" "$OEXE" "$R/KaSimAgent" "$f" "$OUT/direct/$n" > "$OUT/direct/$n.log" 2>&1
+  [ $? = 124 ] && echo "TIMEOUT $f (1800 s)" >> "$OUT/direct/$n.log"
   tail -1 "$OUT/direct/$n.log"
 done > "$OUT/direct.txt"
 echo "direct: $(grep -c '^OK' "$OUT/direct.txt") OK / $(wc -l < "$OUT/direct.txt")"

@@ -1088,9 +1088,39 @@ fn link_of_yojson(j: &Json) -> Option<Link> {
                 ("site", "node") => (&b.1, &a.1),
                 _ => return None,
             };
-            Some(Link::Link(nonneg(n)?, nonneg(s)?))
+            Some(Link::Link(link_index(n)?, link_index(s)?))
         }
         _ => None,
+    }
+}
+
+/// The node or site of a link: OCaml takes any `Int`; a negative one is
+/// kept as `usize::MAX`, which the consistency check rejects (UB-31)
+fn link_index(j: &Json) -> Option<usize> {
+    match j {
+        Json::Int(i) => Some(usize::try_from(*i).unwrap_or(usize::MAX)),
+        _ => None,
+    }
+}
+
+/// UB-31: every node of `nodes` has a type (is in some `nodes_by_type`
+/// list) and every link targets a node of `nodes` and one of its sites;
+/// else `Type_error ("Invalid pattern", x)` (upstream: an untyped node hit
+/// `assert (i >= 0)` in `raw_find_ty`, a bad link target other crashes)
+fn check_cc_consistency(nodes_by_type: &[Vec<usize>], nodes: &Map<usize, NodeSites>, x: &Json) -> JResult<()> {
+    let mut ok = true;
+    nodes.iter(&mut |i, sites| {
+        ok = ok && nodes_by_type.iter().any(|l| l.contains(i));
+        for (l, _) in sites.iter() {
+            if let Link::Link(n, s) = l {
+                ok = ok && nodes.find_option(n).is_some_and(|t| *s < t.len());
+            }
+        }
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(type_error("Invalid pattern", x))
     }
 }
 
@@ -1136,15 +1166,18 @@ pub fn cc_of_yojson(sig_decl: &Signatures, j: &Json) -> JResult<Cc> {
                 match x {
                     Json::Null => {}
                     Json::Int(ty) => {
+                        // UB-32: an out-of-range type is a `Wrong node type`
+                        // (upstream: `Invalid_argument "index out of bounds"`)
                         let slot = usize::try_from(*ty)
                             .ok()
                             .and_then(|t| nodes_by_type.get_mut(t))
-                            .ok_or_else(|| "Invalid_argument(\"index out of bounds\")".to_string())?;
+                            .ok_or_else(|| type_error("Wrong node type", x))?;
                         slot.insert(0, i);
                     }
                     x => return Err(type_error("Wrong node type", x)),
                 }
             }
+            check_cc_consistency(&nodes_by_type, &nodes, j)?;
             let recogn_nav = raw_to_navigation(false, &nodes_by_type, &nodes).map_err(|e| e.to_string())?;
             Ok(Cc { nodes_by_type, nodes, recogn_nav })
         }

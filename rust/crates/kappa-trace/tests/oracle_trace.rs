@@ -23,7 +23,11 @@
 //! when its `PATCHES` lists UB-14 (the unary-rate radius read with the file
 //! names, dev/oracle/known_diffs/UB-14.patch), else the unpatched one; then
 //! the models and traces with a radius rule, which the unpatched OCaml
-//! cannot read, are skipped and counted ("UB-14 skipped").
+//! cannot read, are skipped and counted ("UB-14 skipped"). Likewise, when
+//! the oracle lacks UB-32 (dev/oracle/known_diffs/UB-32.patch: garbled
+//! environments give a `Type_error`, UB-31/UB-32), the malformed traces on
+//! which OCaml raises another exception and Rust a `Type_error` are skipped
+//! and counted ("UB-31/32 skipped").
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -50,6 +54,17 @@ fn ub14_patched() -> bool {
 /// and the file has a unary-rate radius.
 fn ub14_skip(ocaml: &Value, file: &Path) -> bool {
     !ub14_patched() && ocaml.get("exn").is_some() && std::fs::read(file).is_ok_and(|b| has_unary_radius(&b))
+}
+
+/// Without the UB-31/UB-32 fix in the oracle: OCaml raises one of the
+/// exceptions the fixed `Model.of_yojson` turns into a `Type_error`, and
+/// Rust a `Type_error`.
+fn ub32_skip(ocaml: &Value, rust: &Value) -> bool {
+    let kinds = ["Assert_failure", "Invalid_argument", "Failure", "Kappa_data_structures.ExceptionDefn.Malformed_Decl"];
+    patched_oracle_path("oracle_trace", "UB-32").is_none()
+        && ocaml.get("type_error").is_none()
+        && ocaml.get("exn").and_then(|e| e.as_str()).is_some_and(|e| kinds.iter().any(|k| e.starts_with(k)))
+        && rust.get("type_error").is_some()
 }
 
 fn spawn() -> Option<Oracle> {
@@ -511,7 +526,7 @@ fn malformed_traces() {
     } else {
         models.truncate(4);
     }
-    let (mut same, mut errors, mut failures) = (0, 0, Vec::new());
+    let (mut same, mut errors, mut failures, mut skipped) = (0, 0, Vec::new(), 0);
     let mut cats = std::collections::BTreeMap::new();
     for (mi, ka) in models.iter().enumerate() {
         let Some(t) = ocaml_trace(ka, 7, 40, &tdir) else { continue };
@@ -525,6 +540,11 @@ fn malformed_traces() {
             let fs = f.to_string_lossy().to_string();
             let ocaml = o.call(&json!({"cmd": "trace", "file": fs, "full": false})).unwrap();
             let rust = rust_trace(&fs, false);
+            if ub32_skip(&ocaml, &rust) {
+                skipped += 1;
+                let _ = std::fs::remove_file(&f);
+                continue;
+            }
             if let Some(e) = ocaml.get("exn").and_then(|e| e.as_str()) {
                 errors += 1;
                 let cat = if ocaml.get("type_error").is_some() {
@@ -547,7 +567,7 @@ fn malformed_traces() {
             }
         }
     }
-    eprintln!("malformed_traces: {same} identical ({errors} errors), {} differ", failures.len());
+    eprintln!("malformed_traces: {same} identical ({errors} errors), {} differ, {skipped} UB-31/32 skipped", failures.len());
     for (c, n) in &cats {
         eprintln!("  {n:6}  {c}");
     }

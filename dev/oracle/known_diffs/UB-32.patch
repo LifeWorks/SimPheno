@@ -1,0 +1,47 @@
+--- a/core/term/model.ml
++++ b/core/term/model.ml
+@@ -397,7 +397,7 @@
+        in
+        let domain = Pattern.Env.of_yojson (List.assoc "update" l) in
+        {
+-         filenames = List.tl (Array.to_list filenames);
++         filenames = (match Array.to_list filenames with _ :: tl -> tl | [] -> raise (Yojson.Basic.Util.Type_error ("Empty filenames", x))) (* UB-32 *);
+          domain = Pattern.Env.of_yojson (List.assoc "update" l);
+          counters_info =
+            (try
+@@ -465,7 +465,7 @@
+          contact_map = Contact_map.of_yojson (List.assoc "contact_map" l);
+        }
+      with Not_found ->
+-       raise (Yojson.Basic.Util.Type_error ("Not a correct environment", x)))
++       raise (Yojson.Basic.Util.Type_error ("Not a correct environment", x)) | Failure msg | Invalid_argument msg | ExceptionDefn.Malformed_Decl (msg, _) (* UB-32 *) -> raise (Yojson.Basic.Util.Type_error ("Not a correct environment: " ^ msg, x)))
+   | x -> raise (Yojson.Basic.Util.Type_error ("Not a correct environment", x))
+ 
+ let unary_patterns env =
+--- a/core/term/pattern.ml
++++ b/core/term/pattern.ml
+@@ -889,9 +889,9 @@
+                [] s) );
+       ]
+ 
+-let of_yojson sig_decl = function
++let of_yojson sig_decl = let check_cc_consistency nodes_by_type nodes x = (* UB-31: every node typed, every link to a node and one of its sites *) Mods.IntMap.iter (fun i sites -> if not (Array.exists (List.mem i) nodes_by_type) || Array.exists (function | Link (n, s), _ -> (match Mods.IntMap.find_option n nodes with Some a -> s < 0 || s >= Array.length a | None -> true) | (UnSpec | Free), _ -> false) sites then raise (Yojson.Basic.Util.Type_error ("Invalid pattern", x))) nodes in function
+   | `Assoc [ ("sorts", `List s); ("nodes", `List n) ]
+-  | `Assoc [ ("nodes", `List n); ("sorts", `List s) ] ->
++  | `Assoc [ ("nodes", `List n); ("sorts", `List s) ] as x ->
+     let _, nodes =
+       List.fold_left
+         (fun (i, acc) -> function
+@@ -939,10 +939,10 @@
+       List.iteri
+         (fun i -> function
+           | `Null -> ()
+-          | `Int ty -> nodes_by_type.(ty) <- i :: nodes_by_type.(ty)
++          | `Int ty when ty >= 0 && ty < Array.length nodes_by_type (* UB-32 *) -> nodes_by_type.(ty) <- i :: nodes_by_type.(ty)
+           | x -> raise (Yojson.Basic.Util.Type_error ("Wrong node type", x)))
+         s
+-    in
++    in let () = check_cc_consistency nodes_by_type nodes x in
+     {
+       nodes_by_type;
+       nodes;

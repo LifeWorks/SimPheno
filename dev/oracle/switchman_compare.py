@@ -346,7 +346,10 @@ def scripted_sessions(args, files):
     # UB-144 through the switchman: KaMoHa dies, the request is never answered
     S['kamoha-dies'] = [q('FileCreate', 0, 'a.ka', a), q('FileCreate', -1, 'b.ka', a), q('FileCatalog')]
     q = Ids()
-    # UB-25: a plot offset past the end kills KaSimAgent
+    # UB-25: a plot offset past the end killed KaSimAgent (the session ended
+    # in SAME(timeout)); with the fix (patched oracle) the plot is empty and
+    # the session goes on (plain SAME): this scenario no longer exercises a
+    # dead KaSimAgent behind the switchman
     S['kasim-dies'] = [q('FileCreate', 0, 'a.ka', a), q('ProjectParse', 'compatible_patterns', []),
                        q('SimulationStart', {'plot_period': 1, 'pause_condition': '[T]>3', 'seed': 4,
                                              'store_trace': False}),
