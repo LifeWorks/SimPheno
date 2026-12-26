@@ -1080,7 +1080,7 @@ not a gate, left in the working directory were removed: `KaDE
 n_phos_sites_10.ka -syntax 3 -d DIR` writes `./output/profiling.html`
 whatever `-d` says, and the OCaml KaDE does the same, job 374659).
 
-## 9. Phase 14: kappy wheels (14, uncommitted)
+## 9. Phase 14: kappy wheels (14, 61f08fd19)
 
 **The wheel test.** `dev/kappy/test-wheel.sh WHEEL VENV [DATA]` creates a
 virtual environment, installs the wheel and pytest into it, and from a
@@ -1152,7 +1152,7 @@ into a separate `RUSTUP_HOME`) is clippy-clean on Linux with the moved
 test module (job 374788). Workflows: PyYAML, actionlint 1.7.7 and
 shellcheck 0.10.0 clean, also on `dev/kappy/*.sh` (job 374792).
 
-**Phase 14 gates** (14, uncommitted) (scripts in `runs/11/p14`, copies of
+**Phase 14 gates** (14, 61f08fd19) (scripts in `runs/11/p14`, copies of
 `runs/11/p13`'s; the whole set, `rust/` changed): build and clippy (0
 warnings, 124 test executables, job 374732); live: `testsA` 123
 binaries, 325 passed, 0 failed, `fuzz_regressions` 20/20 under load

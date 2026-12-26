@@ -1957,7 +1957,7 @@ binaries:
 - `tests/kappy` runs against the bundled Rust agents (it already passes
   with them through the gates).
 
-Status (14, uncommitted): `pyproject.toml` (hatchling backend + build
+Status (14, 61f08fd19): `pyproject.toml` (hatchling backend + build
 hook `hatch_build.py`) replaces `setup.py`, `MANIFEST.in` and
 `kappy/dummy.c` (also removed: `dev/build_wheel.sh` and `dev/Dockerfile`,
 the OCaml manylinux build). Binary-in-wheel layout, not maturin: cargo

@@ -24,7 +24,7 @@ the oracle into golden files and removed every OCaml tool from the build;
 Phase 13 (13, a2cbf9958) adds `cargo install`, the `dist` profile,
 builds without git, the `KAPPA_ORACLE=none` test mode, Linux aarch64,
 macOS and Windows support, and the CI and release workflows; Phase 14
-(14, uncommitted) packages kappy as wheels that bundle the Rust agents
+(14, 61f08fd19) packages kappy as wheels that bundle the Rust agents
 (see "kappy").
 
 The plan, the test strategy and the full progress log are in
@@ -247,7 +247,7 @@ Status (13, a2cbf9958).
   (`.zip` on Windows) with a `.sha256` file; and creates a GitHub release
   named after the tag with the archives, their checksums and
   `SHA256SUMS`.
-- `.github/workflows/kappy.yml` (14, uncommitted) runs on pushes and pull
+- `.github/workflows/kappy.yml` (14, 61f08fd19) runs on pushes and pull
   requests that touch kappy (`kappy/`, `tests/kappy/`, `pyproject.toml`,
   `hatch_build.py`, `dev/kappy/`, the workflow): it builds a platform
   wheel with `dev/kappy/build-wheel.sh` (the `dist` profile without its
@@ -260,7 +260,7 @@ Status (13, a2cbf9958).
   a `manylinux2014` wheel), tests it where the runner can run it (not
   x86_64 macOS on the arm64 runner), builds the pure wheel, and attaches
   the wheels to the GitHub release. Nothing is uploaded to PyPI.
-- **Toolchain pin** (14, uncommitted). The three workflows install Rust
+- **Toolchain pin** (14, 61f08fd19). The three workflows install Rust
   1.100.0 (`RUST_TOOLCHAIN` in each workflow's `env`), the compiler and
   clippy of the PBS gates, not `stable`: the first CI run of `rust.yml`
   took a newer stable whose clippy has a lint that 1.100.0 does not
@@ -414,7 +414,7 @@ current state of every bug is in UPSTREAM_BUGS.md.
 
 ## kappy
 
-Status (14, uncommitted). The Python client `kappy` (`kappy/` at the top
+Status (14, 61f08fd19). The Python client `kappy` (`kappy/` at the top
 of the repository; `KappaStd` in `kappy/kappa_std.py`) starts
 `KappaSwitchman`, which starts `KaMoHa`, `KaSimAgent` and `KaSaAgent`
 from the directory of its own executable (`/proc/self/exe` on Linux;
