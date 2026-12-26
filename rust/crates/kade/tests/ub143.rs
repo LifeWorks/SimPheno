@@ -53,7 +53,11 @@ fn ub143_unary_embeddings_of_one_species() {
 /// patched OCaml KaDE either; the unpatched OCaml crashed at once).
 #[test]
 fn ub143_kafuzz_case5020() {
-    let model = include_str!("../../../../dev/oracle/kade_models/ub143_case5020.ka");
+    // a copy of dev/oracle/kade_models/ub143_case5020.ka (Phase 12: rust/
+    // reads nothing outside it at build time); not named .ka, so that the
+    // repository-wide model corpora (whose golden records are keyed on
+    // their file lists) do not take it in
+    let model = include_str!("data/ub143_case5020.ka.txt");
     let (d, ode) = run(
         "ub143-case5020",
         model,

@@ -825,3 +825,130 @@ for Phase 12; checked on the tree of 11b):
 - Live-mode inputs outside the repository are frozen only in the golden
   set: the traces of `runs/7/blackboard/traces` (`oracle_blackboard`,
   `oracle_heuristics`).
+
+## 7. Phase 12: no OCaml tool to build, no Python in `cargo test` (12, uncommitted)
+
+**Parser tables without ocamlyacc.** `rust/crates/kappa-yacc` is a Rust
+port of ocamlyacc's table construction (OCaml 4.14.2, Berkeley Yacc):
+the reader (`reader.c`, `symtab.c`: symbol numbering, entry points
+`%entry%`, token values, precedence), the LR(0) states (`lr0.c`,
+`closure.c`, `warshall.c`), the LALR(1) lookaheads (`lalr.c`,
+DeRemer–Pennello), the actions with precedence/associativity conflict
+resolution and the default reductions (`mkpar.c`), and the table part of
+`output.c` (default gotos, vector order, row sharing, first-fit packing).
+It follows the C code step by step and keeps every order the C code
+depends on. Decision: byte identity, not the semantic-equivalence
+fallback: the regenerated `tables3.rs`, `tables4.rs`, `tokens3.rs`,
+`tokens4.rs` are identical to the ocamlyacc-made ones but for their first
+line (the `@generated` header now names `kappa-yacc` and the grammar
+file). The grammars are copies in `rust/crates/kappa-grammar/grammar/`
+(`kappaParser.mly`, `kparser4.mly`); `cargo run -p kappa-yacc` rewrites
+the modules, `-- --check` reports stale ones, `-- --tables FILE.mly`
+prints a module for any grammar, `-- --dump FILE.mly` the actions per
+state. The test `kappa-yacc/tests/regen.rs` regenerates the four modules
+and compares them byte for byte, and checks that the grammars have no
+conflict (ocamlyacc 4.14.2 reports none). `dev/rust-gen/gen_tables.py`,
+`gen_tokens.py`, `mly_tokens.py` are marked legacy.
+
+Beyond the two grammars, `runs/11/p12/yaccfuzz/fuzz.py` compares
+`kappa-yacc --tables` with ocamlyacc (tables extracted by `gen_tables.py`,
+conflict report on stderr) on mutants of both grammars: precedence lines
+dropped or changed, alternatives dropped, duplicated (reduce/reduce
+conflicts) or shuffled, `%prec` added, rule blocks moved, 1–4 mutations
+each.
+
+**Other files read from outside `rust/` at build time**, now copies under
+`rust/`: the two JavaScript files `kasim` embeds
+(`kasim/assets/js_lib/`, from `gui/js_lib/`, provenance and sha256 in
+`kasim/assets/README.md`), and the two models two tests include
+(`kade/tests/data/ub143_case5020.ka.txt`, `kasa/tests/data/ub128.ka.txt`,
+from `dev/oracle/`; not named `.ka`: the tests and harnesses that walk the
+repository for `.ka` files would take them in, and their golden records
+are keyed on the corpus). The build scripts of `kasim`, `kastor` and
+`kappa-params` still run `git describe` in the repository (version
+string, DV-2; no git: "unkown", no failure).
+
+**The KaSa "thread-local leak" of 11b** was the test's configuration,
+not KaSa state: `oracle_influence`'s `n_nodes` counted the rules and
+variables with whatever `Config` the previous `rust_influence` had set,
+in particular `syntax_version` (protein2x5.ka is parsed as syntax 3; with
+KaSa's syntax-3 link semantics it has 23 rules, with V4's 22: in V4,
+`-> A()` creates an agent whose sites are all missing). `n_nodes` now
+resets the configuration first (`config::reset()`, the default V4 count:
+the requests recorded in the golden set are unchanged), instead of
+running in a fresh thread. New tests: `oracle_influence`
+`n_nodes_does_not_depend_on_earlier_models` (fresh thread vs after a full
+influence run of dimer.ka; and the syntax-3 count, 23), and
+`kasa/tests/agent_thread_state.rs`: the `KaSaAgent` session (INIT, the
+contact maps, influence maps, nodes, dead rules/agents, constraints,
+polymers, non weakly reversible transitions) on six models (dimer,
+protein2x5, abc, poly, abc-by-tok, a counter model), each in a fresh
+thread, then all in one thread with one agent (as `KaSaAgent`), with a
+new agent per model, and in reverse order: every answer is the same.
+`KaSaAgent` and `KaMoHa` (which does not run KaSa) set no option between
+models, so the configuration cannot leak there; no user-visible output
+changed.
+
+**Python in the Rust tests.** Ported to Rust (`oracle_client::harness`):
+`kasa_models.py` (the model sets of `oracle_frontend` and
+`oracle_influence`), `dv4_ladder.py` (the `ub140` tests of `kade` and
+`kasa`), and, for golden replay, the parts of the scripts the two
+remaining tests ran: `integration_tier_a` replays the 11a harness
+`integration` in Rust (`integration_compare.sh`'s replay mode: README
+runs with the Rust tools, statuses, raw / filtered / masked file
+comparison, the `.ref` check; no registry rule exists for that gate), and
+`oracle_reachability` replays `l2_oracle_reachability` in Rust
+(`kasa_reachability_oracle.sh` with `SOURCES=integration` and
+`kasa_compare.py`'s integration cases: the symlinked work trees, the same
+record keys, argv substitutions and undo (`ocaml_argv_subst`, UB-141),
+the mask, and the registry's `accept` rules whose conditions are literal
+patterns (the DV-3/DV-4 stack-overflow rules; any other rule would be
+reported and not applied: none is). Also `shlex.split` and
+`os.path.normpath` as those scripts use them. In live and record mode the
+two tests still run the scripts (they need the OCaml oracle anyway).
+`oracle_client::harness`'s outputs were compared with the scripts'
+(`oracle-client/tests/harness_dump.rs`, ignored by default).
+
+**What still needs Python after Phase 12** (updating the 11b list
+above): `cargo build` needs neither OCaml nor Python, and reads nothing
+outside `rust/` but `git describe`. `cargo test --workspace` with
+`KAPPA_GOLDEN=SET` runs no Python and no OCaml (checked with the Python
+executables bind-mounted over by a failing stub, `runs/11/p12/hide12.sh`).
+Python stays where the work is driving the OCaml oracle or managing the
+set, which ends with OCaml (Phase 16): the live and record modes of
+`integration_tier_a` (`integration_compare.sh`) and `oracle_reachability`
+(`kasa_reachability_oracle.sh`, `kasa_compare.py`; also its replay of
+sources other than the default `integration`, `KASA_REACH_SOURCES`),
+`golden.py pack` after recording, every 11a CLI harness (`dev/oracle/*.py`,
+`*.sh`; they compare with OCaml, live or recorded), the grammar fuzz
+against ocamlyacc (`runs/11/p12/yaccfuzz`), and the legacy
+`dev/rust-gen/*.py`.
+
+**A replay race fixed on the way** (12, uncommitted): in one golden
+replay `oracle_cflow` `stages_match` failed once with "no record" for a
+trace whose hash matched no recording. `golden::ocaml_file` rewrote the
+recorded OCaml trace (`std::fs::write`: truncate, then write) each time a
+test thread asked for it, while another thread of the same binary could
+be hashing that file for its oracle request. It now leaves a file with
+the recorded content alone and otherwise writes a temporary file and
+renames it.
+
+**Phase 12 gates** (12, uncommitted; scripts in `runs/11/p12`, copies of
+`runs/11/p11b`'s plus `hide12.sh`, `gpair.sh`, `gcargo.sh`):
+build and clippy (0 warnings); live: `testsA` 123 binaries, 325 passed,
+0 failed, `fuzz_regressions` 20/20 under load; `testsB`
+(`oracle_influence`, without the fresh-thread workaround) 2 passed;
+`rest1`, `rest2` with the counts of 11b (integration 159 and 264, kasa
+cli 140, kade compare OK, kasa agent 2010 SAME, lockstep 57, kamoha
+3841 + 3 UB-151, agents cli 80/82 + 2 UB-152 (the racy KappaSwitchman
+case is classified known on one or two runs), agent stack, switchman
+1499). Golden replay, OCaml and Python hidden (`hide12.sh`), patched:
+123 + 1 binaries, 325 + 2 passed, 0 failed, the live counts; with
+`cargo` itself (`gcargo.sh`): a from-scratch `cargo build --workspace` in
+a fresh target directory and `cargo test --workspace`, 327 passed, 0
+failed, 2 ignored. Unpatched replay (expected to fail where the Rust
+fixes upstream bugs): the same 19 binaries and 40 failed tests as 11b's
+Python-assisted replay, the same per-set DIFF counts of
+`oracle_reachability` (e.g. set 21: 72 SAME, 85 DIFF) and the same
+`integration_tier_a` FAIL and DIFF lines. The 11a harnesses replayed
+under `hide.sh` (`g11a-*`) give the 11b counts.

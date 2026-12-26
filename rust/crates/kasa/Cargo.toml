@@ -45,5 +45,9 @@ kappa-sim = { path = "../kappa-sim" }
 kasim = { path = "../kasim" }
 ocaml-compat = { path = "../ocaml-compat" }
 
+[dev-dependencies]
+oracle-client = { path = "../oracle-client" }
+serde_json = "1"
+
 [lints]
 workspace = true

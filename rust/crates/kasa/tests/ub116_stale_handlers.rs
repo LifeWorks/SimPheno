@@ -12,8 +12,10 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-/// the kafuzz 9401291 model (dev/oracle/kasa_cli_models/ub128.ka, syntax 3)
-const UB128: &str = include_str!("../../../../dev/oracle/kasa_cli_models/ub128.ka");
+/// the kafuzz 9401291 model (syntax 3; tests/data/ub128.ka.txt is a copy of
+/// dev/oracle/kasa_cli_models/ub128.ka, not named .ka so that the
+/// repository-wide model corpora do not take it in)
+const UB128: &str = include_str!("data/ub128.ka.txt");
 
 /// (name, syntax, model): models whose analysis resumed a stale handler
 /// before the fixes

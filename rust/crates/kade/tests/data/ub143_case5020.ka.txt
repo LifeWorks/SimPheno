@@ -1,0 +1,15 @@
+%agent: A(y{p s2 off}[l.A y.A], l[r.A y.A], r[l.A r.A])
+%var: 'v0' 10
+%var: 'v1' 0.426
+'r0' A(), A(y{off}[.], l[.], r[1])-, A(y{off}[_], r[1/.]) @ 2.36
+'r1' A(y{off}[./101], l[_/.]), A(y[#], l[.], r[.]), A()+, A(y{s2}[101], l[.], r[.])+ @ 0.0111614
+'r2' A(y{p/p}[./103], l[1], r[./102]), A(y{off}[1], l[./103], r[./102]) @ 0
+'poly' A(r[./1]), A(l[./1]) @ 0.455 {0.308}
+'depoly' A(r[1/.]), A(l[1/.]) @ 0.00390755
+%obs: 'o0' |A(), A()|
+%obs: 'o1' |A(y{s2}[1], l[1])|
+%init: 452 A(y{off}[.], l[101]), A(y{s2}[101], l[.], r[.])
+%init: 47 A(y{off}[.], l[101], r[101])
+%mod: [true] do ($SPECIES_OF A(l[1], r[.]), A(y{off}[_], r[1]) [false] > "out_1.txt")
+%mod: [E-] > 200 do $STOP;
+%mod: [E] > 5000 do $STOP;

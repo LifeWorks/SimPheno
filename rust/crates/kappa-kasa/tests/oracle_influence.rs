@@ -85,17 +85,11 @@ fn model_sets() -> Vec<(String, Vec<String>)> {
     };
     match std::env::var("KAPPA_KASA_MODELS") {
         Ok(f) => parse(&std::fs::read_to_string(f).unwrap()),
+        // dev/oracle/kasa_models.py integration + examples (in Rust: no
+        // Python, Phase 12)
         Err(_) => {
-            let mut v = Vec::new();
-            for what in ["integration", "examples"] {
-                let o = std::process::Command::new("python3")
-                    .arg("-I")
-                    .arg(repo().join("dev/oracle/kasa_models.py"))
-                    .arg(what)
-                    .output()
-                    .unwrap();
-                v.extend(parse(&String::from_utf8_lossy(&o.stdout)));
-            }
+            let mut v = oracle_client::harness::kasa_models_integration(&repo());
+            v.extend(oracle_client::harness::kasa_models_examples(&repo()));
             v
         }
     }
@@ -463,6 +457,64 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> String {
     }
 }
 
+/// Phase 12: `n_nodes` (the local requests) does not depend on the model
+/// sets analysed before in the same thread
+#[test]
+fn n_nodes_does_not_depend_on_earlier_models() {
+    let wd = std::env::temp_dir().join("kappa-kasa-tests");
+    std::fs::create_dir_all(wd.join("output")).unwrap();
+    std::env::set_current_dir(&wd).unwrap();
+    let file = |f: &str| vec![repo().join(f).to_str().unwrap().to_string()];
+    let protein = file("tests/integration/CMSB_paper/protein2x5.ka");
+    let dimer = file("tests/integration/CMSB_paper/dimer.ka");
+    let in_thread = |f: &(dyn Fn() -> (i64, i64) + Sync)| {
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(s, f)
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+    };
+    let (fresh, _) = in_thread(&|| (n_nodes("3", &protein), 0));
+    let (after, syntax3) = in_thread(&|| {
+        let local = local_requests(n_nodes("3", &dimer));
+        let dir = out_dir("thread_state");
+        let _ = rust_influence(
+            &Req {
+                files: &dimer,
+                syntax: "3",
+                trace: true,
+                im_format: "DOT",
+                full_def: true,
+                local: &local,
+                selected: &[true; 8],
+            },
+            &dir,
+        );
+        let after = n_nodes("3", &protein);
+        // what the count was before the reset: the configuration of the
+        // last influence request (syntax 3)
+        let _ = rust_influence(
+            &Req {
+                files: &dimer,
+                syntax: "3",
+                trace: false,
+                im_format: "DOT",
+                full_def: false,
+                local: &local,
+                selected: &[true; 8],
+            },
+            &dir,
+        );
+        (after, n_nodes_current_config("3", &protein))
+    });
+    eprintln!("protein2x5.ka: {fresh} nodes fresh, {after} after dimer.ka, {syntax3} with the syntax-3 configuration");
+    assert_eq!(fresh, after);
+    assert_eq!((fresh, syntax3), (22, 23));
+}
+
 /// (trace, im_format, full_def)
 const VARIANTS: [(bool, &str, bool); 5] = [
     (false, "DOT", false),
@@ -488,8 +540,20 @@ fn influence_vs_oracle_kasa_influence() {
 }
 
 /// the number of rules + variables of a model set (Rust frontend), for the
-/// local requests
+/// local requests. Counted with the default configuration (syntax V4 for
+/// KaSa's link semantics, whatever the parse syntax), as when it ran in a
+/// fresh thread (11b): the requests recorded in the golden set stay valid.
+/// It used to run with the configuration the previous `rust_influence`
+/// left (its `syntax_version`: protein2x5.ka, parsed as syntax 3, has 23
+/// rules with KaSa's syntax-3 links, 22 with V4's, where `-> A()` creates
+/// an agent whose sites are all missing): the "thread-local leak" of 11b
+/// was this test's configuration, not the frontend (Phase 12).
 fn n_nodes(syntax: &str, files: &[String]) -> i64 {
+    config::reset();
+    n_nodes_current_config(syntax, files)
+}
+
+fn n_nodes_current_config(syntax: &str, files: &[String]) -> i64 {
     let c = match parse_files_logged(
         syntax_of(syntax),
         files,
@@ -561,19 +625,7 @@ fn run_all() {
             skipped += 1;
             continue;
         };
-        // n_nodes in a thread of its own: the count of a model set depends
-        // on the thread-local state an earlier model set left (one more
-        // node after any earlier set, e.g. protein2x5.ka: 22 alone, 23 after
-        // dimer.ka), and a request must not depend on which sets ran before
-        // it (golden records of a sharded recording serve the full run)
-        let nodes = std::thread::scope(|s| {
-            std::thread::Builder::new()
-                .stack_size(1 << 30)
-                .spawn_scoped(s, || n_nodes(&syntax, &files))
-                .unwrap()
-                .join()
-                .unwrap()
-        });
+        let nodes = n_nodes(&syntax, &files);
         let local = local_requests(nodes);
         let local_json: Vec<Value> = local
             .iter()

@@ -710,9 +710,10 @@ pub fn write_din(rules: &[String], d: &DinData, end: f64) -> String {
     ob
 }
 
-// raw bytes (OCaml includes the files as strings; they hold UTF-8)
-const COMMON_JS: &[u8] = include_bytes!("../../../../gui/js_lib/viz/common.js");
-const FLUX_JS: &[u8] = include_bytes!("../../../../gui/js_lib/flux.js");
+// raw bytes (OCaml includes the files as strings; they hold UTF-8);
+// copies of gui/js_lib/ in assets/ (assets/README.md)
+const COMMON_JS: &[u8] = include_bytes!("../assets/js_lib/viz/common.js");
+const FLUX_JS: &[u8] = include_bytes!("../assets/js_lib/flux.js");
 
 /// `Pp_html.graph_page` + `Data.print_html_din`
 pub fn print_html_din(f: &mut Formatter, rules: &[String], d: &DinData, end: f64) {

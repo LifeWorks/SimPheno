@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""LEGACY (Phase 12): replaced by rust/crates/kappa-yacc (cargo run -p kappa-yacc),
+which makes the same modules from rust/crates/kappa-grammar/grammar/*.mly
+without ocamlyacc. Kept until OCaml is removed (Phase 16).
+"""
 """Generate a Rust token enum from an ocamlyacc grammar's %token lines.
 
 The enum's const_index()/block_tag() are OCaml's constructor numbering, which

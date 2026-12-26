@@ -29,5 +29,8 @@ kappa-odes = { path = "../kappa-odes" }
 kasim = { path = "../kasim" }
 kasa = { path = "../kasa" }
 
+[dev-dependencies]
+oracle-client = { path = "../oracle-client" }
+
 [lints]
 workspace = true

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 pub mod golden;
+pub mod harness;
 
 /// A running oracle, or (golden replay, `KAPPA_GOLDEN`) its recorded
 /// answers ([`golden`]): the same requests get the same answers, and no

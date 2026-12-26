@@ -1901,6 +1901,24 @@ or checked against the OCaml grammar files. Make them self-contained:
 - Exit: `cargo build` needs no OCaml tool; grammar gates green in golden
   mode.
 
+Status (12, uncommitted): inventory: the only generated Rust code was
+`kappa-grammar`'s `tables3.rs`, `tables4.rs`, `tokens3.rs`, `tokens4.rs`
+(ocamlyacc tables extracted by `dev/rust-gen/*.py`); the lexers and the
+KaSa/KaDE/agent front ends are hand-written. New crate `kappa-yacc`, a
+Rust port of ocamlyacc 4.14.2's table construction, regenerates the four
+modules byte for byte (but for the header line) from copies of the
+grammars in `rust/crates/kappa-grammar/grammar/`; regen test
+`kappa-yacc/tests/regen.rs`; on 4002 mutated grammars it makes the same
+tables and conflict reports as ocamlyacc (`runs/11/p12/yaccfuzz`). The
+Python generators are marked legacy. Every other file read from outside
+`rust/` at build or test-compile time (two GUI JavaScript files, two test
+models) is copied in with a provenance note. Also: the 11b "KaSa
+thread-local leak" was `oracle_influence`'s own configuration state (no
+KaSa or agent bug; new thread-state tests), and `cargo test` in golden
+mode runs no Python (the helpers ported to `oracle_client::harness`; the
+replays of `integration_tier_a` and `oracle_reachability` in Rust).
+TESTING.md §7.
+
 ### Phase 13: cargo build and release
 - One workspace build producing every binary (KaSim, KaSa, KaDE,
   KaStor, KaMoHa, KappaSwitchman, the agents), `cargo install` support,

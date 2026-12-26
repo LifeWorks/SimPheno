@@ -74,17 +74,11 @@ fn model_sets() -> Vec<(String, Vec<String>)> {
     };
     match std::env::var("KAPPA_KASA_MODELS") {
         Ok(f) => parse(&std::fs::read_to_string(f).unwrap()),
+        // dev/oracle/kasa_models.py integration + examples (in Rust: no
+        // Python, Phase 12)
         Err(_) => {
-            let mut v = Vec::new();
-            for what in ["integration", "examples"] {
-                let o = std::process::Command::new("python3")
-                    .arg("-I")
-                    .arg(repo().join("dev/oracle/kasa_models.py"))
-                    .arg(what)
-                    .output()
-                    .unwrap();
-                v.extend(parse(&String::from_utf8_lossy(&o.stdout)));
-            }
+            let mut v = oracle_client::harness::kasa_models_integration(&repo());
+            v.extend(oracle_client::harness::kasa_models_examples(&repo()));
             v
         }
     }

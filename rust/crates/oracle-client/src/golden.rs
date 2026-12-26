@@ -1101,7 +1101,15 @@ pub fn ocaml_file(keyobj: &Value, out: &Path, live: impl FnOnce()) -> bool {
         if let Some(d) = out.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        std::fs::write(out, unb(&v)).unwrap_or_else(|e| fail(format!("{}: {e}", out.display())));
+        // threads of one test may ask for the same file while another reads
+        // (hashes) it: leave identical content alone, replace atomically
+        let bytes = unb(&v);
+        if std::fs::read(out).ok().as_deref() != Some(&bytes[..]) {
+            let tmp = out.with_extension(format!("golden-tmp-{}-{:?}", std::process::id(), std::thread::current().id()));
+            std::fs::write(&tmp, &bytes)
+                .and_then(|()| std::fs::rename(&tmp, out))
+                .unwrap_or_else(|e| fail(format!("{}: {e}", out.display())));
+        }
     }
     !v.is_null()
 }

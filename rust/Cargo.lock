@@ -258,6 +258,7 @@ dependencies = [
  "libc",
  "mimalloc",
  "ocaml-compat",
+ "oracle-client",
 ]
 
 [[package]]
@@ -501,6 +502,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kappa-yacc"
+version = "0.1.0"
+
+[[package]]
 name = "kasa"
 version = "0.1.0"
 dependencies = [
@@ -521,6 +526,8 @@ dependencies = [
  "libc",
  "mimalloc",
  "ocaml-compat",
+ "oracle-client",
+ "serde_json",
 ]
 
 [[package]]

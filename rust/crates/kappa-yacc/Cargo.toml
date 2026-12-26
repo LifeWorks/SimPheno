@@ -1,0 +1,13 @@
+[package]
+name = "kappa-yacc"
+description = "Rust port of ocamlyacc's table construction (LALR(1), conflict resolution, table packing): regenerates kappa-grammar's parser tables from the .mly files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kappa-yacc"
+path = "src/main.rs"
+
+[lints]
+workspace = true

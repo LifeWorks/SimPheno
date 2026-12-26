@@ -1,0 +1,11 @@
+%agent: E(s1~ph~p, c~off~s0~s1, a~on~u)
+'r0' E(s1~p,c~off,a~u),E(c~s0!a.E) -> E(s1~p,c~s0,a~on),E(c~s0!a.E) @ |E()| {1e12:3}
+%obs: 'o0' 0.796
+%obs: 'o1' 18
+%init: (0.753 - 11) E(s1~p,c~s0,a~on!103),E(s1~p!101,c~s0!103,a~u!102),E(s1~ph!101,c~off!102,a~on)
+%init: 339 E(s1~p,c~off,a~u),E(s1~p,c~s0,a~u)
+%init: 34 E(s1~ph,c~s1,a~on)
+%mod: ([T] < 0.5 || [E] < 100) do $ADD [max] (0.196) (2.05) E(c~s0,a~on!101),E(c~off!101,a~on) repeat [true]
+%def: "maxConsecutiveClash" "100"
+%mod: [E-] > 200 do $STOP
+%mod: [E] > 5000 do $STOP
