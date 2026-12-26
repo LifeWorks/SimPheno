@@ -826,7 +826,7 @@ for Phase 12; checked on the tree of 11b):
   set: the traces of `runs/7/blackboard/traces` (`oracle_blackboard`,
   `oracle_heuristics`).
 
-## 7. Phase 12: no OCaml tool to build, no Python in `cargo test` (12, uncommitted)
+## 7. Phase 12: no OCaml tool to build, no Python in `cargo test` (12, 92d2c0eca)
 
 **Parser tables without ocamlyacc.** `rust/crates/kappa-yacc` is a Rust
 port of ocamlyacc's table construction (OCaml 4.14.2, Berkeley Yacc):
@@ -924,7 +924,7 @@ sources other than the default `integration`, `KASA_REACH_SOURCES`),
 against ocamlyacc (`runs/11/p12/yaccfuzz`), and the legacy
 `dev/rust-gen/*.py`.
 
-**A replay race fixed on the way** (12, uncommitted): in one golden
+**A replay race fixed on the way** (12, 92d2c0eca): in one golden
 replay `oracle_cflow` `stages_match` failed once with "no record" for a
 trace whose hash matched no recording. `golden::ocaml_file` rewrote the
 recorded OCaml trace (`std::fs::write`: truncate, then write) each time a

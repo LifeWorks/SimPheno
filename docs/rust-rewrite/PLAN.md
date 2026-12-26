@@ -1901,7 +1901,7 @@ or checked against the OCaml grammar files. Make them self-contained:
 - Exit: `cargo build` needs no OCaml tool; grammar gates green in golden
   mode.
 
-Status (12, uncommitted): inventory: the only generated Rust code was
+Status (12, 92d2c0eca): inventory: the only generated Rust code was
 `kappa-grammar`'s `tables3.rs`, `tables4.rs`, `tokens3.rs`, `tokens4.rs`
 (ocamlyacc tables extracted by `dev/rust-gen/*.py`); the lexers and the
 KaSa/KaDE/agent front ends are hand-written. New crate `kappa-yacc`, a
