@@ -384,7 +384,7 @@ impl AstCompiledData {
         let names: Vec<Rc<str>> = files_of(&result).iter().map(|s| Rc::from(s.as_str())).collect();
         Ok(AstCompiledData {
             agents_sig: Signatures::of_json(get("agents_sig")?)?,
-            contact_map: contact_map::of_yojson_fixed(get("contact_map")?)?,
+            contact_map: contact_map::of_yojson(get("contact_map")?)?,
             counters_info: counters_info::of_yojson(&names, get("counters_info")?)?,
             token_names: NamedDecls::of_json(get("token_names")?, |x| match x {
                 Json::Null => Ok(()),

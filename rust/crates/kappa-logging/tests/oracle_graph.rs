@@ -11,6 +11,12 @@
 //! against the patched `oracle_infra` of `$KNOWN_DIFFS_PATCHED_BIN`; with
 //! the unpatched oracle the Rust text is mapped back to OCaml's
 //! "Not a correct headkind" before the comparison.
+//!
+//! UB-40 (fixed): a DOT edge's line style is separated from its label by a
+//! space. Strict against an `oracle_infra` whose `PATCHES` lists UB-40;
+//! with another oracle a differing round is accepted (and counted) only if
+//! it becomes identical once the Rust output's `" style="` is mapped back
+//! to `"style="`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use kappa_ds::json::{esc_bytes, Json};
@@ -371,6 +377,8 @@ fn graph_vs_oracle() {
         return;
     }
     let (mut oracle, patched) = infra_oracle("UB-39");
+    let ub40 = oracle_client::patched_oracle_path("oracle_infra", "UB-40").is_some();
+    let mut known40 = 0;
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let n = env_usize("INFRA_ORACLE_OPS", 60);
     let mut total = 0;
@@ -393,7 +401,12 @@ fn graph_vs_oracle() {
                 } else {
                     serde_json::from_str(&rr.to_string().replace("Not a correct linestyle", "Not a correct headkind")).unwrap()
                 };
-                if o != rr {
+                let unfixed40 = |v: &Value| -> Value {
+                    serde_json::from_str(&v.to_string().replace("\\\" style=\\\"", "\\\"style=\\\"")).unwrap()
+                };
+                if o != rr && !ub40 && o == unfixed40(&rr) {
+                    known40 += 1; // UB-40 not in this oracle
+                } else if o != rr {
                     for (i, t) in texts.iter().enumerate() {
                         eprintln!("op {i}: {t}");
                     }
@@ -413,7 +426,9 @@ fn graph_vs_oracle() {
             }
         }
     }
-    eprintln!("graph_vs_oracle: {total} ops, {bytes} output bytes compared");
+    eprintln!(
+        "graph_vs_oracle: {total} ops, {bytes} output bytes compared (oracle with UB-40: {ub40}; {known40} rounds KNOWN(UB-40))"
+    );
 }
 
 fn a_len(o: &Value) -> usize {

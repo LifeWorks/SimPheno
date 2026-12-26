@@ -1,9 +1,9 @@
 //! Port of core/dataStructures/circular_buffers.ml.
 //!
-//! Capacity `max size 2 - 1` (one slot is always free). Faithfulness
-//! point: `clean` resets every slot to the default value but leaves
-//! `start`/`final` alone, so a cleaned buffer still iterates over the same
-//! number of (now default) elements.
+//! Capacity `max size 2 - 1` (one slot is always free). UB-35 (fixed):
+//! `clean` resets every slot to the default value *and* `start`/`final` to
+//! 0 (the state of a fresh buffer), so a cleaned buffer is empty (upstream
+//! left them alone and iterated over as many default values).
 
 /// `'a Circular_buffers.t`
 #[derive(Debug, Clone)]
@@ -52,10 +52,12 @@ impl<T: Clone> CircularBuffer<T> {
         }
     }
 
-    /// `clean t` (in place)
+    /// `clean t` (in place), with the UB-35 fix: the buffer is empty after
     pub fn clean(&mut self) {
         for c in self.content.iter_mut() {
             *c = self.default.clone();
         }
+        self.start = 0;
+        self.final_ = 0;
     }
 }

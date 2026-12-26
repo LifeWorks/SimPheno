@@ -17,7 +17,10 @@
 //! * OCaml `int list`s are `Vec`s in list order (head first).
 //! * `Env.of_yojson` rebuilds `nodes_by_type` by prepending ids in increasing
 //!   order (lists come out **descending**), recomputes `recogn_nav` from that
-//!   and leaves `counters_info` empty, as OCaml does.
+//!   and leaves `counters_info` empty, as OCaml does. UB-17 (fixed): when a
+//!   CC's per-type lists are not all descending, the writer adds a
+//!   `"nodes_by_type"` field and the reader restores them (hence the same
+//!   `recogn_nav`) from it; see [`cc_to_yojson`].
 //!
 //! Errors: OCaml exceptions are `KappaError`s; `assert false` is
 //! `KappaError::Exn("Assert_failure(pattern.ml:LINE)")`.
@@ -1033,8 +1036,30 @@ pub fn print_cc_as_id(f: &mut Formatter, sigs: &Signatures, ci: &CountersInfo, c
 // ---------------------------------------------------------------------------
 
 /// `to_yojson cc` (an id of `nodes_by_type` past the last node raises
-/// `Invalid_argument`, as in OCaml)
+/// `Invalid_argument`, as in OCaml). UB-17 (fixed): the reader rebuilds
+/// each type's node list in decreasing id order, from which it computes
+/// `recogn_nav`; when one of the CC's lists is in another order (built CCs
+/// get their allocation order), a third field `"nodes_by_type"` (one list
+/// of ids per agent type, in order) is written so that [`cc_of_yojson`]
+/// restores the CC exactly. Without it the JSON is unchanged.
 pub fn cc_to_yojson(cc: &Cc) -> KResult<Json> {
+    let j = cc_to_yojson_base(cc)?;
+    let descending = |l: &Vec<usize>| l.windows(2).all(|w| w[0] >= w[1]);
+    match j {
+        Json::Assoc(mut l) if l.len() == 2 && !cc.nodes_by_type.iter().all(descending) => {
+            let nbt = cc
+                .nodes_by_type
+                .iter()
+                .map(|t| Json::List(t.iter().map(|&i| Json::Int(i as i64)).collect()))
+                .collect();
+            l.push(("nodes_by_type".to_string(), Json::List(nbt)));
+            Ok(Json::Assoc(l))
+        }
+        j => Ok(j),
+    }
+}
+
+fn cc_to_yojson_base(cc: &Cc) -> KResult<Json> {
     let Some(&m) = cc.nodes.max_key() else { return Ok(Json::Null) };
     let s = m + 1;
     let mut sorts: Vec<Option<usize>> = vec![None; s];
@@ -1124,8 +1149,43 @@ fn check_cc_consistency(nodes_by_type: &[Vec<usize>], nodes: &Map<usize, NodeSit
     }
 }
 
-/// `of_yojson sig_decl j`
+/// `of_yojson sig_decl j`; with the UB-17 field `"nodes_by_type"` (third,
+/// after `"sorts"` and `"nodes"`, see [`cc_to_yojson`]) the CC is read from
+/// the first two fields and its per-type lists are replaced by the field's,
+/// which must hold the same ids per type (else `Invalid pattern`).
 pub fn cc_of_yojson(sig_decl: &Signatures, j: &Json) -> JResult<Cc> {
+    if let Json::Assoc(l) = j {
+        if let [(k1, s), (k2, n), (k3, Json::List(t))] = l.as_slice() {
+            if (k1.as_str(), k2.as_str(), k3.as_str()) == ("sorts", "nodes", "nodes_by_type") {
+                let cc = cc_of_yojson_base(
+                    sig_decl,
+                    &Json::assoc(vec![("sorts", s.clone()), ("nodes", n.clone())]),
+                )?;
+                let bad = || type_error("Invalid pattern", j);
+                let mut nbt = Vec::with_capacity(t.len());
+                for x in t {
+                    let Json::List(ids) = x else { return Err(bad()) };
+                    nbt.push(ids.iter().map(|i| nonneg(i).ok_or_else(bad)).collect::<JResult<Vec<usize>>>()?);
+                }
+                let sorted = |v: &Vec<usize>| {
+                    let mut v = v.clone();
+                    v.sort_unstable();
+                    v
+                };
+                if nbt.len() != cc.nodes_by_type.len()
+                    || nbt.iter().zip(&cc.nodes_by_type).any(|(a, b)| sorted(a) != sorted(b))
+                {
+                    return Err(bad());
+                }
+                let recogn_nav = raw_to_navigation(false, &nbt, &cc.nodes).map_err(|e| e.to_string())?;
+                return Ok(Cc { nodes_by_type: nbt, nodes: cc.nodes, recogn_nav });
+            }
+        }
+    }
+    cc_of_yojson_base(sig_decl, j)
+}
+
+fn cc_of_yojson_base(sig_decl: &Signatures, j: &Json) -> JResult<Cc> {
     match j {
         Json::Null => Ok(empty_cc(sig_decl)),
         Json::Assoc(l) if l.len() == 2 => {

@@ -32,8 +32,11 @@ Batch b5 (UB-41..UB-50, UB-51, UB-82, UB-101, UB-103, UB-111..UB-113,
 UB-115, UB-133, UB-134, UB-139, UB-153; toolset storages, KaSa latent
 bugs, mvbdu helpers, the counting engine (b5, 6aa0f8d19)): strict
 comparison against the patched OCaml ("Patched fixes of batch b5" below).
-Current combined patched oracle: runs/11/patched-b5/bin (b5, 6aa0f8d19).
-Before: runs/11/patched-b4/bin (b4, 18b3c5336).
+Batch b6 (UB-2, UB-10, UB-13, UB-17, UB-35, UB-36, UB-40; the long
+counter chains of UB-11 (b6, uncommitted)): strict comparison against the
+patched OCaml ("Patched fixes of batch b6" below).
+Current combined patched oracle: runs/11/patched-b6/bin (b6, uncommitted).
+Before: runs/11/patched-b5/bin (b5, 6aa0f8d19).
 
 ## Problem
 
@@ -1170,6 +1173,41 @@ UB-111, UB-115, UB-133, UB-134, UB-153), then patched-b5 (+ UB-139)
 attribute each difference; gate scripts
 runs/11/b5/{build,testsA,testsB,rest1,rest2}.sh. Reach and gate numbers:
 UPSTREAM_BUGS.md, "Batch b5 checks".
+
+### Patched fixes of batch b6 (UB-2, UB-10, UB-13, UB-17, UB-35, UB-36, UB-40; UB-11 long chains)
+
+**Status: Fixed in Rust (b6, uncommitted).** Every new entry has
+`"rules": []` and compares **strictly** against `$KNOWN_DIFFS_PATCHED_BIN`;
+the new patches are line-neutral:
+
+- `UB-2.patch` (tools.ml): `pow64` by right-to-left square-and-multiply
+  (`kappa_oracle`: `oracle_nbr.rs`).
+- `UB-10.patch` (ast.ml; `"patched_kasa": true`): an `Absent` agent with a
+  location is written `{"absent": LOC}`; `null` still reads
+  (`oracle_ast_json.rs`, `oracle_parse.rs`, KaSaAgent).
+- `UB-13.patch` (contact_map.ml): `of_yojson` inverts `to_yojson`. The
+  `cc_build` command of `dev/oracle/kappa_oracle.ml` no longer assumes the
+  reversing reader (it keeps the reader's result when it writes the input
+  back), so the same oracle source serves the patched and unpatched builds.
+- `UB-17.patch` (pattern.ml): the CC JSON carries `"nodes_by_type"` where
+  the reader cannot rebuild the order (`oracle_pattern.rs` asserts every
+  read-back navigation; KaSim/KaStor environment JSON of 125 corpus models
+  gains the field, e.g. `cflows/cflows_json`'s `cflow_Weakly_env.json`).
+- `UB-35.patch` (circular_buffers.ml), `UB-36.patch` (storyProfiling.ml):
+  `oracle_infra` (`oracle_loggers.rs`, `oracle_params.rs`).
+- `UB-40.patch` (graph_loggers.ml; `"patched_kasa": true`): a space between
+  a DOT edge's label and style (`oracle_graph.rs`).
+
+`UB-11.patch` is regenerated (not line-neutral; no `__POS__` or assert
+after the changes): it also makes the counter-chain builders tail recursive
+and appends the chains with `List.rev_append`, so the patched OCaml builds
+the long chains the Rust port builds since its `MAX_CHAIN` emulation was
+removed (UPSTREAM_BUGS.md, UB-11). No gate reaches such a chain, so no rule
+accepts an OCaml-only `Stack overflow`. UB-37 has no entry (nothing to
+change). Without a patched oracle the affected tests skip or map back and
+count the cases (see the entries). Gate scripts
+runs/11/b6/{build,testsA,testsB,rest1,rest2}.sh. Reach and gate numbers:
+UPSTREAM_BUGS.md, "Batch b6 checks".
 
 ## Option alias substitution (UB-141)
 

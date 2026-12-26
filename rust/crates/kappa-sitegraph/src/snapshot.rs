@@ -128,7 +128,13 @@ fn classify_by_type(sigs: &Signatures, mix: &ConnectedComponent) -> KResult<ByTy
     for (id, ag) in mix.iter().enumerate() {
         let slot = out.get_mut(ag.node_type).ok_or_else(KappaError::index_out_of_bounds)?;
         slot.0 += 1;
-        slot.1.insert(0, id);
+        slot.1.push(id);
+    }
+    // OCaml prepends (`id :: ags`): ids in decreasing order. Pushed then
+    // reversed: `insert(0, _)` made a species of n agents cost n^2 / 2
+    // moves (81 s for a counter chain of 10^6 agents, b6)
+    for slot in &mut out {
+        slot.1.reverse();
     }
     Ok(out)
 }

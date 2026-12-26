@@ -1,0 +1,17 @@
+{
+  "ub": "UB-36",
+  "status": "fixed",
+  "commit": "",
+  "summary": "StoryProfiling.int_of_json raised Type_error (\"Not a correct float\", x) for a non-integer next_depth/branch/cut. Now \"Not a correct int\". Latent: log_info_of_json has no tool caller. Rust: kappa-params/src/story_profiling.rs int_of_json. OCaml: UB-36.patch (storyProfiling.ml, line-neutral); strict against the patched oracle_infra (profiling_vs_oracle: with an oracle without UB-36 the Rust text is mapped back).",
+  "oracle_patch": "UB-36.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "oracle_infra"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

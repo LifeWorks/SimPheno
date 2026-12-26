@@ -1,10 +1,11 @@
 //! Port of `Contact_map` (core/term/contact_map.ml) without the printers.
 //!
-//! **Upstream quirk (UB-13):** `to_yojson` builds every list by prepending
-//! inside `fold_left`, so the agent array, each site array *and* each set
-//! come out reversed (sets in descending order), while `of_yojson` reads the
-//! arrays in the order given. Hence `of_yojson (to_yojson c)` is `c` with
-//! both array levels reversed. Both directions are ported as-is.
+//! `to_yojson` builds every list by prepending inside `fold_left`, so the
+//! agent array, each site array *and* each set come out reversed (sets in
+//! descending order). UB-13 (fixed): `of_yojson` reverses both array levels
+//! back, so it is the inverse of `to_yojson` (upstream it kept the order
+//! given, which swapped the agents and each agent's sites). The JSON format
+//! is unchanged.
 
 use kappa_ds::json::Json;
 use kappa_ds::json_read::{type_error, JResult};
@@ -34,8 +35,10 @@ fn nat(j: &Json, msg: &str) -> JResult<usize> {
     }
 }
 
-/// `Contact_map.of_yojson` (arrays kept in the given order). OCaml raises a
-/// bare `Not_found` on a site that is a list but not a pair of lists.
+/// `Contact_map.of_yojson` with the UB-13 fix: the inverse of [`to_yojson`]
+/// (both array levels reversed back; `of_yojson (to_yojson c) = c`). OCaml
+/// raises a bare `Not_found` on a site that is a list but not a pair of
+/// lists.
 pub fn of_yojson(j: &Json) -> JResult<ContactMap> {
     let site = |x: &Json| -> JResult<SiteContact> {
         match x {
@@ -61,27 +64,19 @@ pub fn of_yojson(j: &Json) -> JResult<ContactMap> {
             x => Err(type_error("bla3", x)),
         }
     };
+    // OCaml: `Tools.array_map_of_list f (List.rev l)` at both levels (the
+    // elements are read last to first)
     match j {
         Json::List(a1) => a1
             .iter()
+            .rev()
             .map(|a2| match a2 {
-                Json::List(a2) => a2.iter().map(site).collect(),
+                Json::List(a2) => a2.iter().rev().map(site).collect(),
                 x => Err(type_error("bla4", x)),
             })
             .collect(),
         x => Err(type_error("Not a correct contact map", x)),
     }
-}
-
-/// The inverse of [`to_yojson`]: [`of_yojson`] with both array levels
-/// reversed back (`of_yojson_fixed (to_yojson c) = c`).
-pub fn of_yojson_fixed(j: &Json) -> JResult<ContactMap> {
-    let mut c = of_yojson(j)?;
-    c.reverse();
-    for a in &mut c {
-        a.reverse();
-    }
-    Ok(c)
 }
 
 /// One edge of a cycle: `((agent, site), (agent', site'))`.
@@ -246,19 +241,25 @@ mod tests {
         ]
     }
 
+    /// UB-13: `of_yojson` inverts `to_yojson` (upstream swapped the agents
+    /// and each agent's sites); the JSON format is unchanged.
     #[test]
-    fn json_reverses() {
+    fn ub13_json_round_trip() {
         let c = cm();
         let j = to_yojson(&c);
         assert_eq!(
             j.to_compact_string(),
             "[[[[2],[[1,0]]],[[],[[1,1],[0,0]]]],[[[],[[0,1]]],[[1,0],[[1,0]]]]]"
         );
-        let back = of_yojson(&j).unwrap();
-        let rev: ContactMap = c.iter().rev().map(|a| a.iter().rev().cloned().collect()).collect();
-        assert_eq!(back, rev);
-        assert_eq!(of_yojson(&to_yojson(&back)).unwrap(), c);
-        assert_eq!(of_yojson_fixed(&j).unwrap(), c);
+        assert_eq!(of_yojson(&j).unwrap(), c);
+        // an agent with fewer sites than the other (%agent: A(x), B(y, z))
+        let ab: ContactMap = vec![
+            vec![(BTreeSet::new(), BTreeSet::new())],
+            vec![([1].into_iter().collect(), BTreeSet::new()), (BTreeSet::new(), [(0, 0)].into_iter().collect())],
+        ];
+        let back = of_yojson(&to_yojson(&ab)).unwrap();
+        assert_eq!(back, ab);
+        assert_eq!(back[0].len(), 1);
     }
 
     #[test]

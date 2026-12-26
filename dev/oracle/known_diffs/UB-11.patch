@@ -26,7 +26,178 @@ diff -ru a/core/grammar/ast.ml b/core/grammar/ast.ml
 diff -ru a/core/grammar/counters_compiler.ml b/core/grammar/counters_compiler.ml
 --- a/core/grammar/counters_compiler.ml
 +++ b/core/grammar/counters_compiler.ml
-@@ -693,6 +693,14 @@
+@@ -231,26 +231,36 @@
+              Loc.get_annot counter_def.counter_sig_name ))
+   in
+   (* Make CEQ counters with all possible values of variable *)
+-  let rec make_ceq_counters_from_var_values (value : int) :
++  (* UB-11: tail recursive (a long range overflowed the stack), and stops at
++     max_value (value + 1 wrapped around past max_int) *)
++  let rec make_ceq_counters_from_var_values (value : int) acc :
+       (Ast.counter Ast.site * cvar_value list) list =
+     if value > max_value then
+-      []
+-    else if
+-      value + Loc.v counter_delta <= max_value
+-      && value + Loc.v counter_delta >= min_value
+-    then
+-      ( Ast.Counter
+-          {
+-            Ast.counter_name = counter_def.counter_sig_name;
+-            counter_test = Some (Ast.CEQ value, annot);
+-            counter_delta;
+-          },
+-        [ { name = var_name; value } ] )
+-      :: make_ceq_counters_from_var_values (value + 1)
+-    else
+-      make_ceq_counters_from_var_values (value + 1)
++      List.rev acc
++    else (
++      let acc =
++        if
++          value + Loc.v counter_delta <= max_value
++          && value + Loc.v counter_delta >= min_value
++        then
++          ( Ast.Counter
++              {
++                Ast.counter_name = counter_def.counter_sig_name;
++                counter_test = Some (Ast.CEQ value, annot);
++                counter_delta;
++              },
++            [ { name = var_name; value } ] )
++          :: acc
++        else
++          acc
++      in
++      if value = max_value then
++        List.rev acc
++      else
++        make_ceq_counters_from_var_values (value + 1) acc
++    )
+   in
+-  make_ceq_counters_from_var_values min_value
++  make_ceq_counters_from_var_values min_value []
+ 
+ let has_counters compil =
+   List.exists
+@@ -588,57 +598,70 @@
+     Raw_mixture.a_ints = internals;
+   }
+ 
+-let rec add_incr (i : int) (first_link : int) (last_link : int)
+-    (min_value : int) (delta : int) (equal : bool) (sigs : Signature.s) :
++(* UB-11: add_incr, link_incr and erase_incr are tail recursive (a long
++   counter chain overflowed the stack) and stop at their bound (i >= delta;
++   a negative bound recursed forever); same elements, same order of the
++   calls that can raise *)
++let add_incr (i : int) (first_link : int) (last_link : int)
++    (_min_value : int) (delta : int) (equal : bool) (sigs : Signature.s) :
+     Raw_mixture.agent list =
+-  if i = delta then
+-    []
+-  else (
+-    let is_first = i = 0 in
+-    let is_last = i = delta - 1 in
+-    let raw_incr =
+-      raw_counter_agent (is_first, first_link) (is_last, last_link)
+-        (first_link + i)
+-        (first_link + i + 1)
+-        sigs equal
+-    in
+-    raw_incr :: add_incr (i + 1) first_link last_link min_value delta equal sigs
+-  )
++  let rec aux i acc =
++    if i >= delta then
++      List.rev acc
++    else (
++      let is_first = i = 0 in
++      let is_last = i = delta - 1 in
++      let raw_incr =
++        raw_counter_agent (is_first, first_link) (is_last, last_link)
++          (first_link + i)
++          (first_link + i + 1)
++          sigs equal
++      in
++      aux (i + 1) (raw_incr :: acc)
++    )
++  in
++  aux i []
+ 
+-let rec link_incr (sigs : Signature.s) (i : int) (nb : int)
++let link_incr (sigs : Signature.s) (i : int) (nb : int)
+     (ag_info : (int * int) * bool) (equal : bool) (link : int) (loc : Loc.t)
+-    (min_value : int) (delta : int) : LKappa.rule_mixture =
+-  if i = nb then
+-    []
+-  else (
+-    let is_first = i = 0 in
+-    let is_last = i = nb - 1 in
+-    let ra_agent =
+-      make_counter_agent sigs (is_first, ag_info) (is_last, equal) (link + i)
+-        (link + i + 1)
+-        loc (delta > 0)
+-    in
+-    ra_agent :: link_incr sigs (i + 1) nb ag_info equal link loc min_value delta
+-  )
++    (_min_value : int) (delta : int) : LKappa.rule_mixture =
++  let rec aux i acc =
++    if i >= nb then
++      List.rev acc
++    else (
++      let is_first = i = 0 in
++      let is_last = i = nb - 1 in
++      let ra_agent =
++        make_counter_agent sigs (is_first, ag_info) (is_last, equal) (link + i)
++          (link + i + 1)
++          loc (delta > 0)
++      in
++      aux (i + 1) (ra_agent :: acc)
++    )
++  in
++  aux i []
+ 
+-let rec erase_incr (sigs : Signature.s) (i : int) (incrs : LKappa.rule_mixture)
++let erase_incr (sigs : Signature.s) (i : int) (incrs : LKappa.rule_mixture)
+     (delta : int) (link : int) : LKappa.rule_mixture =
+-  let counter_agent_info = Signature.get_counter_agent_info sigs in
+-  let port_b = fst counter_agent_info.ports in
+-  match incrs with
+-  | incr :: incr_s ->
+-    if i = abs delta then (
+-      let before, _ = incr.LKappa.ra_ports.(port_b) in
+-      incr.LKappa.ra_ports.(port_b) <- before, LKappa.Linked link;
+-      incr :: incr_s
+-    ) else (
+-      Array.iteri
+-        (fun i (a, _) -> incr.LKappa.ra_ports.(i) <- a, LKappa.Erased)
+-        incr.LKappa.ra_ports;
+-      let rule_agent = { incr with LKappa.ra_erased = true } in
+-      rule_agent :: erase_incr sigs (i + 1) incr_s delta link
+-    )
+-  | [] -> []
++  let rec aux i incrs acc =
++    let counter_agent_info = Signature.get_counter_agent_info sigs in
++    let port_b = fst counter_agent_info.ports in
++    match incrs with
++    | incr :: incr_s ->
++      if i = abs delta then (
++        let before, _ = incr.LKappa.ra_ports.(port_b) in
++        incr.LKappa.ra_ports.(port_b) <- before, LKappa.Linked link;
++        List.rev_append acc (incr :: incr_s)
++      ) else (
++        Array.iteri
++          (fun i (a, _) -> incr.LKappa.ra_ports.(i) <- a, LKappa.Erased)
++          incr.LKappa.ra_ports;
++        let rule_agent = { incr with LKappa.ra_erased = true } in
++        aux (i + 1) incr_s (rule_agent :: acc)
++      )
++    | [] -> List.rev acc
++  in
++  aux i incrs []
+ 
+ (** Returns mixtures for agent with site changed from counter to port, as well as new [link_nb] after previous additions
+  * Used by [compile_counter_in_rule_agent]*)
+@@ -693,6 +716,14 @@
                "PORT : <= should have been removed, not implemented"))
      (* TODO now *)
    in
@@ -41,7 +212,16 @@ diff -ru a/core/grammar/counters_compiler.ml b/core/grammar/counters_compiler.ml
    let start_link_for_created : int = start_link_nb + (test - min_value + 1) in
    let link_for_erased : int = start_link_nb + abs delta (*+ min_value*) in
    let ag_info : (int * int) * bool =
-@@ -808,7 +816,7 @@
+@@ -784,7 +815,7 @@
+       ([], lnk_nb) rule_agent_.counters
+   in
+   let (als, bls) : LKappa.rule_mixture * Raw_mixture.t =
+-    List.fold_left (fun (als, bls) (a, b) -> a @ als, b @ bls) ([], []) incrs
++    List.fold_left (fun (als, bls) (a, b) -> List.rev_append (List.rev a) als, List.rev_append (List.rev b) bls) ([], []) incrs
+   in
+   als, bls, lnk_nb'
+ 
+@@ -808,7 +839,7 @@
            in
            LKappa.raise_not_enough_specified ~status:"counter" ~side:"left"
              agent_name c.Ast.counter_name
@@ -50,7 +230,7 @@ diff -ru a/core/grammar/counters_compiler.ml b/core/grammar/counters_compiler.ml
            let agent_name =
              Format.asprintf "@[%a@]"
                (Signature.print_agent sigs)
-@@ -822,8 +830,6 @@
+@@ -822,8 +853,6 @@
              LKappa.raise_not_enough_specified ~status:"counter" ~side:"left"
                agent_name c.Ast.counter_name
            | Ast.CEQ j ->
@@ -59,7 +239,7 @@ diff -ru a/core/grammar/counters_compiler.ml b/core/grammar/counters_compiler.ml
              let counter_sig =
                Counters_info.get_counter_sig sigs counters_info
                  raw_agent.Raw_mixture.a_type port_id
-@@ -839,6 +845,17 @@
+@@ -839,13 +868,24 @@
                             counter_name agent_name)))
                | Some (Some min_value, _) -> min_value
              in
@@ -77,7 +257,42 @@ diff -ru a/core/grammar/counters_compiler.ml b/core/grammar/counters_compiler.ml
              let corrected_j = j - min_value in
              let final_lnk_nb = lnk_nb + corrected_j in
              let incrs =
-@@ -954,6 +971,14 @@
+               add_incr 0 lnk_nb final_lnk_nb min_value (corrected_j + 1) true
+                 sigs
+             in
+-            acc @ incrs, final_lnk_nb + 1)))
++            List.rev_append (List.rev acc) incrs, final_lnk_nb + 1)))
+     ([], lnk_nb) raw_agent_.counters
+ 
+ let raw_agent_has_counters (ag_ : 'a with_agent_counters) : bool =
+@@ -890,7 +930,7 @@
+           let mix_incr_new, created_incr_new, lnk_nb' =
+             compile_counter_in_rule_agent sigs counter_defs rule_agent_ lnk_nb
+           in
+-          mix_incr_new @ mix_incr, created_incr_new @ created_incr, lnk_nb' + 1)
++          List.rev_append (List.rev mix_incr_new) mix_incr, List.rev_append (List.rev created_incr_new) created_incr, lnk_nb' + 1)
+         ([], [], lnk_nb + 1)
+         mix
+     in
+@@ -901,7 +941,7 @@
+           let created_incr_new, lnk_nb'' =
+             compile_counter_in_raw_agent sigs counters_info raw_agent_ lnk_nb
+           in
+-          created_incr_new @ created_incr, lnk_nb'')
++          List.rev_append (List.rev created_incr_new) created_incr, lnk_nb'')
+         ([], lnk_nb' + 1)
+         created
+       |> fst
+@@ -915,7 +955,7 @@
+       List_util.rev_map_append
+         (fun raw_agent_ -> raw_agent_.agent)
+         created
+-        (incrs_created @ incrs_created')
++        (List.rev_append (List.rev incrs_created) incrs_created')
+     in
+     rule_agent_mix, raw_mix
+   ) else
+@@ -954,6 +994,14 @@
               ^ " should have a lower bound",
               loc_ag ))
    in

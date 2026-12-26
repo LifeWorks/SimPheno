@@ -1,0 +1,14 @@
+--- a/core/term/contact_map.ml
++++ b/core/term/contact_map.ml
+@@ -59,9 +59,9 @@
+   | `List array1 ->
+     Tools.array_map_of_list
+       (function
+-        | `List array2 -> Tools.array_map_of_list array_of_json array2
++        | `List array2 -> Tools.array_map_of_list array_of_json (List.rev array2) (* UB-13: the writer reversed both levels *)
+         | x -> raise (Yojson.Basic.Util.Type_error ("bla4", x)))
+-      array1
++      (List.rev array1)
+   | x -> raise (Yojson.Basic.Util.Type_error ("Not a correct contact map", x))
+ 
+ let print_kappa ~noCounters sigs f c =

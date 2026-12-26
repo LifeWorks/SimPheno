@@ -5,9 +5,9 @@
 //! logger (see [`graph_loggers_sig`](crate::graph_loggers_sig)).
 //!
 //! Faithfulness points (OCaml behaviours kept as they are):
-//! - DOT edge attributes: the label and the line style are printed without
-//!   separator between them (`label="x"style="dotted"`), and a lone line
-//!   style is preceded by no separator either;
+//! - DOT edge attributes: since the UB-40 fix the line style is separated
+//!   from a preceding label by a space, like the other attributes
+//!   (`label="x" style="dotted"`; upstream printed `label="x"style="dotted"`);
 //! - `is_no_edge_attributes` ignores direction and arrow heads/tails: an
 //!   edge whose only options are those prints no `[...]` (and an empty
 //!   `Position []` never counts as an attribute);
@@ -686,13 +686,16 @@ pub fn print_edge(t: &T, directives: &[Options], prefix: &str, id1: &str, id2: &
                     lp(t, "\"", &mut []);
                     b = true;
                 }
+                // UB-40: a separator after the label (upstream wrote none)
                 match a.style {
                     Linestyle::Plain => {}
                     Linestyle::Dotted => {
+                        between_attributes_in_dot(t, b);
                         lp(t, "style=\"dotted\"", &mut []);
                         b = true;
                     }
                     Linestyle::Dashed => {
+                        between_attributes_in_dot(t, b);
                         lp(t, "style=\"dashed\"", &mut []);
                         b = true;
                     }

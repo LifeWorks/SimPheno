@@ -5,7 +5,7 @@
 //! * `ast_compiled`: Rust `AstCompiledData::of_json` then `to_json` must give
 //!   the oracle's text byte for byte (Signature, Contact_map, Counters_info,
 //!   NamedDecls, LKappa rules, Raw_mixture, compiled Ast).
-//! * `model`: `contact_map` (plus the OCaml reader's reversal quirk),
+//! * `model`: `contact_map` (the reader inverts the writer since UB-13),
 //!   `update.signatures`, `tokens` and every `ast_rules` entry
 //!   (`LKappa.rule_to_json`) must round-trip byte for byte as well.
 
@@ -49,21 +49,15 @@ fn check(what: &str, ocaml: &Json, rust: Result<Json, String>, failures: &mut Ve
 /// Model stage: contact map, signatures, tokens, LKappa rules.
 fn check_model(tag: &str, model: &Json, failures: &mut Vec<String>, stats: &mut [usize; 4]) {
     let cm = member("contact_map", model).unwrap();
-    // exact inverse
+    // exact inverse (UB-13 fixed: the reader no longer reverses the arrays)
     if check(
         &format!("{tag} model.contact_map"),
         cm,
-        contact_map::of_yojson_fixed(cm).map(|c| contact_map::to_yojson(&c)),
+        contact_map::of_yojson(cm).map(|c| contact_map::to_yojson(&c)),
         failures,
     ) {
         stats[0] += 1;
     }
-    // OCaml's reader keeps the reversed order: twice is the identity
-    let twice = contact_map::of_yojson(cm)
-        .map(|c| contact_map::to_yojson(&c))
-        .and_then(|j| contact_map::of_yojson(&j))
-        .map(|c| contact_map::to_yojson(&c));
-    check(&format!("{tag} model.contact_map (of_yojson quirk)"), cm, twice, failures);
     let sigs = member("signatures", member("update", model).unwrap()).unwrap();
     if check(&format!("{tag} model.update.signatures"), sigs, Signatures::of_json(sigs).map(|s| s.to_json()), failures) {
         stats[1] += 1;

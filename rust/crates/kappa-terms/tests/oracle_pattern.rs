@@ -116,7 +116,7 @@ fn ccs_json(ccs: &[(usize, Rc<pattern::Cc>)]) -> Json {
 fn rust_cc_build(inp: &Inputs, sharing: &str, items: &[Item]) -> Json {
     let names: Vec<Rc<str>> = inp.filenames.iter().map(|s| Rc::from(s.as_str())).collect();
     let sigs = Rc::new(Signatures::of_json(&parse(&inp.sigs).unwrap()).unwrap());
-    let cm: ContactMap = contact_map::of_yojson_fixed(&parse(&inp.contact_map).unwrap()).unwrap();
+    let cm: ContactMap = contact_map::of_yojson(&parse(&inp.contact_map).unwrap()).unwrap();
     let ci = Rc::new(counters_info::of_yojson(&names, &parse(&inp.counters_info).unwrap()).unwrap());
     let sharing = match sharing {
         "none" => SharingLevel::NoSharing,
@@ -449,11 +449,21 @@ fn run_corpus() {
             }
         }
     }
+    // UB-17 (fixed): with an oracle holding the fix the dump carries the
+    // per-type node order where the reader cannot rebuild it, so every
+    // read-back CC has OCaml's original recogn_nav; the unpatched oracle's
+    // dump has no such field (of_yojson reorders nodes_by_type)
+    let ub17 = patched_oracle().is_some_and(|p| {
+        std::fs::read_to_string(p.with_file_name("PATCHES")).is_ok_and(|l| l.lines().any(|l| l.trim() == "UB-17"))
+    });
     eprintln!(
         "dump_cc: {dumps} envs, {rt_ok} byte-identical round trips; recogn_nav recomputed by Env.of_yojson: \
-         {nav_same} CCs equal to OCaml's original, {nav_diff} differ (in {nav_files_diff} files: of_yojson reorders \
-         nodes_by_type, UB-17; all equal to OCaml's own read-back); cc_build: {st:?}, {max_skipped} max-sharing runs skipped (> {MAX_SHARING_ITEMS} items)"
+         {nav_same} CCs equal to OCaml's original, {nav_diff} differ (in {nav_files_diff} files; oracle with UB-17: {ub17}; \
+         all equal to OCaml's own read-back); cc_build: {st:?}, {max_skipped} max-sharing runs skipped (> {MAX_SHARING_ITEMS} items)"
     );
+    if ub17 {
+        assert_eq!(nav_diff, 0, "UB-17: a read-back CC lost its recogn_nav");
+    }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
 
@@ -631,7 +641,7 @@ fn run_fuzz() {
     for case in 0..3000 {
         let (inp, s) = &bases[g.below(bases.len())];
         let mut items = Vec::new();
-        let cm: ContactMap = contact_map::of_yojson_fixed(&parse(&inp.contact_map).unwrap()).unwrap();
+        let cm: ContactMap = contact_map::of_yojson(&parse(&inp.contact_map).unwrap()).unwrap();
         let mut shape = false;
         for k in 0..1 + g.below(5) {
             let mixture = g.below(4) == 0;

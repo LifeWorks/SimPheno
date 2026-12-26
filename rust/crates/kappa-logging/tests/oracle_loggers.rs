@@ -6,6 +6,12 @@
 //!
 //! `INFRA_ORACLE_ROUNDS` (default 20) rounds of `INFRA_ORACLE_OPS` ops
 //! (default 500).
+//!
+//! UB-35 (fixed: `Circular_buffers.clean` empties the buffer): strict
+//! against the patched `oracle_infra` of `$KNOWN_DIFFS_PATCHED_BIN` when its
+//! `PATCHES` lists UB-35; with the unpatched oracle the differing rounds
+//! that `flush_and_clean` a logger are skipped and counted, and the matrix
+//! test (which cleans a circular buffer and reads it again) is skipped.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 type Closures = Vec<Box<dyn FnMut(&mut Formatter)>>;
@@ -380,6 +386,16 @@ fn env_usize(k: &str, d: usize) -> usize {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
+/// The `oracle_infra` executable: the patched one of
+/// `$KNOWN_DIFFS_PATCHED_BIN` when its `PATCHES` lists UB-35, else the
+/// unpatched one; the flag says which
+fn infra_oracle() -> (Oracle, bool) {
+    match oracle_client::patched_oracle_path("oracle_infra", "UB-35") {
+        Some(p) => (Oracle::spawn_path(p).expect("patched oracle_infra"), true),
+        None => (Oracle::spawn_named("oracle_infra").expect("oracle"), false),
+    }
+}
+
 fn first_diff(o: &Value, r: &Value, ops: &[Value]) -> String {
     let os = o["snaps"].as_array().unwrap();
     let rs = r["snaps"].as_array().unwrap();
@@ -396,7 +412,8 @@ fn loggers_vs_oracle() {
     if oracle_client::skip_requested() {
         return;
     }
-    let mut oracle = Oracle::spawn_named("oracle_infra").expect("oracle");
+    let (mut oracle, patched) = infra_oracle();
+    let mut skipped = 0;
     let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| "/data/fengs/kappa-hpc/runs/7/infra/tmp".into());
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let nops = env_usize("INFRA_ORACLE_OPS", 500);
@@ -411,7 +428,9 @@ fn loggers_vs_oracle() {
         std::fs::create_dir_all(&dir).unwrap();
         let o = oracle.call(&json!({"cmd": "loggers", "dir": dir, "ops": ops})).unwrap();
         let rr = run_rust(&dir, &ops);
-        if o != rr {
+        if o != rr && !patched && ops.iter().any(|op| op[0] == "flush_and_clean") {
+            skipped += 1; // UB-35 in the unpatched oracle
+        } else if o != rr {
             let d = first_diff(&o, &rr, &ops);
             panic!(
                 "round {round} seed {seed:x}: mismatch\n{d}\nocaml {}\nrust  {}",
@@ -428,7 +447,9 @@ fn loggers_vs_oracle() {
             bytes += o[k].as_array().unwrap().iter().map(|v| v.to_string().len()).sum::<usize>();
         }
     }
-    eprintln!("loggers_vs_oracle: {total} ops compared, {bytes} bytes of output");
+    eprintln!(
+        "loggers_vs_oracle: {total} ops compared, {bytes} bytes of output ({skipped} rounds skipped: KNOWN(UB-35), unpatched oracle)"
+    );
 }
 
 /// Every encoding (and the default) on every kind of logger, through a
@@ -438,7 +459,11 @@ fn loggers_matrix_vs_oracle() {
     if oracle_client::skip_requested() {
         return;
     }
-    let mut oracle = Oracle::spawn_named("oracle_infra").expect("oracle");
+    let (mut oracle, patched) = infra_oracle();
+    if !patched {
+        eprintln!("loggers_matrix_vs_oracle: skipped (KNOWN(UB-35): the unpatched oracle_infra iterates a cleaned circular buffer)");
+        return;
+    }
     let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| "/data/fengs/kappa-hpc/runs/7/infra/tmp".into());
     let mut modes: Vec<Value> = MODES.iter().map(|m| json!(m)).collect();
     modes.push(Value::Null);

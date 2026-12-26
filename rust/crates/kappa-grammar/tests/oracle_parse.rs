@@ -32,7 +32,13 @@ fn rust_response(syntax: Syntax, files: &[String]) -> (Value, bool) {
 
 /// Compare one case; returns a short tag for statistics.
 fn check(o: &mut Oracle, syntax: Syntax, files: &[String], what: &str) -> &'static str {
-    let (got, stale) = rust_response(syntax, files);
+    let (mut got, stale) = rust_response(syntax, files);
+    if !common::oracle_has("UB-10") {
+        // UB-10: the unpatched OCaml writes an absent agent as `null`
+        if let Some(Value::String(t)) = got.get_mut("ok") {
+            *t = common::ub10_absent_as_null(t);
+        }
+    }
     // UB-7 fixed: Rust no longer reads above the parser stack top
     assert!(!stale, "{what}: stale parser stack read in Rust");
     if !common::oracle_has("UB-7") && got.to_string().contains(common::UB7_MESSAGE) {

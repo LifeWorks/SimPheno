@@ -1,0 +1,29 @@
+{
+  "ub": "UB-17",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Pattern.of_yojson (CC reader of Pattern.Env.of_yojson, Model.of_yojson) rebuilt nodes_by_type by prepending the ids of each type in increasing order, but built CCs keep their allocation order, so a read-back CC could get another nodes_by_type and recogn_nav (embedding exploration order) than the CC written (650 of 15 441 corpus CCs). Fixed: Pattern.to_yojson writes a third field \"nodes_by_type\" (one id list per agent type, in order) when one of the CC's lists is not in decreasing order (the only case the reader cannot rebuild), and of_yojson restores the lists (and recogn_nav) from it, after checking they hold the same ids per type (else Type_error \"Invalid pattern\"); without the field the format and the reader are unchanged. JSON format change for those CCs: KaSim traces (the environment), Pattern.Env dumps. Rust: kappa-terms/src/pattern.rs cc_to_yojson/cc_of_yojson. OCaml: UB-17.patch (pattern.ml, line-neutral: the wrappers are on one line after of_yojson); strict against the patched oracle (KaSim traces, KaStor, the trace oracles, kappa_oracle dumps: oracle_pattern asserts that every read-back CC keeps OCaml's recogn_nav).",
+  "oracle_patch": "UB-17.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaStor",
+      "KaDE",
+      "KaSa",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle",
+      "oracle_trace",
+      "oracle_kastor",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_cflow1",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

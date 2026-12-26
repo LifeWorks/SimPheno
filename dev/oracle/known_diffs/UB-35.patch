@@ -1,0 +1,11 @@
+--- a/core/dataStructures/circular_buffers.ml
++++ b/core/dataStructures/circular_buffers.ml
+@@ -37,7 +37,7 @@
+ let clean t =
+   let rec aux k =
+     if k = t.size then
+-      t
++      (t.start <- 0; t.final <- 0; t) (* UB-35: empty after clean *)
+     else (
+       let () = t.content.(k) <- t.default in
+       aux (k + 1)

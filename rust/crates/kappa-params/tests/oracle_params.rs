@@ -11,6 +11,9 @@
 //! `close_event` on the profiler). Strict against the patched `oracle_infra`
 //! of `$KNOWN_DIFFS_PATCHED_BIN`; with the unpatched oracle the values and
 //! rounds that show either bug in OCaml's output are skipped (counted).
+//! UB-36 (`int_of_json` says "Not a correct int"): strict against an
+//! `oracle_infra` whose `PATCHES` lists UB-36; with another oracle the Rust
+//! text is mapped back to "Not a correct float" before the comparison.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use kappa_ds::json::{esc_bytes, Json};
@@ -806,10 +809,12 @@ fn profiling_vs_oracle() {
         return;
     }
     let (mut oracle, patched) = infra_oracle("UB-34");
+    let ub36 = oracle_client::patched_oracle_path("oracle_infra", "UB-36").is_some();
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let n = env_usize("INFRA_ORACLE_OPS", 500);
     let mut total = 0;
     let mut skipped = 0;
+    let mut mapped36 = 0;
     for round in 0..rounds {
         let mut r = Rng(0x5EED_0003 + round as u64 * 15_485_863);
         let ops = gen_prof_ops(&mut r, n);
@@ -818,7 +823,12 @@ fn profiling_vs_oracle() {
             skipped += 1; // UB-34 in the unpatched oracle: the cell on the logger
             continue;
         }
-        let rr = mask_value(&run_prof_rust(&ops));
+        let mut rr = mask_value(&run_prof_rust(&ops));
+        if !ub36 && rr["outs"].to_string().contains("Not a correct int") {
+            // UB-36 not in this oracle
+            mapped36 += 1;
+            rr["outs"] = serde_json::from_str(&rr["outs"].to_string().replace("Not a correct int", "Not a correct float")).unwrap();
+        }
         for k in ["outs", "saves", "phases", "errors", "bufs"] {
             if o[k] != rr[k] {
                 let (a, b) = (o[k].to_string(), rr[k].to_string());
@@ -829,7 +839,30 @@ fn profiling_vs_oracle() {
         }
         total += ops.len();
     }
-    eprintln!("profiling_vs_oracle: {total} ops compared ({skipped} rounds skipped: KNOWN(UB-34), unpatched oracle)");
+    eprintln!(
+        "profiling_vs_oracle: {total} ops compared ({skipped} rounds skipped: KNOWN(UB-34), unpatched oracle; \
+         oracle with UB-36: {ub36}, {mapped36} rounds mapped back)"
+    );
+}
+
+#[test]
+fn ub36_int_field_message() {
+    let j = Json::Assoc(
+        [
+            ("global_time", Json::Float(1.5)),
+            ("story_time", Json::Float(2.5)),
+            ("step_time", Json::Float(0.25)),
+            ("next_depth", Json::String("x".into())),
+            ("branch", Json::Int(1)),
+            ("cut", Json::Int(2)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect(),
+    );
+    let e = sp::log_info_of_json(&j).unwrap_err();
+    assert!(e.contains("Not a correct int"), "{e}");
+    assert!(!e.contains("Not a correct float"), "{e}");
 }
 
 #[test]

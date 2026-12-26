@@ -1,0 +1,11 @@
+--- a/core/profiling/storyProfiling.ml
++++ b/core/profiling/storyProfiling.ml
+@@ -546,7 +546,7 @@
+ 
+   let int_of_json = function
+     | `Int f -> f
+-    | x -> raise (Yojson.Basic.Util.Type_error ("Not a correct float", x))
++    | x -> raise (Yojson.Basic.Util.Type_error ("Not a correct int", x)) (* UB-36 *)
+ 
+   let log_info_of_json x =
+     let init = init_log_info () in

@@ -1,0 +1,24 @@
+{
+  "ub": "UB-10",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Ast.agent_to_json wrote an Absent agent ('.') as null and agent_of_json read null as Absent Loc.dummy, so the location of a '.' agent was lost in an AST JSON round trip (KaSaAgent, kasa_client/switchman_client, Kappa_facade.get_raw_ast: errors about '.' agents lose their position). Now {\"absent\": loc} (Loc.to_compact_yojson; null when the location is dummy), and the reader accepts both null and {\"absent\": loc}. JSON format change (the AST JSON of every model with a located '.' agent). Rust: kappa-grammar/src/ast.rs parametric_agent_to_json/_of_json. OCaml: UB-10.patch (ast.ml, line-neutral); strict against the patched kappa_oracle (oracle_parse: without UB-10 in the oracle the Rust text is mapped back to null; oracle_ast_json takes the patched oracle when it lists UB-10) and the patched agents.",
+  "oracle_patch": "UB-10.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaStor",
+      "KaDE",
+      "KaSa",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [],
+  "patched_kasa": true
+}

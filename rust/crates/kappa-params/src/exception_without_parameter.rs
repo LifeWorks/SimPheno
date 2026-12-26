@@ -410,3 +410,30 @@ pub fn get_uncaught_exception_list_to_ui(e: &Errors) -> &PList<UncaughtException
 pub fn is_empty_exceptions_caught_and_uncaught(e: &Errors) -> bool {
     e.0.caught_error_list.is_empty() && e.0.uncaught_error_list.is_empty()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UB-37 (nothing to fix in Rust): upstream `exn_to_json` has a dead
+    /// `Unix.Unix_error` case writing the key `"Unix.Unix.error"`, which
+    /// `exn_of_json` would not read; the port has one case, written with the
+    /// key `"UnixLabels.Unix_error"`. A Unix error survives the round trip,
+    /// and the other key `exn_of_json` accepts, `"Unix.Unix_error"`, reads
+    /// to the same exception.
+    #[test]
+    fn ub37_unix_error_round_trip() {
+        for code in [UnixErrorCode::Named("ENOENT".into()), UnixErrorCode::Unknown(42)] {
+            let e = Exn::UnixError(code, "open".into(), "f.ka".into());
+            let j = exn_to_json(&e);
+            let Json::Assoc(l) = &j else { panic!("{j:?}") };
+            assert_eq!(l.len(), 1);
+            assert_eq!(l[0].0, "UnixLabels.Unix_error");
+            assert_eq!(exn_of_json(&j), Ok(e.clone()));
+            let other = Json::Assoc(vec![("Unix.Unix_error".to_string(), l[0].1.clone())]);
+            assert_eq!(exn_of_json(&other), Ok(e));
+        }
+        let dead = Json::Assoc(vec![("Unix.Unix.error".to_string(), Json::Null)]);
+        assert!(exn_of_json(&dead).is_err());
+    }
+}

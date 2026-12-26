@@ -4,6 +4,11 @@
 //! The Rust side reads that text back with `compil_of_json` and writes it
 //! again with `compil_to_json`; the two strings must be byte-identical.
 //! The oracle also reports whether OCaml's own JSON round trip is lossless.
+//!
+//! UB-10 (fixed: an `Absent` agent keeps its location, `{"absent":LOC}`):
+//! the patched `kappa_oracle` of `$KNOWN_DIFFS_PATCHED_BIN` is used when its
+//! `PATCHES` lists UB-10, so the located form is round-tripped too; the
+//! unpatched oracle writes `null`, which also round-trips.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -53,7 +58,9 @@ fn unesc_bytes(s: &str) -> Vec<u8> {
 }
 
 fn run() {
-    let mut oracle = match Oracle::spawn() {
+    let patched = oracle_client::patched_oracle_path("kappa_oracle", "UB-10");
+    eprintln!("oracle with UB-10: {}", patched.is_some());
+    let mut oracle = match patched.map_or_else(Oracle::spawn, Oracle::spawn_path) {
         Ok(o) => o,
         Err(e) if skip_requested() => {
             eprintln!("skipping: {e}");
@@ -68,7 +75,7 @@ fn run() {
     let mut failures = Vec::new();
     let mut lossy = Vec::new();
     for syntax in [4, 3] {
-        let (mut ok, mut errors, mut identical) = (0, 0, 0);
+        let (mut ok, mut errors, mut identical, mut absent) = (0, 0, 0, 0);
         for f in &files {
             let path = f.to_str().unwrap();
             let rel = f.strip_prefix(&root).unwrap().display().to_string();
@@ -82,6 +89,9 @@ fn run() {
                 lossy.push(format!("v{syntax} {rel}"));
             }
             let text = ocaml_compat::ostr::of_bytes(&unesc_bytes(text));
+            if text.contains("{\"absent\":") {
+                absent += 1;
+            }
             let j = match parse(&text) {
                 Ok(j) => j,
                 Err(e) => {
@@ -113,7 +123,8 @@ fn run() {
             }
         }
         eprintln!(
-            "syntax {syntax}: {} files, {ok} parsed OK ({errors} parse errors), {identical} byte-identical round trips",
+            "syntax {syntax}: {} files, {ok} parsed OK ({errors} parse errors), {identical} byte-identical round trips, \
+             {absent} with a located absent agent (UB-10)",
             files.len()
         );
     }

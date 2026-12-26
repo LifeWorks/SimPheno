@@ -11,7 +11,9 @@
 //!
 //! JSON quirks reproduced (they make `compil_to_json` lossy, see the
 //! `oracle_ast_json` test):
-//! * `Absent loc` agents serialise to `null` and read back as `Absent Loc.dummy`.
+//! * (UB-10, fixed) an `Absent loc` agent serialises to `{"absent": loc}`
+//!   (`null` when `loc` is dummy) and reads back with its location; `null`
+//!   still reads as `Absent Loc.dummy`.
 //! * `volumes` are not serialised (read back as `[]`).
 //! * `JsonUtil.smart_assoc` drops `null`, `{}` and `[]` fields.
 //! * `counter_sig_visible` is not serialised (read back as `From_original_ast`).
@@ -595,7 +597,11 @@ pub fn parametric_agent_to_json<C>(
     a: &ParametricAgent<C>,
 ) -> Json {
     match a {
-        ParametricAgent::Absent(_) => Json::Null,
+        // UB-10: the location is kept (upstream wrote `null`)
+        ParametricAgent::Absent(pos) => match pos.to_compact_yojson(files) {
+            Json::Null => Json::Null,
+            l => Json::assoc(vec![("absent", l)]),
+        },
         ParametricAgent::Present(na, l, m) => smart_assoc(vec![
             ("name", sa(files, na)),
             ("sig", of_list(l, |s| site_to_json(files, counter_to_json, s))),
@@ -613,6 +619,9 @@ pub fn parametric_agent_of_json<C>(
     let sites = |s: &Json| to_list(s, |x| site_of_json(names, x));
     if let Json::Null = j {
         Ok(ParametricAgent::Absent(Loc::dummy()))
+    } else if let Some([l]) = exact_fields(j, ["absent"]) {
+        // UB-10
+        Ok(ParametricAgent::Absent(Loc::of_compact_yojson(l, names)?))
     } else if let Some([n, s, m]) = exact_fields(j, ["name", "sig", "mod"]) {
         // right to left
         let m = agent_mod_of_yojson(m)?;

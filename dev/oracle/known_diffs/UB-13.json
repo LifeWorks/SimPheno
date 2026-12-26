@@ -1,0 +1,29 @@
+{
+  "ub": "UB-13",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Contact_map.of_yojson kept the order of the JSON lists while to_yojson writes both array levels reversed (prepending folds), so a contact map read back had its agents and each agent's sites swapped. The reader now reverses both levels (List.rev before Tools.array_map_of_list); the JSON format is unchanged. Latent: nothing consumes the contact map of Model.of_yojson (KaStor, trace readers). Rust: kappa-terms/src/contact_map.rs of_yojson (of_yojson_fixed merged into it). OCaml: UB-13.patch (contact_map.ml, line-neutral); strict against the patched oracle (output-neutral on every gate).",
+  "oracle_patch": "UB-13.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaStor",
+      "KaDE",
+      "KaSa",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle",
+      "oracle_trace",
+      "oracle_kastor",
+      "oracle_blackboard",
+      "oracle_heuristics",
+      "oracle_cflow1",
+      "oracle_causal"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

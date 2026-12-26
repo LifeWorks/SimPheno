@@ -1,0 +1,23 @@
+{
+  "ub": "UB-2",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Tools.pow64 scanned the exponent bits from the low end while squaring the accumulator (the left-to-right rule), so Nbr.pow on I64 values gave x^(bit-reverse of n), e.g. 3^2 = 3. Now right-to-left square-and-multiply (aux base k accu), Int64 wrap-around kept. Latent for the tools: I64 values only come from Nbr.of_yojson on a JSON string holding an integer. Rust: kappa-ds/src/nbr.rs tools_pow64. OCaml: UB-2.patch (tools.ml, line-neutral); strict against the patched kappa_oracle (kappa-ds oracle_nbr.rs: with an oracle without UB-2 the pow operations on an I64 operand are skipped, counted).",
+  "oracle_patch": "UB-2.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSim",
+      "KaStor",
+      "KaDE",
+      "KaSa",
+      "KaSimAgent",
+      "KaSaAgent",
+      "KaMoHa",
+      "KappaSwitchman",
+      "kappa_oracle"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -1,0 +1,19 @@
+{
+  "ub": "UB-40",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Graph_loggers.print_edge (DOT) printed the line style right after a label without the attribute separator: [label=\"x\"style=\"dotted\"]. Now between_attributes_in_dot before both style prints: [label=\"x\" style=\"dotted\"]. Latent: no caller prints an edge with both a label and a line style. Rust: kappa-logging/src/graph_loggers.rs print_edge. OCaml: UB-40.patch (graph_loggers.ml, line-neutral); strict against the patched oracle_infra (graph_vs_oracle: with an oracle without UB-40 a differing round is accepted only if identical once the separator is removed, counted).",
+  "oracle_patch": "UB-40.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaStor",
+      "KaSim",
+      "oracle_infra"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [],
+  "patched_kasa": true
+}

@@ -1,5 +1,10 @@
 //! Layer 2: `Nbr` (D11) vs OCaml: every operation on mixed I/I64/F operands
 //! near the interesting edges (0, ±1, 63/64-bit limits, NaN, ±inf, -0.).
+//!
+//! UB-2 (fixed: `Tools.pow64`, the power of `I64` values): strict against
+//! the patched `kappa_oracle` of `$KNOWN_DIFFS_PATCHED_BIN` when its
+//! `PATCHES` lists UB-2; with the unpatched oracle the `pow` operations on
+//! an `I64` (and no float) operand are skipped and counted.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -87,11 +92,19 @@ fn nbr_matches_ocaml() {
     if skip_requested() {
         return;
     }
-    let mut o = Oracle::spawn().unwrap_or_else(|e| panic!("{e}"));
+    let patched = oracle_client::patched_oracle_path("kappa_oracle", "UB-2");
+    let ub2 = patched.is_some();
+    let mut o = match patched {
+        Some(p) => Oracle::spawn_path(p),
+        None => Oracle::spawn(),
+    }
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut skipped = 0;
     let mut g = SplitMix(0x9B2);
     for _round in 0..40 {
         let mut ops = Vec::new();
         let mut local: Vec<Box<dyn Fn() -> Value>> = Vec::new();
+        let mut skip = Vec::new();
         for _ in 0..2000 {
             let (a, b) = (gen(&mut g), gen(&mut g));
             let k = g.next() % 30;
@@ -99,10 +112,14 @@ fn nbr_matches_ocaml() {
                 let op = BIN[(g.next() % BIN.len() as u64) as usize];
                 ops.push(json!([op, enc(a), enc(b)]));
                 local.push(Box::new(move || res(bin(op, a, b))));
+                // UB-2: the unpatched OCaml computes I64 powers wrongly
+                let is = |n: Nbr| matches!(n, I(_) | I64(_));
+                skip.push(!ub2 && op == "pow" && is(a) && is(b) && (matches!(a, I64(_)) || matches!(b, I64(_))));
             } else if k < 22 {
                 let op = UN[(g.next() % UN.len() as u64) as usize];
                 ops.push(json!([op, enc(a)]));
                 local.push(Box::new(move || res(un(op, a))));
+                skip.push(false);
             } else {
                 let (op, f): (&str, Box<dyn Fn() -> Value>) = match k {
                     22 => ("compare", Box::new(move || json!(a.compare(b) as i8))),
@@ -116,13 +133,19 @@ fn nbr_matches_ocaml() {
                 };
                 ops.push(if op == "compare" { json!([op, enc(a), enc(b)]) } else { json!([op, enc(a)]) });
                 local.push(f);
+                skip.push(false);
             }
         }
         let exp = o.call(&json!({"cmd":"nbr","ops":ops})).unwrap_or_else(|e| panic!("{e}"));
         for (i, f) in local.iter().enumerate() {
+            if skip[i] {
+                skipped += 1;
+                continue;
+            }
             assert_eq!(f(), exp["results"][i], "{}", ops[i]);
         }
     }
+    eprintln!("nbr_matches_ocaml: patched oracle with UB-2: {ub2}; {skipped} I64 pow ops skipped (KNOWN(UB-2), unpatched oracle)");
 }
 
 #[test]

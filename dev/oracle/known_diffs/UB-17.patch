@@ -1,0 +1,11 @@
+--- a/core/term/pattern.ml
++++ b/core/term/pattern.ml
+@@ -949,7 +949,7 @@
+       recogn_nav = raw_to_navigation false nodes_by_type nodes;
+     }
+   | `Null -> empty_cc sig_decl
+-  | x -> raise (Yojson.Basic.Util.Type_error ("Not a pattern", x))
++  | x -> raise (Yojson.Basic.Util.Type_error ("Not a pattern", x)) (* UB-17: the per-type node order (recogn_nav) is written when the reader cannot rebuild it (a list not in decreasing order) and restored *) let to_yojson cc = match to_yojson cc with `Assoc [ s; n ] when Array.exists (fun l -> l <> List.sort (fun a b -> compare b a) l) cc.nodes_by_type -> `Assoc [ s; n; ("nodes_by_type", `List (Array.to_list (Array.map (fun l -> `List (List.map (fun i -> `Int i) l)) cc.nodes_by_type))) ] | j -> j let of_yojson sig_decl = function | `Assoc [ ("sorts", s); ("nodes", n); ("nodes_by_type", `List t) ] as x -> let cc = of_yojson sig_decl (`Assoc [ ("sorts", s); ("nodes", n) ]) in let bad () = raise (Yojson.Basic.Util.Type_error ("Invalid pattern", x)) in let nbt = Array.of_list (List.map (function `List l -> List.map (function `Int i -> i | _ -> bad ()) l | _ -> bad ()) t) in if Array.length nbt <> Array.length cc.nodes_by_type || Array.exists2 (fun a b -> List.sort compare a <> List.sort compare b) nbt cc.nodes_by_type then bad () else { cc with nodes_by_type = nbt; recogn_nav = raw_to_navigation false nbt cc.nodes } | x -> of_yojson sig_decl x
+ 
+ let merge_compatible ~debug_mode reserved_ids free_id inj1_to_2 cc1 cc2 =
+   let img = Renaming.image inj1_to_2 in

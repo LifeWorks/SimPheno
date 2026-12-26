@@ -179,6 +179,27 @@ pub fn oracle_has(ub: &str) -> bool {
 /// cases with this message are skipped.
 pub const UB7_MESSAGE: &str = "invalid internal state or missing '}'";
 
+/// UB-10 (fixed): an `Absent` agent with a location is written
+/// `{"absent":LOC}`; the unpatched OCaml writes `null`. Map the Rust AST
+/// JSON text back to the unpatched form (a location object holds no braces).
+pub fn ub10_absent_as_null(text: &str) -> String {
+    const KEY: &str = "{\"absent\":{";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(KEY) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + KEY.len()..];
+        let Some(j) = after.find("}}") else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        out.push_str("null");
+        rest = &after[j + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Spawn [`oracle_bin`].
 pub fn oracle() -> oracle_client::Oracle {
     oracle_client::Oracle::spawn_path(oracle_bin().0).unwrap_or_else(|e| panic!("{e}"))

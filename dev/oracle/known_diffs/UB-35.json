@@ -1,0 +1,18 @@
+{
+  "ub": "UB-35",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Circular_buffers.clean reset every slot to the default value but left start/final set, so a cleaned buffer iterated over as many default values as it held (Loggers.flush_and_clean twice printed empty lines, to_json gave [{\"line\":\"\"},...]). Now start and final are reset to 0 (a fresh buffer's state). Latent: only KaDE cleans loggers, on infinite buffers; circular buffers (cflow_handler) are never cleaned. Rust: kappa-logging/src/circular_buffers.rs clean. OCaml: UB-35.patch (circular_buffers.ml, line-neutral); strict against the patched oracle_infra (kappa-logging oracle_loggers.rs: without UB-35 the differing rounds that flush_and_clean are skipped, counted, and the matrix test is skipped).",
+  "oracle_patch": "UB-35.patch",
+  "patched_oracle": {
+    "tools": [
+      "KaStor",
+      "KaSim",
+      "KaDE",
+      "oracle_infra"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

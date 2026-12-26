@@ -5,16 +5,23 @@
 //! function arguments, tuples and constructor arguments right to left; the
 //! port keeps that order wherever an error or a warning can be raised.
 //!
-//! **Stack overflow:** `add_incr` and `link_incr` recurse from 0 until they
-//! reach their bound; with a negative bound OCaml recurses forever and dies
-//! with `Stack_overflow`. Since the UB-11 fix (values and tests below the
-//! counter minimum, maximum below the minimum: located errors) a negative
-//! bound is unreachable; the port keeps the emulation (it runs the first
-//! step, whose errors OCaml would raise first, and returns
-//! [`stack_overflow`]). Very long but finite chains still overflow OCaml's
-//! stack (non-tail recursion; the depth depends on the process stack size);
-//! the port computes them, up to [`MAX_CHAIN`] agents, beyond which it
-//! reports [`stack_overflow`] too.
+//! **Chain length (no stack limit):** upstream `add_incr`, `link_incr` and
+//! `split_cvar_counter_in_rules_per_value` recurse once per chain element
+//! (not tail recursive), so a long counter chain overflows OCaml's native
+//! stack (`Stack overflow`; the length at which it happens depends on the
+//! process stack size), and a negative bound recursed forever. Since the
+//! UB-11 fix a negative bound is unreachable (values, tests and maxima
+//! below the counter minimum are located errors); the loops stop at their
+//! bound (`i >= delta`). The port no longer emulates the overflow (it used
+//! to report `Stack overflow` past 100 000 chain elements, `MAX_CHAIN`):
+//! it builds a chain of any length (user decision 2026-12-25, no emulation
+//! of OCaml's stack limits; the patched OCaml oracle has the same loops
+//! made tail recursive, and the chains appended with `List.rev_append`
+//! instead of `@`, dev/oracle/known_diffs/UB-11.patch). The other
+//! per-agent recursion of the compile path, `find_implicit_infos`
+//! (kappa-terms pattern_compiler.rs), is a loop too. A counter whose
+//! maximum is `max_int` no longer wraps around in
+//! `split_cvar_counter_in_rules_per_value` either.
 
 use crate::ast::{
     Agent, AgentSig, ArrowNotation, Counter, CounterTest, EditNotation, MixExpr, ParametricAgent, ParsingCompil,
@@ -36,15 +43,6 @@ use kappa_terms::primitives::PrintExpr;
 use kappa_terms::raw_mixture::{self, RawMixture};
 use ocaml_compat::int63;
 use std::collections::BTreeSet;
-
-/// The error the port reports where OCaml overflows its stack
-/// (`Printexc.to_string Stack_overflow`).
-pub fn stack_overflow() -> KappaError {
-    KappaError::Exn("Stack overflow".to_string())
-}
-
-/// Longest counter chain built before reporting [`stack_overflow`].
-pub const MAX_CHAIN: i64 = 100_000;
 
 /// `'a with_agent_counters`.
 #[derive(Debug, Clone, PartialEq)]
@@ -303,13 +301,13 @@ fn split_cvar_counter_in_rules_per_value(
 ) -> KResult<Vec<(Site<Counter>, Vec<CvarValue>)>> {
     let (min_value, max_value) = bounds(counter_def)?;
     let mut out = Vec::new();
+    if min_value > max_value {
+        return Ok(out);
+    }
     let mut value = min_value;
-    while value <= max_value {
+    loop {
         let v = int63::add(value, counter_delta.0);
         if v <= max_value && v >= min_value {
-            if out.len() as i64 >= MAX_CHAIN {
-                return Err(stack_overflow());
-            }
             out.push((
                 Site::Counter(Box::new(Counter {
                     counter_name: counter_def.counter_sig_name.clone(),
@@ -319,14 +317,12 @@ fn split_cvar_counter_in_rules_per_value(
                 vec![CvarValue { name: var_name.to_string(), value }],
             ));
         }
-        if value == int63::MAX_INT {
-            // OCaml: [value + 1] wraps and the recursion never ends
-            return Err(stack_overflow());
+        // stop at the maximum (upstream: `value + 1` past `max_int` wrapped
+        // around and the recursion never ended)
+        if value == max_value {
+            break;
         }
         value += 1;
-        if value - min_value > MAX_CHAIN {
-            return Err(stack_overflow());
-        }
     }
     Ok(out)
 }
@@ -631,18 +627,12 @@ fn raw_counter_agent(
     Ok(raw_mixture::Agent { a_type: info.id, a_ports: ports, a_ints: internals })
 }
 
-/// `add_incr i first_link last_link min_value delta equal sigs` from `i = 0`.
+/// `add_incr i first_link last_link min_value delta equal sigs` from `i = 0`
+/// (a loop; it stops at `i >= delta`, see the module docs).
 fn add_incr(first_link: i64, last_link: i64, delta: i64, equal: bool, sigs: &Signatures) -> KResult<RawMixture> {
     let mut out = Vec::new();
     let mut i: i64 = 0;
-    while i != delta {
-        if delta < 0 || i >= MAX_CHAIN {
-            // OCaml never reaches [delta]: the first step's errors, then the overflow
-            if i == 0 {
-                raw_counter_agent((true, first_link), (i == int63::sub(delta, 1), last_link), first_link, first_link, sigs, equal)?;
-            }
-            return Err(stack_overflow());
-        }
+    while i < delta {
         let is_first = i == 0;
         let is_last = i == int63::sub(delta, 1);
         out.push(raw_counter_agent(
@@ -658,7 +648,8 @@ fn add_incr(first_link: i64, last_link: i64, delta: i64, equal: bool, sigs: &Sig
     Ok(out)
 }
 
-/// `link_incr sigs 0 nb ag_info equal link loc min_value delta`.
+/// `link_incr sigs 0 nb ag_info equal link loc min_value delta` (a loop; it
+/// stops at `i >= nb`, see the module docs).
 #[allow(clippy::too_many_arguments)]
 fn link_incr(
     sigs: &Signatures,
@@ -671,7 +662,7 @@ fn link_incr(
 ) -> KResult<RuleMixture> {
     let mut out = Vec::new();
     let mut i: i64 = 0;
-    while i != nb {
+    while i < nb {
         let is_first = i == 0;
         let is_last = i == int63::sub(nb, 1);
         let ra = make_counter_agent(
@@ -683,9 +674,6 @@ fn link_incr(
             loc,
             delta > 0,
         )?;
-        if nb < 0 || i >= MAX_CHAIN {
-            return Err(stack_overflow());
-        }
         out.push(ra);
         i += 1;
     }

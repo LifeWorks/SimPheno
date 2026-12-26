@@ -422,10 +422,11 @@ fn float_of_json(j: &Json) -> JResult<f64> {
     }
 }
 
+/// `int_of_json` with the UB-36 fix (upstream said "Not a correct float")
 fn int_of_json(j: &Json) -> JResult<i64> {
     match j {
         Json::Int(i) => Ok(*i),
-        x => Err(type_error("Not a correct float", x)),
+        x => Err(type_error("Not a correct int", x)),
     }
 }
 

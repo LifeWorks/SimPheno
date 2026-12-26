@@ -8,9 +8,10 @@
 //! * `min`/`max` use OCaml's `if a <= b then a else b` (NaN-sensitive).
 //! * `compare` uses `Stdlib.compare` (NaN smallest, equal to itself).
 //! * `int_of_float` follows x86-64 `cvttsd2si` + tagging (NaN gives 0).
-//! * **upstream bug** `Tools.pow64` squares the accumulator while scanning
-//!   exponent bits from the low end, so `pow (I64 3) (I64 2) = I64 3`.
-//!   Reproduced on purpose; see `tests::pow64_quirk`.
+//! * `Tools.pow64` with the UB-2 fix: right-to-left square-and-multiply
+//!   (upstream squared the accumulator while scanning the exponent bits
+//!   from the low end, so `pow (I64 3) (I64 2)` was `I64 3`); `Int64`
+//!   wrap-around kept. See `tests::ub2_pow64_exponents`.
 
 use crate::operator::{BinAlgOp, CompareOp, UnAlgOp};
 use ocaml_compat::int63::{self, DivisionByZero};
@@ -131,14 +132,19 @@ fn tools_pow(i: i64, j: i64) -> Result<i64, NbrError> {
     Ok(accu)
 }
 
-/// `Tools.pow64`, reproduced with its upstream bug (see module docs).
+/// `Tools.pow64` with the UB-2 fix (see module docs): `aux base k accu`
+/// squares the base and multiplies it into the accumulator for each set
+/// bit, scanning the exponent from the low end; 64-bit wrap-around.
 fn tools_pow64(x: i64, n: i64) -> Result<i64, NbrError> {
     if n < 0 {
         return Err(NbrError::Failure("Assert_failure tools.ml"));
     }
-    let (mut k, mut accu) = (n, 1i64);
+    let (mut base, mut k, mut accu) = (x, n, 1i64);
     while k != 0 {
-        accu = if k & 1 == 0 { accu.wrapping_mul(accu) } else { x.wrapping_mul(accu.wrapping_mul(accu)) };
+        if k & 1 != 0 {
+            accu = base.wrapping_mul(accu);
+        }
+        base = base.wrapping_mul(base);
         k /= 2;
     }
     Ok(accu)
@@ -424,10 +430,22 @@ impl Nbr {
 mod tests {
     use super::*;
 
+    /// UB-2: `I64` powers are right for every exponent (upstream gave
+    /// `x^(bit-reverse of n)`, e.g. `3^2 = 3`), with `Int64` wrap-around.
     #[test]
-    fn pow64_quirk() {
-        assert!(matches!(I64(3).pow(I64(2)), Ok(I64(3))));
+    fn ub2_pow64_exponents() {
+        assert!(matches!(I64(3).pow(I64(2)), Ok(I64(9))));
         assert!(matches!(I(3).pow(I(2)), Ok(I(9))));
+        for x in [0i64, 1, -1, 2, 3, -3, 7, 10, 1 << 31, i64::MAX, i64::MIN] {
+            let mut expect = 1i64;
+            for n in 0..=64i64 {
+                assert_eq!(tools_pow64(x, n), Ok(expect), "{x}^{n}");
+                expect = expect.wrapping_mul(x);
+            }
+        }
+        assert!(matches!(I64(2).pow(I64(6)), Ok(I64(64))));
+        assert!(matches!(I(2).pow(I64(10)), Ok(I64(1024))));
+        assert!(tools_pow64(2, -1).is_err());
     }
 
     #[test]

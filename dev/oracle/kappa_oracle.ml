@@ -1191,16 +1191,21 @@ let handle req =
     (* Phase 3c: build a Pattern.PreEnv from LKappa rules / mixtures through
        Pattern_compiler, finalize it, and dump everything. JSON inputs are
        sent as text (the OCaml readers are key-order sensitive). The contact
-       map is Contact_map.to_yojson text: of_yojson reverses both array
-       levels (UB-13), so it is reversed back here. Stops at the first
-       exception. *)
+       map is Contact_map.to_yojson text: the unpatched of_yojson reverses
+       both array levels (UB-13), so its result is reversed back here,
+       unless it already writes the text back (an oracle built with the
+       UB-13 fix). Stops at the first exception. *)
     let str k = Yojson.Basic.Util.to_string (field k req) in
     let jstr k = Yojson.Basic.from_string (str k) in
     let filenames = Array.of_list (List.map Yojson.Basic.Util.to_string (Yojson.Basic.Util.to_list (field "filenames" req))) in
     let sigs = Signature.of_json (jstr "sigs") in
     let contact_map =
-      Array.map (fun a -> Array.of_list (List.rev (Array.to_list a)))
-        (Array.of_list (List.rev (Array.to_list (Contact_map.of_yojson (jstr "contact_map")))))
+      let j = jstr "contact_map" in
+      let cm = Contact_map.of_yojson j in
+      if Contact_map.to_yojson cm = j then cm
+      else
+        Array.map (fun a -> Array.of_list (List.rev (Array.to_list a)))
+          (Array.of_list (List.rev (Array.to_list cm)))
     in
     let counters_info = Counters_info.of_yojson ~filenames (jstr "counters_info") in
     let sharing =

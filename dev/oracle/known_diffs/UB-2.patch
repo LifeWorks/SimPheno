@@ -1,0 +1,22 @@
+--- a/core/dataStructures/tools.ml
++++ b/core/dataStructures/tools.ml
+@@ -84,15 +84,15 @@
+ 
+ let pow64 x n =
+   assert (n >= Int64.zero);
+-  let rec aux k accu =
++  let rec aux base k accu = (* UB-2: right-to-left square-and-multiply *)
+     if k = Int64.zero then
+       accu
+     else if Int64.logand k Int64.one = Int64.zero then
+-      aux (div2 k) (Int64.mul accu accu)
++      aux (Int64.mul base base) (div2 k) accu
+     else
+-      aux (div2 k) (Int64.mul x (Int64.mul accu accu))
++      aux (Int64.mul base base) (div2 k) (Int64.mul base accu)
+   in
+-  aux n Int64.one
++  aux x n Int64.one
+ 
+ let cantor_pairing x y =
+   let s = x + y in

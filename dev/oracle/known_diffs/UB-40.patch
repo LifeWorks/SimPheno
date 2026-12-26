@@ -1,0 +1,17 @@
+--- a/core/classical_graphs/graph_loggers.ml
++++ b/core/classical_graphs/graph_loggers.ml
+@@ -950,12 +950,12 @@
+           match attributes.edge_style with
+           | Graph_loggers_sig.Plain -> bool
+           | Graph_loggers_sig.Dotted ->
+-            let () =
++            let () = between_attributes_in_dot logger bool (* UB-40 *) in let () =
+               Loggers.fprintf (Graph_loggers_sig.lift logger) "style=\"dotted\""
+             in
+             true
+           | Graph_loggers_sig.Dashed ->
+-            let () =
++            let () = between_attributes_in_dot logger bool (* UB-40 *) in let () =
+               Loggers.fprintf (Graph_loggers_sig.lift logger) "style=\"dashed\""
+             in
+             true

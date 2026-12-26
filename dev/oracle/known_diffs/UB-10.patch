@@ -1,0 +1,20 @@
+--- a/core/grammar/ast.ml
++++ b/core/grammar/ast.ml
+@@ -755,7 +755,7 @@
+     raise (Yojson.Basic.Util.Type_error ("Incorrect agent modification", x))
+ 
+ let agent_to_json ~counter_to_json filenames = function
+-  | Absent _ -> `Null
++  | Absent loc -> (match Loc.yojson_of_annoted ~filenames (fun () -> `Null) ((), loc) with `Assoc [ _; ("loc", l) ] -> `Assoc [ "absent", l ] | _ -> `Null) (* UB-10: keep the location *)
+   | Present (na, l, m) ->
+     JsonUtil.smart_assoc
+       [
+@@ -765,7 +765,7 @@
+       ]
+ 
+ let agent_of_json ~site_of_json filenames = function
+-  | `Null -> Absent Loc.dummy
++  | `Null -> Absent Loc.dummy | `Assoc [ ("absent", l) ] -> Absent (snd (Loc.annoted_of_yojson ~filenames (fun _ -> ()) (`Assoc [ ("val", `Null); ("loc", l) ]))) (* UB-10 *)
+   | `Assoc [ ("name", n); ("sig", s); ("mod", m) ]
+   | `Assoc [ ("sig", s); ("name", n); ("mod", m) ]
+   | `Assoc [ ("name", n); ("mod", m); ("sig", s) ]

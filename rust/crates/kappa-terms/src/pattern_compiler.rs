@@ -74,6 +74,9 @@ fn new_switch(s: Switching) -> Switching {
 
 type Previous = Vec<(Vec<WAgent>, Vec<Todo>)>;
 
+/// `aux_ags`: with no agent left, the alternative `current` (kept in
+/// mixture order, i.e. OCaml's `List.rev current`) is consed onto
+/// `previous`; else [`aux_one`] on the next agent.
 fn aux_ags(
     cm: &ContactMap,
     free_id: i64,
@@ -84,9 +87,7 @@ fn aux_ags(
 ) -> KResult<Previous> {
     match tail.split_first() {
         None => {
-            let mut cur = current;
-            cur.reverse();
-            previous.insert(0, (cur, todos));
+            previous.insert(0, (current, todos));
             Ok(previous)
         }
         // each branch of an `LNK_SOME` fork must see the unprocessed agents
@@ -95,24 +96,41 @@ fn aux_ags(
     }
 }
 
+/// `aux_one`. OCaml's `aux_one` and `aux_ags` call each other in tail
+/// position (one call per agent and per site); here that is a loop, so the
+/// depth of the Rust stack does not grow with the number of agents (a
+/// counter chain of 10^5 agents overflowed a 2 MB thread stack). Only the
+/// `LNK_SOME` fork recurses (once per forking site).
 #[allow(clippy::too_many_arguments)]
-fn aux_one(
+fn aux_one<'a>(
     cm: &ContactMap,
     mut free_id: i64,
-    previous: Previous,
-    current: Vec<WAgent>,
+    mut previous: Previous,
+    mut current: Vec<WAgent>,
     mut todos: Vec<Todo>,
-    ag_tail: &[WAgent],
-    ag: &WAgent,
+    mut ag_tail: &'a [WAgent],
+    mut ag: &'a WAgent,
     mut ports: Vec<RaPort>,
     mut i: usize,
 ) -> KResult<Previous> {
-    let ty = ag.ty;
     loop {
+        let ty = ag.ty;
         if i == ports.len() {
-            let mut cur = current;
-            cur.insert(0, WAgent { ports, ..ag.clone() });
-            return aux_ags(cm, free_id, previous, cur, todos, ag_tail);
+            current.push(WAgent { ports, ..ag.clone() });
+            // aux_ags, inline
+            match ag_tail.split_first() {
+                None => {
+                    previous.insert(0, (current, todos));
+                    return Ok(previous);
+                }
+                Some((next, rest)) => {
+                    ag = next;
+                    ag_tail = rest;
+                    ports = next.ports.clone();
+                    i = 0;
+                    continue;
+                }
+            }
         }
         let ((link, pos), s) = ports[i].clone();
         match link {
