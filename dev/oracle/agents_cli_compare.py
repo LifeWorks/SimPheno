@@ -7,13 +7,21 @@ Each case runs a binary with arguments and a short stdin; stdout, stderr
 and the exit status must be identical (the version string of --version is
 masked: DV-2). The switchman cases also run in directories missing some
 agents, and with odd delimiters.
+
+Golden files (dev/oracle/golden.py, harness "agents_cli"): with
+KAPPA_GOLDEN=SET the OCaml outcomes of each case (every distinct outcome of
+its runs: 60 runs for the racy missing-agent cases) come from the golden set
+and OCAML_BIN_DIR is not used; KAPPA_GOLDEN_RECORD=STAGE records them (all
+60 runs of a racy case, not stopping at the first match).
 """
 import os, re, shutil, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import golden  # noqa: E402
 import known_diffs  # noqa: E402
 
 KD = known_diffs.load()
+G = golden.store('agents_cli')
 
 D = b'\x1e'
 O, R, OUT = sys.argv[1:4]
@@ -70,16 +78,17 @@ for dl, inp in [('a', b'[1,["FileCatalog"]]a[2,["FileCreate",0,"x","%agent: A()"
 # missing agents
 for agents in [[], ['KaMoHa'], ['KaMoHa', 'KaSimAgent'], ['KaSimAgent', 'KaSaAgent']]:
     cases.append(('dir:' + ','.join(agents), [], INPUT, agents))
+replay = G is not None and G.mode == 'replay'
 for name, args, inp, agents in cases:
     n += 1
     if agents is not None:
-        eo = os.path.join(mkdir('o-' + str(n), O, agents), 'KappaSwitchman')
+        eo = None if replay else os.path.join(mkdir('o-' + str(n), O, agents), 'KappaSwitchman')
         er = os.path.join(mkdir('r-' + str(n), R, agents), 'KappaSwitchman')
     elif name == 'KappaSwitchman':
-        eo = os.path.join(mkdir('o-sw', O, ['KaMoHa', 'KaSimAgent', 'KaSaAgent']), 'KappaSwitchman')
+        eo = None if replay else os.path.join(mkdir('o-sw', O, ['KaMoHa', 'KaSimAgent', 'KaSaAgent']), 'KappaSwitchman')
         er = os.path.join(mkdir('r-sw', R, ['KaMoHa', 'KaSimAgent', 'KaSaAgent']), 'KappaSwitchman')
     else:
-        eo, er = os.path.join(O, name), os.path.join(R, name)
+        eo, er = None if replay else os.path.join(O, name), os.path.join(R, name)
     norm = lambda r, e: (r[0], r[1].replace(os.path.dirname(e).encode(), b'<dir>'), r[2])
     # with missing agents, OCaml notices the failed exec of an agent when
     # its event loop handles SIGCHLD: a race with the first request (UB-152);
@@ -87,13 +96,22 @@ for name, args, inp, agents in cases:
     reps = 60 if agents is not None else 1
     to = 10 if agents is not None else 60
     b = norm(run(er, args, inp, timeout=to), er)
-    seen = []
-    for _ in range(reps):
-        a = norm(run(eo, args, inp, timeout=to), eo)
-        if a not in seen:
-            seen.append(a)
-        if a == b:
-            break
+    gk = {'name': name, 'args': args, 'input': inp, 'agents': agents, 'reps': reps}
+
+    def ocaml_outcomes():
+        seen = []
+        for _ in range(reps):
+            a = norm(run(eo, args, inp, timeout=to), eo)
+            if a not in seen:
+                seen.append(a)
+            if a == b and not G:  # record: every run, whatever Rust gives
+                break
+        return seen
+    try:
+        seen = golden.call(G, gk, ocaml_outcomes, name)
+    except golden.Missing:
+        seen = []
+        print('golden: no record for', name, args)
     # with a missing agent the Rust switchman knows at once that the exec
     # failed and refuses every request (UB-152); an OCaml race that ends
     # otherwise in all its runs (an answer, SIGPIPE, a hang) is
@@ -117,4 +135,8 @@ for name, args, inp, agents in cases:
     else:
         print('DIFF', name, args, ''.join('\n O %r' % (a,) for a in seen), '\n R', b)
 print('agents cli: %d/%d identical' % (ok, n) + (', %d known diffs' % kn if kn else ''))
+if G:
+    print('golden %s: %s (flavour %s)' % (G.mode, G.root, golden.flavour()))
+    if G.mode == 'record':
+        golden.provenance_to(G.root)
 sys.exit(0 if ok + kn == n else 1)

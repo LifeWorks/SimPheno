@@ -10,8 +10,15 @@ CORPUSDIR: agent_compare.sh's corpus (one SimulationLoad per model).
 Env SIBLINGS=1: each mutant breaks two siblings of one JSON node (which
 error comes first), else 1-3 random mutations. Differing inputs are
 saved in OUTDIR.
+
+Golden files (dev/oracle/golden.py, harness "agent_astfuzz"): with
+KAPPA_GOLDEN=SET the OCaml outcome of each mutant (keyed by its input) comes
+from the golden set and OCAML_AGENT is not run; KAPPA_GOLDEN_RECORD=STAGE
+records them.
 """
 import json, os, random, subprocess, sys, glob, tempfile
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import golden  # noqa: E402
 sys.setrecursionlimit(1000000)
 from multiprocessing import Pool
 D = b'\x1e'
@@ -40,7 +47,23 @@ def get(x, p):
     for k in p: x = x[k]
     return x
 
-VALS = [None, 0, 1, -1, 2.5, "", "x", "A", True, [], {}, [None], {"val": "x"}, {"file": 1}, 99]
+VALS_ = [None, 0, 1, -1, 2.5, "", "x", "A", True, [], {}, [None], {"val": "x"}, {"file": 1}, 99]
+
+
+class _Vals(object):
+    """VALS, a fresh copy of the value each time: a shared mutable value
+    (the list or dict put into an AST) would be changed by a later
+    mutation, and the mutants would depend on which cases a worker ran
+    before (the golden files key the OCaml outcome by the input)"""
+
+    def __len__(self):
+        return len(VALS_)
+
+    def __getitem__(self, i):
+        return json.loads(json.dumps(VALS_[i]))
+
+
+VALS = _Vals()
 
 def mutate(rnd, ast):
     ns = list(nodes(ast))
@@ -97,9 +120,12 @@ def case(i):
     m = json.dumps(j, separators=(',', ':')).encode()
     inp = m + D + b'{"id":2,"data":"SimulationInfo"}' + D
     try:
-        a = run(O, inp); b = run(R, inp)
+        a = golden.call(golden.store('agent_astfuzz'), {'stdin': inp}, lambda: run(O, inp), 'case%d' % i)
+        b = run(R, inp)
     except subprocess.TimeoutExpired:
         return i, 'timeout', None
+    except golden.Missing:
+        return i, 'DIFF', 'no golden record' 
     if a != b:
         open('%s/case%d.req' % (OUT, i), 'wb').write(inp)
         return i, 'DIFF', (a[1][-300:], b[1][-300:], a[2], b[2], a[0][-200:], b[0][-200:])

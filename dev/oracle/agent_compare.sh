@@ -25,22 +25,49 @@
 # KappaSwitchman / KaMoHa in the Rust bin dir only (kbin-rust: with
 # RUST_KASA_AGENT=1 too, the all-Rust stack of step 3 and tests/kappy;
 # kbin-ocaml stays the OCaml stack, except for RUST_KASA_AGENT).
+#
+# Golden files (dev/oracle/golden.py; docs/rust-rewrite/TESTING.md): with
+# KAPPA_GOLDEN_RECORD=STAGE (record) the run is the live one, with a pure
+# OCaml stack on the OCaml side (RUST_KASA_AGENT applies to the Rust stack
+# only), and the inputs made with the OCaml stack (corpus/, scen/, swrec/:
+# harness "agent", files/) and every OCaml output (harnesses agent_direct,
+# agent_sw, agent_malformed, agent_astfuzz) are recorded. With KAPPA_GOLDEN=SET
+# (replay) OCAML_BIN_DIR is ignored, the inputs are the frozen ones, the OCaml
+# outputs come from the golden set and the Rust stack is all Rust (every
+# agent from RUST_BIN_DIR, whatever RUST_* says).
 set -u
-O=$(cd "$1" && pwd); R=$(cd "$2" && pwd); OUT=$3; NFUZZ=${4:-300}
+R=$(cd "$2" && pwd); OUT=$3; NFUZZ=${4:-300}
 PY=${PYTHON:-python3}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); A=$ROOT/dev/oracle/agent
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+GOLDEN=$(python3 -I "$ROOT/dev/oracle/golden.py" mode) || exit 2
+if [ "$GOLDEN" = replay ]; then
+  O=/nonexistent-ocaml-golden-mode; OEXE=$O/KaSimAgent
+  GF=$(python3 -I "$ROOT/dev/oracle/golden.py" files agent) || exit 2
+  echo "golden replay: inputs from $GF, OCaml outputs from the golden set" >&2
+  RUST_SWITCHMAN=1 RUST_KAMOHA=1 RUST_KASA_AGENT=1
+else
+O=$(cd "$1" && pwd)
 # patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim): the OCaml
 # KaSimAgent, KappaSwitchman, KaMoHa and KaStor come from there
 # (docs/rust-rewrite/KNOWN_DIFFS.md)
 O=$("$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$O" "$OUT/.bin-ocaml-patched") || exit 2
 OEXE=$(readlink -f "$O/KaSimAgent")
+fi
 # bin dirs: KappaSwitchman finds its agents next to its own executable
 mk_bin() { # dir agent [rust]
-  mkdir -p "$1"; cp -f "$(readlink -f "$O/KappaSwitchman")" "$1/KappaSwitchman"
+  mkdir -p "$1"
+  if [ "$GOLDEN" = replay ]; then
+    [ -n "${3:-}" ] || return 0   # no OCaml stack
+    cp -f "$(readlink -f "$R/KappaSwitchman")" "$1/KappaSwitchman"
+    for x in KaMoHa KaSaAgent KaStor; do ln -sfn "$(readlink -f "$R/$x")" "$1/$x"; done
+    ln -sfn "$2" "$1/KaSimAgent"; return 0
+  fi
+  cp -f "$(readlink -f "$O/KappaSwitchman")" "$1/KappaSwitchman"
   for x in KaMoHa KaSaAgent KaStor; do ln -sfn "$(readlink -f "$O/$x")" "$1/$x"; done
-  # env RUST_KASA_AGENT=1: the Rust KaSaAgent in every bin dir (Phase 8d)
-  if [ -n "${RUST_KASA_AGENT:-}" ]; then ln -sfn "$(readlink -f "$R/KaSaAgent")" "$1/KaSaAgent"; fi
+  # env RUST_KASA_AGENT=1: the Rust KaSaAgent in every bin dir (Phase 8d);
+  # recording the golden files: in the Rust bin dir only (a pure OCaml stack)
+  if [ -n "${RUST_KASA_AGENT:-}" ] && { [ "$GOLDEN" != record ] || [ -n "${3:-}" ]; }; then ln -sfn "$(readlink -f "$R/KaSaAgent")" "$1/KaSaAgent"; fi
   # Phase 10: the Rust switchman / KaMoHa in the Rust bin dir
   if [ -n "${3:-}" ] && [ -n "${RUST_SWITCHMAN:-}" ]; then cp -f "$(readlink -f "$R/KappaSwitchman")" "$1/KappaSwitchman"; fi
   if [ -n "${3:-}" ] && [ -n "${RUST_KAMOHA:-}" ]; then ln -sfn "$(readlink -f "$R/KaMoHa")" "$1/KaMoHa"; fi
@@ -64,14 +91,29 @@ EOS
 chmod +x "$OUT/kasimagent-rec" "$OUT/kbin-swrec/bin/KappaSwitchman"
 cd "$ROOT"
 MODELS=$(ls tests/integration/{simulation,compiler,cflows,boolean_parameters,trace_analysis,kade,error}/*/*.ka examples/*.ka dev/oracle/agent/models/*.ka 2>/dev/null)
+# golden: the frozen inputs (replay) / record them (record)
+golden_inputs() { # dir: corpus | scen | swrec
+  if [ "$GOLDEN" = replay ]; then
+    rm -rf "${OUT:?}/$1"; cp -R "$GF/$1" "$OUT/$1"
+  elif [ "$GOLDEN" = record ]; then
+    local G; G=$(python3 -I "$ROOT/dev/oracle/golden.py" files agent)
+    mkdir -p "$G"; rm -rf "${G:?}/$1"; cp -R "$OUT/$1" "$G/$1"
+  fi
+}
 # 1 (models already in OUT/corpus are not loaded again)
+if [ "$GOLDEN" = replay ]; then golden_inputs corpus; else
 for m in $MODELS; do
   [ -d "$OUT/corpus/$(echo "$m" | sed 's#/#__#g')" ] && continue
   timeout 60 "$PY" "$A/collect.py" "$OUT/kbin-rec/bin" "$OUT/corpus" "$m" > /dev/null 2>&1
 done
+golden_inputs corpus
+fi
 # 2
 rm -rf "$OUT/scen" "$OUT/direct"; mkdir -p "$OUT/direct"
+if [ "$GOLDEN" = replay ]; then golden_inputs scen; else
 python3 "$A/gen.py" "$OUT/corpus" "$OUT/scen" "$NFUZZ"
+golden_inputs scen
+fi
 for f in "$OUT"/scen/*.req; do
   n=$(basename "$f" .req)
   # 1800 s: since UB-25 (plot range) the sessions with a bad plot request go
@@ -84,9 +126,12 @@ done > "$OUT/direct.txt"
 echo "direct: $(grep -c '^OK' "$OUT/direct.txt") OK / $(wc -l < "$OUT/direct.txt")"
 # 3
 rm -rf "$OUT/swrec" "$OUT/sw"; mkdir -p "$OUT/sw"
+if [ "$GOLDEN" = replay ]; then golden_inputs swrec; else
 for m in $(echo "$MODELS" | awk 'NR%4==0'); do
   SWITCHMAN_REC=$OUT/swrec KASIMAGENT_REC=$OUT/junk timeout 120 "$PY" "$A/sw_scen.py" "$OUT/kbin-swrec/bin" "$m" > /dev/null 2>&1
 done
+golden_inputs swrec
+fi
 for f in "$OUT"/swrec/*.req; do
   KASIMAGENT_REC=$OUT/junk timeout 600 python3 "$A/diff_sw.py" "$OUT/kbin-ocaml/bin/KappaSwitchman" "$OUT/kbin-rust/bin/KappaSwitchman" "$f" "$OUT/sw/$(basename "$f" .req)" 2>&1 | tail -1
 done > "$OUT/switchman.txt"
@@ -102,3 +147,9 @@ tail -1 "$OUT/malformed.txt"
 python3 "$A/astfuzz.py" "$OEXE" "$R/KaSimAgent" "$OUT/corpus" 2000 1 "${JOBS:-8}" "$OUT/astfuzz" > "$OUT/astfuzz.txt" 2>&1
 SIBLINGS=1 python3 "$A/astfuzz.py" "$OEXE" "$R/KaSimAgent" "$OUT/corpus" 2000 7 "${JOBS:-8}" "$OUT/astfuzz" > "$OUT/astfuzz_siblings.txt" 2>&1
 echo "ast mutants: $(tail -1 "$OUT/astfuzz.txt"); siblings: $(tail -1 "$OUT/astfuzz_siblings.txt")"
+if [ "$GOLDEN" = record ]; then
+  for h in agent agent_direct agent_sw agent_malformed agent_astfuzz; do
+    G=$(python3 -I "$ROOT/dev/oracle/golden.py" dir $h) && python3 -I "$ROOT/dev/oracle/golden.py" provenance "$G/provenance.json"
+  done
+fi
+[ "$GOLDEN" = live ] || echo "golden $GOLDEN ($(python3 -I "$ROOT/dev/oracle/golden.py" flavour))"

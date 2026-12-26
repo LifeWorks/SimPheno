@@ -28,6 +28,16 @@
 //! `<KAPPA_KASTOR_OUT>/timeouts.txt` so that they can be rerun with a
 //! longer limit. Rust timing out alone is a failure. Missing OCaml
 //! binary: failure unless `KAPPA_SKIP_ORACLE=1`.
+//!
+//! Golden files (dev/oracle/golden.py, harness `kastor_cli`;
+//! docs/rust-rewrite/TESTING.md): with `KAPPA_GOLDEN=SET` the OCaml run of
+//! each case is read from the golden set (`files/runs/NAME/`: the input it
+//! was recorded for, stdout, stderr, exit code, files) and no OCaml binary
+//! is needed; the default traces are the frozen ones (`files/traces/`). A
+//! case whose input differs from the recorded one fails. With
+//! `KAPPA_GOLDEN_RECORD=STAGE` the OCaml runs and the generated traces are
+//! also recorded. The work directory and the repository are stored as
+//! `@WORK@` and `@REPO@` in the recorded inputs and outputs.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -44,6 +54,9 @@ fn repo() -> PathBuf {
 /// (dev/oracle/known_diffs/build_patched.sh) when there is one (the story
 /// table has UB-61 and UB-62 fixed), else the repository's.
 fn ocaml() -> Option<PathBuf> {
+    if golden() == Golden::Replay {
+        return Some(PathBuf::from("/nonexistent-ocaml-golden-mode"));
+    }
     let patched = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
         .map(|p| PathBuf::from(p).join("KaStor"))
         .filter(|p| p.exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"));
@@ -62,12 +75,15 @@ fn rust() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_KaStor"))
 }
 
-fn work(sub: &str) -> PathBuf {
-    let base = match std::env::var("KAPPA_KASTOR_OUT") {
+fn work_base() -> PathBuf {
+    match std::env::var("KAPPA_KASTOR_OUT") {
         Ok(d) => PathBuf::from(d),
         Err(_) => PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kastor-compare"),
-    };
-    let d = base.join(sub);
+    }
+}
+
+fn work(sub: &str) -> PathBuf {
+    let d = work_base().join(sub);
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -80,6 +96,139 @@ struct Run {
     err: Vec<u8>,
     code: Option<i32>,
     files: BTreeMap<String, Vec<u8>>,
+}
+
+/// The golden-file mode (dev/oracle/golden.py)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Golden {
+    Live,
+    Replay,
+    Record,
+}
+
+fn golden() -> Golden {
+    let set = |v: &str| std::env::var_os(v).is_some_and(|x| !x.is_empty());
+    match (set("KAPPA_GOLDEN"), set("KAPPA_GOLDEN_RECORD")) {
+        (true, false) => Golden::Replay,
+        (false, true) => Golden::Record,
+        (false, false) => Golden::Live,
+        (true, true) => panic!("KAPPA_GOLDEN and KAPPA_GOLDEN_RECORD are exclusive"),
+    }
+}
+
+/// `files/` of the harness `kastor_cli` (replay: extracted and checked by
+/// golden.py; record: the staging directory)
+fn golden_files() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let o = Command::new("python3")
+            .args(["-I"])
+            .arg(repo().join("dev/oracle/golden.py"))
+            .args(["dir", "kastor_cli"])
+            .stderr(Stdio::inherit())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "golden.py dir kastor_cli failed");
+        PathBuf::from(String::from_utf8(o.stdout).unwrap().trim()).join("files")
+    })
+    .clone()
+}
+
+fn replace_all(b: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    if from.is_empty() {
+        return b.to_vec();
+    }
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i..].starts_with(from) {
+            o.extend_from_slice(to);
+            i += from.len();
+        } else {
+            o.push(b[i]);
+            i += 1;
+        }
+    }
+    o
+}
+
+/// (placeholder, path) pairs, the longest path first (the work directory
+/// may be under the repository)
+fn golden_roots() -> Vec<(&'static [u8], Vec<u8>)> {
+    let mut v: Vec<(&'static [u8], Vec<u8>)> = vec![
+        (b"@WORK@", work_base().to_string_lossy().into_owned().into_bytes()),
+        (b"@REPO@", repo().to_string_lossy().into_owned().into_bytes()),
+    ];
+    v.sort_by_key(|(_, p)| std::cmp::Reverse(p.len()));
+    v
+}
+
+fn portable(b: &[u8]) -> Vec<u8> {
+    golden_roots().iter().fold(b.to_vec(), |b, (k, p)| replace_all(&b, p, k))
+}
+
+fn localize(b: &[u8]) -> Vec<u8> {
+    golden_roots().iter().fold(b.to_vec(), |b, (k, p)| replace_all(&b, k, p))
+}
+
+/// What determines a case's OCaml run (portable)
+fn golden_input(args: &[String], stdin: Option<&[u8]>, envs: &[(&str, &str)]) -> Vec<u8> {
+    let mut v = Vec::new();
+    for a in args {
+        v.extend_from_slice(a.as_bytes());
+        v.push(0);
+    }
+    v.extend_from_slice(b"\0stdin\0");
+    match stdin {
+        Some(i) => v.extend_from_slice(i),
+        None => v.extend_from_slice(b"(none)"),
+    }
+    v.extend_from_slice(b"\0env\0");
+    for (k, x) in envs {
+        v.extend_from_slice(format!("{k}={x}\0").as_bytes());
+    }
+    portable(&v)
+}
+
+fn golden_save(name: &str, input: &[u8], r: &Run) {
+    let d = golden_files().join("runs").join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("files")).unwrap();
+    std::fs::write(d.join("input"), input).unwrap();
+    std::fs::write(d.join("stdout"), portable(&r.out)).unwrap();
+    std::fs::write(d.join("stderr"), portable(&r.err)).unwrap();
+    std::fs::write(d.join("code"), format!("{:?}", r.code)).unwrap();
+    let mut list = String::new();
+    for (i, (f, b)) in r.files.iter().enumerate() {
+        std::fs::write(d.join("files").join(i.to_string()), portable(b)).unwrap();
+        list.push_str(f);
+        list.push('\n');
+    }
+    std::fs::write(d.join("files.txt"), list).unwrap();
+}
+
+/// The recorded OCaml run of a case, or why there is none
+fn golden_load(name: &str, input: &[u8]) -> Result<Run, String> {
+    let d = golden_files().join("runs").join(name);
+    let rec = std::fs::read(d.join("input")).map_err(|_| format!("no golden record of {name}"))?;
+    if rec != input {
+        return Err(format!("golden record of {name} was made for another input ({})", first_diff(&rec, input)));
+    }
+    let code = std::fs::read_to_string(d.join("code")).unwrap();
+    let code = match code.trim() {
+        "None" => None,
+        c => Some(c.trim_start_matches("Some(").trim_end_matches(')').parse().unwrap()),
+    };
+    let mut files = BTreeMap::new();
+    for (i, f) in std::fs::read_to_string(d.join("files.txt")).unwrap().lines().enumerate() {
+        files.insert(f.to_string(), localize(&std::fs::read(d.join("files").join(i.to_string())).unwrap()));
+    }
+    Ok(Run {
+        out: localize(&std::fs::read(d.join("stdout")).unwrap()),
+        err: localize(&std::fs::read(d.join("stderr")).unwrap()),
+        code,
+        files,
+    })
 }
 
 fn collect(dir: &Path, rel: &str, files: &mut BTreeMap<String, Vec<u8>>) {
@@ -196,10 +345,24 @@ fn compare_env(name: &str, args: &[&str], stdin: Option<&[u8]>, envs: &[(&str, &
     std::fs::create_dir_all(&bin).unwrap();
     let link = bin.join("KaStor");
     let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(&oc, &link).unwrap();
-    let o = run(&link, &base.join("cwd"), &args, stdin, envs);
-    std::fs::rename(base.join("cwd"), base.join("ocaml")).unwrap();
-    std::fs::remove_file(&link).unwrap();
+    let o = if golden() == Golden::Replay {
+        match golden_load(name, &golden_input(&args, stdin, envs)) {
+            Ok(o) => o,
+            Err(e) => {
+                failures.push(format!("{name} {args:?}: {e}"));
+                return Outcome::Differ;
+            }
+        }
+    } else {
+        std::os::unix::fs::symlink(&oc, &link).unwrap();
+        let o = run(&link, &base.join("cwd"), &args, stdin, envs);
+        std::fs::rename(base.join("cwd"), base.join("ocaml")).unwrap();
+        std::fs::remove_file(&link).unwrap();
+        if golden() == Golden::Record {
+            golden_save(name, &golden_input(&args, stdin, envs), &o);
+        }
+        o
+    };
     std::os::unix::fs::symlink(rust(), &link).unwrap();
     let r = run(&link, &base.join("cwd"), &args, stdin, envs);
     std::fs::rename(base.join("cwd"), base.join("rust")).unwrap();
@@ -275,9 +438,22 @@ fn traces() -> Vec<PathBuf> {
 }
 
 /// A few traces of tests/integration/cflows models, by the OCaml KaSim
+/// (golden replay: the frozen ones, copied to the same places; record:
+/// also frozen)
 fn generate_traces() -> Vec<PathBuf> {
     let kasim = repo().join("_build/install/default/bin/KaSim");
     let mut v = Vec::new();
+    if golden() == Golden::Replay {
+        for name in ["abc", "side1", "create", "link_swapping_strong1"] {
+            let f = golden_files().join("traces").join(name).join("t.json");
+            if f.exists() {
+                let d = work(&format!("traces/{name}"));
+                std::fs::copy(&f, d.join("t.json")).unwrap();
+                v.push(d.join("t.json"));
+            }
+        }
+        return v;
+    }
     for (name, m, l) in [
         ("abc", "abc/abc.ka", 400),
         ("side1", "side-effects1/side-effects.ka", 300),
@@ -294,6 +470,11 @@ fn generate_traces() -> Vec<PathBuf> {
             .stderr(Stdio::null())
             .status();
         if d.join("t.json").exists() {
+            if golden() == Golden::Record {
+                let g = golden_files().join("traces").join(name);
+                std::fs::create_dir_all(&g).unwrap();
+                std::fs::copy(d.join("t.json"), g.join("t.json")).unwrap();
+            }
             v.push(d.join("t.json"));
         }
     }

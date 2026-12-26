@@ -449,3 +449,216 @@ suite's goldens (`make check` with the OCaml tools still passes on
 them), and regenerating them now would break it. They are replaced when
 the golden files are frozen (PLAN.md, Phase 11), from the final patched
 oracle or the Rust tools.
+
+## 6. Golden files (Phase 11a)
+
+The golden files are the recorded outputs of the OCaml oracle. With them,
+a comparison harness reads the OCaml side instead of running it, so the
+gates can run on a machine without the opam switch and without any OCaml
+binary (PLAN.md §12, Phase 11). Status: step 11a, the CLI-level
+harnesses (11a, uncommitted); step 11b (the Layer-2 `oracle_*` tests) is
+not done yet.
+
+### The switch
+
+One set of environment variables drives every harness (and is meant for
+the Rust tests of 11b too). `dev/oracle/golden.py` implements it.
+
+| Variable | Meaning |
+|---|---|
+| none of the two below | live mode, the default: the harness runs OCaml as before |
+| `KAPPA_GOLDEN=SET` | replay mode: the OCaml outputs come from the golden set `SET` (a directory such as `/data/fengs/kappa-hpc/golden/b6-v1`); the OCaml binary arguments are ignored and may not exist |
+| `KAPPA_GOLDEN_RECORD=STAGE` | record mode: the harness runs live and also writes the OCaml outputs to `STAGE/<flavour>/<harness>/` (uncompressed); `golden.py pack` compresses a stage into a set |
+| `KAPPA_GOLDEN_FLAVOUR` | `patched` (default) or `unpatched`. In record mode it must agree with `KNOWN_DIFFS_PATCHED_BIN` (set for patched, unset for unpatched) |
+| `KAPPA_GOLDEN_CACHE` | where the archives are extracted (default `$TMPDIR/kappa-golden`) |
+| `KAPPA_GOLDEN_NOVERIFY=1` | skip the sha256 check of the archives |
+
+The two flavours are the two oracles of section 1. **patched** is what the
+gate compares with: the harness run with
+`KNOWN_DIFFS_PATCHED_BIN=runs/11/patched-b6/bin`, so each harness records
+exactly the OCaml side it uses in the gate (for KaDE: the unpatched KaDE
+plus the hook reruns of the patched one). **unpatched** is the same
+harness run without the patched oracle: the reach measurements and the
+informational `.ref` check use it.
+
+### The layout of a set
+
+```
+/data/fengs/kappa-hpc/golden/<id>/                 (outside the repository)
+  MANIFEST.json                                    (copy of the checked-in manifest)
+  patched/<harness>.tar.xz  unpatched/<harness>.tar.xz
+dev/oracle/golden/<id>.json                        (checked in: the manifest)
+```
+
+The manifest lists every archive with its sha256, size, number of files
+and records, and its provenance: the git commit and the uncommitted files
+of the tree that recorded it, the tree of `core/`, the sha256 of the
+known-diff registry and its entries, the patched oracle's directory,
+`PATCHES` and `KASA_PATCHES`, and the sha256 of every OCaml binary
+(unpatched and patched). Replay checks each archive against the
+checked-in manifest before extracting it (once per cache directory, under
+a file lock), so a stale or foreign set is refused.
+
+An archive (`tar.xz`, members sorted, owners and dates zeroed) holds one
+harness directory with two kinds of content:
+
+- `rec/<hh>/<sha256>.json`: content-addressed records, one per OCaml run:
+  `{"key": INPUT, "value": OUTPUT, "name": CASE}` (dict order kept as
+  recorded: a harness may serialize a recorded value again, e.g. the
+  switchman ASTs). `INPUT` is what
+  determines the run (the binary's role, argv, stdin, the case's files,
+  the request stream), `OUTPUT` is what the harness compares. The file
+  name is the sha256 of the canonical JSON of `INPUT` (sorted keys, bytes
+  as `{"$b": base64}`, tuples as `{"$t": [...]}`). A replayed run looks
+  its input up; an input that changed since the recording has no record
+  and fails (`no golden record`, `NOGOLDEN`), it is never skipped.
+- `files/`: trees: the OCaml `output/` directories of the integration
+  tests, the frozen corpora (generated inputs), the lockstep traces.
+
+`meta.tar.xz` holds the patched oracle's metadata (`PATCHES`,
+`KASA_PATCHES`, the list of its binaries). In replay mode
+`golden.py stub-patched-bin` turns it into a directory of stub executables
+that stands for `KNOWN_DIFFS_PATCHED_BIN`, so that the KaDE hooks find
+the `PATCHES` file and the `only/UB-n/KaDE` names they check, while their
+reruns are served from records.
+
+The set is not published anywhere. Its layout (one directory, a manifest
+with checksums in the repository) is ready to be moved to a separate data
+repository or a release asset later: replay only needs `KAPPA_GOLDEN` to
+point at a directory with the archives listed in the checked-in manifest.
+
+### The harnesses
+
+| Harness | Archive | What is recorded | Replay |
+|---|---|---|---|
+| `integration_compare.sh` | `integration` | `files/KIND/TEST/output/` (every file but `*.ref`) and `files/KIND/TEST.status` of the OCaml side | the rust side runs **every** tool from `RUSTBIN` (there is no OCaml tool to mix in: `RUST_TOOLS` and `KASA_KINDS` are ignored); `RUSTBIN` = `golden` restores both sides from the set (the `.ref` check of a recorded flavour) |
+| `kasa_cli_compare.sh` | `kasa_cli` | per case stdout, stderr, exit code, the list of files of the case directory and the files the run added or changed | the case directory is rebuilt from the models and the recorded files |
+| `kade_compare.py` | `kade` | per case the OCaml run (exit, stdout, stderr, files); the hook reruns: the combined patched KaDE for every case, the `only/UB-n/KaDE` binaries for the cases where the combined one differs from the unpatched run; the KaSa syntax checks of `examples`; the `--fuzz` models (frozen, `files/fuzz-models-SEED0-N/`) | records; the frozen fuzz models; the stub patched bin. Paths of the repository, the scratch and the output directories are stored as `@REPO@`, `@WORK@`, `@OUT@` |
+| `kastor/tests/compare_ocaml.rs` (KaStor CLI) | `kastor_cli` | `files/runs/NAME/` (the input it was recorded for, stdout, stderr, exit code, files) and the four default traces made by the OCaml KaSim (`files/traces/`) | a case whose input differs from the recorded one fails; work directory and repository as `@WORK@`, `@REPO@` |
+| `interactive_compare.sh` | `interactive` | every distinct OCaml outcome seen for a session (`files/NAME/K/`; the runs stop at the first one identical to Rust's, as live) | OK if one recorded outcome is identical; the Rust KaSim runs next to the Rust KaStor |
+| `kasa_agent_compare.sh` (`kasa_agent_diff.py`) | `kasa_agent` | the ASTs of `oracle_kasa_ast.exe` (keyed by model name, syntax and bytes), the OCaml answers (keyed by stream and arguments), the fuzz models (frozen) | nothing OCaml is built or run (no `dune build`) |
+| `lockstep_suite.sh` / `lockstep_compare.sh` | `lockstep` | the traces of the OCaml KaSim (`LOCKSTEP_GOLDEN_RECORD=1`) | `lockstep_compare.sh golden DIR`; the suite ignores `KAPPABIN_FALLBACK` (the Rust KaSa too) |
+| `kamoha_compare.py` | `kamoha` | the interactive and the batch run of every session (batch always, whatever Rust gives) | records |
+| `agents_cli_compare.py` | `agents_cli` | every distinct OCaml outcome of each case (all 60 runs of the racy missing-agent cases, UB-152) | OK if Rust's outcome is recorded, else the registry decides as live |
+| `agent_compare.sh` | `agent` (+ `agent_direct`, `agent_sw`, `agent_malformed`, `agent_astfuzz`) | the inputs made with the OCaml stack: `files/corpus/` (the recorded `SimulationLoad` requests), `files/scen/`, `files/swrec/`; the OCaml transcripts of `diff.py`, `diff_sw.py`, `malformed.py`, `astfuzz.py`. Recorded with a pure OCaml stack (`RUST_KASA_AGENT` applies to the Rust stack only) | the frozen inputs; the Rust stack is all Rust (every agent from `RUSTBIN`) |
+| `switchman_compare.py` | `switchman` | the left (OCaml) stack's answers per session, the ASTs of `--kamoha` (keyed by the model text) | records; `--recorded` takes the frozen `swrec` that `agent_compare.sh` replays into its output directory |
+
+The known-diff registry works unchanged in replay mode: the rules see the
+recorded OCaml bytes. `ctx["ocaml_run"]` is the recorded output; the KaDE
+hooks' `ctx["rerun"]` is served from the recorded reruns; UB-152's
+racy cases compare with the recorded outcomes of 60 runs. No rule needed a
+"golden: KNOWN by rule" decision.
+
+Fuzz-driven inputs. The generated inputs are frozen in two ways: the
+corpora made by OCaml or by an external generator (the agent corpus and
+`swrec`, the kafuzz models of kade fuzz and kasa agent fuzz, the KaStor
+traces) are stored as files and used as such; the inputs of the seeded
+pure-Python mutators (`astfuzz.py`, `malformed.py`, the kamoha and
+switchman mutants, the kasa agent streams) are regenerated from those
+corpora and are stored with every record (`key`), so a replay checks that
+it sends exactly the recorded inputs (any change is `no golden record`).
+`astfuzz.py` used to put shared mutable values into its mutants, so a
+mutant depended on which cases a worker had run before; it now copies
+them (11a, uncommitted). Open-ended fuzzing (`kafuzz.py run|kasa|kade`)
+still needs a live oracle: its point is new inputs.
+
+### Recording and replaying
+
+Recording (one PBS job per part, each under an hour):
+`/data/fengs/kappa-hpc/runs/11/p11a/rec.sh PART FLAVOUR` (A: integration,
+kasa cli, kade; B: kasa agent, lockstep, kamoha, agents cli; C: agent
+stack; G: astfuzz on the frozen corpus; D: switchman; F: KaStor CLI and
+interactive; the patched direct session `fuzz099`, which takes 38 min with
+the OCaml agent and so exceeds `agent_compare.sh`'s 1800 s limit, is
+recorded alone by `runs/11/p11a/recE99.sh`), then
+
+```sh
+python3 -I dev/oracle/golden.py pack /data/fengs/kappa-hpc/golden/stage/b6-v1 /data/fengs/kappa-hpc/golden/b6-v1 b6-v1
+python3 -I dev/oracle/golden.py verify /data/fengs/kappa-hpc/golden/b6-v1
+```
+
+`pack` takes an optional list (`HARNESS`, `FLAVOUR/HARNESS`,
+`FLAVOUR/*`) to re-pack part of a set; the manifest is merged.
+
+Replaying the gate: `runs/11/p11a/grest1.sh` and `grest2.sh` (the golden
+versions of `rest1.sh` and `rest2.sh`) and `gtests.sh` (KaStor CLI,
+interactive), run under `runs/11/p11a/hide.sh SET`, which hides the
+oracle: it unsets the opam variables and `KNOWN_DIFFS_PATCHED_BIN`,
+reduces `PATH` to `/usr/bin:/bin`, and mounts empty tmpfs (a private
+mount namespace, `unshare -rm`) over the repository's `_build`, `~/.opam`
+and every `runs/11/patched*` directory, so no OCaml binary can run even
+by an absolute path:
+
+```sh
+G=/data/fengs/kappa-hpc/runs/11/p11a; SET=/data/fengs/kappa-hpc/golden/b6-v1
+dev/hpc/qrun.sh -n 48 -m 128gb -t 00:58:00 -N golden-rest1 -- $G/hide.sh $SET $G/grest1.sh
+dev/hpc/qrun.sh -n 48 -m 128gb -t 00:58:00 -N golden-rest2 -- $G/hide.sh $SET $G/grest2.sh
+```
+
+`KAPPA_GOLDEN_FLAVOUR=unpatched` replays the unpatched recording (its
+results equal a live run without `KNOWN_DIFFS_PATCHED_BIN`).
+
+### Set b6-v1 and its results (11a, uncommitted)
+
+`/data/fengs/kappa-hpc/golden/b6-v1`: 31 archives, 354 MiB compressed
+(4.5 GB uncompressed; the lockstep traces are 283 MiB of it, kasa agent 28
+MiB, agent direct 19 MiB), recorded on 2026-12-26 from patched-b6
+(patched) and the `kappa-oracle` switch build (unpatched), tree
+fea2fa6b3 plus the 11a changes. Manifest: `dev/oracle/golden/b6-v1.json`.
+
+Replay under `hide.sh` (PBS jobs 373070, 373787, 373071 patched; 372991,
+372992, 373524, 372993 unpatched) against live:
+
+| Harness | patched: live gate = replay | unpatched: live record = replay |
+|---|---|---|
+| integration (pass 1 / with Rust KaSim+KaStor+KaSa+KaDE) | 159 / 264 OK | – / 224 OK 40 FAIL (live 226 / 38) |
+| `.ref` check | REF-OCAML-FAILS 0 | – |
+| kasa cli | 140 OK | 113 OK 27 FAIL |
+| kade integration / cli / fuzz | SAME 67 / 123 + KNOWN 8 / 2368 + KNOWN 93, SKIP 239 | SAME 67 / 123 DIFF 8 / 2368 DIFF 119, SKIP 213 |
+| kasa agent | SAME 2010 SKIP 27 | SAME 1034 DIFF 976 SKIP 27 |
+| lockstep | 57 OK | (Rust against unpatched OCaml traces: 53 OK) |
+| kamoha | SAME 3841 KNOWN 3 | SAME 2843 DIFF 998 KNOWN 3 |
+| agents cli | 80/82 + 2 known (the live run of the final tree: 81/82 + 1; the racy UB-152 cases vary between live runs) | 47/82 + 1 known |
+| agent direct / sw / kappy / malformed | replay 453 (live 452: `fuzz099` hits the 1800 s limit with the OCaml agent, its recorded transcript is identical) / 39 / OK / 540 | 253/453 / 33/39 / OK / 540 |
+| astfuzz / siblings | 2000 / 2000 | 2000 / 1999 |
+| switchman | SAME 1499 | SAME 727 DIFF 772 |
+| KaStor CLI (`compare_ocaml.rs`) | 5 passed | 5 failed (same failure counts per test) |
+| interactive | 124 OK | 61 OK 63 DIFF |
+
+Documented differences: replay pass 1 of the integration compare runs
+the Rust KaSa and KaDE on every kind (live: OCaml KaSa outside
+`KASA_KINDS`), so in the unpatched flavour `trace_analysis/por2` and
+`boolean_parameters/site_across_bond` show unpatched KaSa differences
+(their `LOG`) that the live run with OCaml KaSa on those kinds does not
+compare. The unpatched lockstep row has no live counterpart (the live
+unpatched recording compares OCaml with the old unpatched reference, 57
+OK).
+
+A golden set belongs to one oracle state. Re-record it (a new `<id>`)
+whenever the patched oracle changes (a new upstream fix) or a harness
+changes its inputs, while OCaml still exists.
+
+### Design note for 11b (the Layer-2 `oracle_*` tests)
+
+The `oracle_*` Rust tests talk to OCaml stage oracles
+(`dev/oracle/*.exe`, the patched ones of `KNOWN_DIFFS_PATCHED_BIN`)
+through `oracle-client` with request/response pairs. 11b should reuse the
+same switch and layout:
+
+- the same variables (`KAPPA_GOLDEN`, `KAPPA_GOLDEN_RECORD`,
+  `KAPPA_GOLDEN_FLAVOUR`), one archive per oracle executable
+  (`<flavour>/oracle_<name>.tar.xz`), the same manifest;
+- the interception point is `oracle-client`'s process wrapper: record
+  mode tees each request and its response; replay mode answers from the
+  records without starting the executable. The key is the request bytes
+  plus the oracle's name and arguments, the same canonical JSON and
+  sha256 as `golden.py` (bytes as base64), so the Python tooling can pack,
+  verify and inspect the records;
+- extraction can call `python3 -I dev/oracle/golden.py dir HARNESS` once
+  per test binary (as `compare_ocaml.rs` does), or a small Rust reader of
+  `tar.xz` if Python must go too;
+- the tests that generate their inputs with OCaml (corpus traces, models
+  written by KaSim) need those inputs frozen in `files/`, as
+  `compare_ocaml.rs` freezes its traces;
+- the tests that compare with the unpatched oracle and map the patched
+  differences back need the unpatched flavour recorded too.

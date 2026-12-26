@@ -35,19 +35,44 @@
 # REFFAIL check is skipped); a test whose only differences are known is
 # "KNOWN" (docs/rust-rewrite/KNOWN_DIFFS.md; env KNOWN_DIFFS=0: strict).
 # Summary in OUTDIR/summary.txt; exit status 0 iff no DIFF/RAWDIFF/REFFAIL.
+#
+# Golden files (dev/oracle/golden.py; docs/rust-rewrite/TESTING.md):
+# KAPPA_GOLDEN=SET (replay): the OCaml side is not run; its output/
+# directories and exit statuses come from the golden set (harness
+# "integration", flavour KAPPA_GOLDEN_FLAVOUR), OCAMLBIN is ignored (it may
+# not exist), and the rust side runs every tool from RUSTBIN (RUST_TOOLS and
+# KASA_KINDS are ignored: there is no OCaml tool to mix in). RUSTBIN
+# "golden": both sides come from the golden set (the .ref check of a
+# recorded flavour). KAPPA_GOLDEN_RECORD=STAGE (record): as live, and the
+# OCaml side's output/ directories and statuses are also written to STAGE.
 set -u
 [ $# -ge 3 ] || { echo "usage: $0 OCAMLBIN RUSTBIN OUTDIR [KIND|KIND/TEST ...]" >&2; exit 2; }
-OCAMLBIN=$(cd "$1" && pwd)
-RUSTBIN=$(cd "$2" && pwd)
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+GOLDEN=$(python3 -I "$ROOT/dev/oracle/golden.py" mode) || exit 2
+GOLDEN_RUST=
+if [ "$GOLDEN" = replay ]; then
+  OCAMLBIN=/nonexistent-ocaml-golden-mode
+  if [ "$2" = golden ]; then GOLDEN_RUST=1; RUSTBIN=/nonexistent-rust-golden-mode; else RUSTBIN=$(cd "$2" && pwd); fi
+  GDIR=$(python3 -I "$ROOT/dev/oracle/golden.py" dir integration) || exit 2
+  echo "golden replay: OCaml side from $GDIR ($(python3 -I "$ROOT/dev/oracle/golden.py" flavour))" >&2
+else
+  OCAMLBIN=$(cd "$1" && pwd)
+  RUSTBIN=$(cd "$2" && pwd)
+fi
 mkdir -p "$3"
 OUTDIR=$(cd "$3" && pwd)
 shift 3
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 # patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim): the OCaml
 # simulation tools come from there (docs/rust-rewrite/KNOWN_DIFFS.md)
 PST=${PATCHED_SIM_TOOLS:-KaSim KaStor KaSimAgent KaMoHa KappaSwitchman}
 [ "${INTEGRATION_KADE_PATCHED:-1}" = 0 ] || PST="$PST KaDE"
-OCAMLBIN=$(PATCHED_SIM_TOOLS="$PST" "$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
+if [ "$GOLDEN" != replay ]; then
+  OCAMLBIN=$(PATCHED_SIM_TOOLS="$PST" "$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
+fi
+if [ "$GOLDEN" = record ]; then
+  GDIR=$(python3 -I "$ROOT/dev/oracle/golden.py" dir integration) || exit 2
+  echo "golden record: OCaml side ($OCAMLBIN) also written to $GDIR" >&2
+fi
 JOBS=${JOBS:-8}
 TIMEOUT=${TIMEOUT:-1800}
 [ $# -gt 0 ] || set -- simulation compiler boolean_parameters
@@ -62,6 +87,16 @@ export KD KD_ACTIVE
 # switched between the two runs): Arg prints argv[0] in its messages.
 rm -rf "$OUTDIR/.bin-rust" "$OUTDIR/.bin-ocaml" "$OUTDIR/.bin" "$OUTDIR/ocaml" "$OUTDIR/rust" "$OUTDIR/results"
 mkdir -p "$OUTDIR/.bin-rust" "$OUTDIR/.bin-ocaml" "$OUTDIR/results"
+if [ "$GOLDEN" = replay ]; then
+  # no OCaml tool: the rust side runs every tool of RUSTBIN
+  if [ -z "$GOLDEN_RUST" ]; then
+    for t in KaSim KaStor KaSa KaDE KaSimAgent KaSaAgent KaMoHa KappaSwitchman; do
+      cp "$RUSTBIN/$t" "$OUTDIR/.bin-rust/$t" || { echo "no Rust $t in $RUSTBIN" >&2; exit 2; }
+    done
+    echo "rust side (golden replay): every tool from $RUSTBIN" >&2
+  fi
+  RUST_TOOLS=golden; KASA_KINDS=
+else
 for f in "$OCAMLBIN"/*; do ln -s "$f" "$OUTDIR/.bin-rust/"; ln -s "$f" "$OUTDIR/.bin-ocaml/"; done
 # RUST_TOOLS (default: KaSim, plus KaStor when RUSTBIN has one) are the Rust
 # binaries copied into the "rust" side; e.g. RUST_TOOLS=KaStor compares
@@ -78,13 +113,14 @@ for t in $RUST_TOOLS; do
   cp "$RUSTBIN/$t" "$OUTDIR/.bin-rust/$t" || { echo "no Rust $t in $RUSTBIN" >&2; exit 2; }
 done
 echo "rust side: $RUST_TOOLS from $RUSTBIN" >&2
+fi
 # RUST_TOOLS may list KaSa (Phase 8). The Rust KaSa refuses the analyses it
 # does not have yet, so it is used only for the test kinds listed in
 # KASA_KINDS (default: none); every other kind runs, on the rust side, with
 # .bin-rust-nokasa (the same tools but the OCaml KaSa), in a second pass.
 KASA_KINDS=${KASA_KINDS:-}
 rm -rf "$OUTDIR/.bin-rust-nokasa"
-case " $RUST_TOOLS " in
+[ "$GOLDEN" = replay ] || case " $RUST_TOOLS " in
   *" KaSa "*)
     mkdir -p "$OUTDIR/.bin-rust-nokasa"
     for f in "$OUTDIR/.bin-rust"/*; do cp -P "$f" "$OUTDIR/.bin-rust-nokasa/"; done
@@ -215,9 +251,44 @@ run_pass() {
   ln -sfn "$1" "$OUTDIR/.bin"
   [ -n "$2" ] && echo $2 | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c "run_side {} $3"
 }
-run_pass .bin-ocaml "$tests" ocaml
-run_pass .bin-rust "$rust_kasa" rust
-run_pass .bin-rust-nokasa "$rust_nokasa" rust
+# golden: the output/ directory and exit status of KIND/TEST, side ocaml|rust
+golden_restore() { # kt side
+  local kt=$1 side=$2 d="$OUTDIR/$2/$1"
+  [ -d "$d" ] || cp -R "$ROOT/tests/integration/$kt" "$d"
+  mkdir -p "$d/output"
+  find "$d/output" -mindepth 1 -not -name '*.ref' -delete
+  if [ -f "$GDIR/files/$kt.status" ]; then
+    cp "$GDIR/files/$kt.status" "$OUTDIR/$side/$kt.status"
+    (cd "$GDIR/files/$kt/output" && find . -type f | while read -r f; do mkdir -p "$d/output/$(dirname "$f")"; cp "$f" "$d/output/$f"; done)
+  else
+    echo "golden: no recorded OCaml run of $kt" >&2
+    echo NOGOLDEN > "$OUTDIR/$side/$kt.status"
+  fi
+}
+golden_save() { # kt
+  local kt=$1 g="$GDIR/files/$1"
+  rm -rf "$g"; mkdir -p "$g/output"
+  cp "$OUTDIR/ocaml/$kt.status" "$GDIR/files/$kt.status"
+  (cd "$OUTDIR/ocaml/$kt/output" && find . -type f -not -name '*.ref' | while read -r f; do mkdir -p "$g/output/$(dirname "$f")"; cp "$f" "$g/output/$f"; done)
+}
+export -f golden_restore golden_save
+export GDIR="${GDIR:-}"
+if [ "$GOLDEN" = replay ]; then
+  for kt in $tests; do golden_restore "$kt" ocaml; done
+  if [ -n "$GOLDEN_RUST" ]; then
+    for kt in $tests; do golden_restore "$kt" rust; done
+  else
+    run_pass .bin-rust "$tests" rust
+  fi
+else
+  run_pass .bin-ocaml "$tests" ocaml
+  if [ "$GOLDEN" = record ]; then
+    for kt in $tests; do golden_save "$kt"; done
+    mkdir -p "$GDIR/files"; python3 -I "$ROOT/dev/oracle/golden.py" provenance "$GDIR/provenance.json"
+  fi
+  run_pass .bin-rust "$rust_kasa" rust
+  run_pass .bin-rust-nokasa "$rust_nokasa" rust
+fi
 rm -f "$OUTDIR/.bin"
 echo $tests | tr ' ' '\n' | xargs -P "$JOBS" -I{} bash -c 'compare_one {}' | sort > "$OUTDIR/summary.txt"
 cat "$OUTDIR"/results/* >> "$OUTDIR/summary.txt" 2>/dev/null

@@ -20,6 +20,13 @@ Fixed command-line cases (help, bad options, delimiters) run once.
 
 Run with `python3 -I`. Timeouts kill the agent by its PID; a stream where
 OCaml times out is SKIP. Prints per-source SAME/DIFF/SKIP and RESULT.
+
+Golden files (dev/oracle/golden.py, harness "kasa_agent"): with
+KAPPA_GOLDEN=SET the ASTs (oracle_kasa_ast.exe, keyed by the model's name,
+syntax and bytes) and the OCaml agent's answers (keyed by the stream and the
+arguments) come from the golden set, the fuzz models are the frozen ones of
+the set, and --ocaml/--ast are not used. A stream without a record is a
+DIFF. KAPPA_GOLDEN_RECORD=STAGE records them from the live run.
 """
 import argparse
 import json
@@ -33,6 +40,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "dev", "fuzz"))
+sys.path.insert(0, os.path.join(REPO, "dev", "oracle"))
+import golden  # noqa: E402
+GOLDEN = golden.mode()
+G = golden.store("kasa_agent")
 D = b"\x1e"
 LOCK = threading.Lock()
 
@@ -69,17 +80,34 @@ def models(sources, fuzz, out):
         s0, n = (int(x) for x in fuzz.split(":"))
         d = os.path.join(out, "fuzzmodels")
         os.makedirs(d, exist_ok=True)
+        frozen = G.files("fuzzmodels-%d-%d" % (s0, n)) if G else None
+        if GOLDEN == "record":
+            os.makedirs(frozen, exist_ok=True)
         for s in range(s0, s0 + n):
-            text, syn, _ = kafuzz.generate(s, None)
             p = os.path.join(d, "case%d.ka" % s)
+            if GOLDEN == "replay":
+                # the frozen corpus: SYNTAX on the first line, then the model
+                with open(os.path.join(frozen, "case%d.ka" % s)) as f:
+                    syn, text = f.read().split("\n", 1)
+            else:
+                text, syn, _ = kafuzz.generate(s, None)
+            if GOLDEN == "record":
+                with open(os.path.join(frozen, "case%d.ka" % s), "w") as f:
+                    f.write("%s\n%s" % (syn, text))
             with open(p, "w") as f:
                 f.write(text)
             res.append(("fuzz", "case%d" % s, str(syn), [p]))
     return res
 
 
-def ast_of(ast_exe, syn, files, work, timeout):
-    """the AST JSON (bytes) of a model, or None if OCaml does not parse it"""
+def ast_of(ast_exe, syn, files, work, timeout, name=None):
+    """the AST JSON (bytes) of a model, or None if OCaml does not parse it
+    (golden: keyed by the model's name, syntax and bytes)"""
+    k = {"run": "ast", "name": name, "syntax": syn, "files": [golden.file_key(f)[1] for f in files]}
+    return golden.call(G, k, lambda: ast_of_live(ast_exe, syn, files, work, timeout))
+
+
+def ast_of_live(ast_exe, syn, files, work, timeout):
     try:
         r = subprocess.run([ast_exe, syn] + files, cwd=work, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=timeout)
@@ -218,6 +246,13 @@ def stream(r, ast, others, n):
     return D.join(msgs) + D
 
 
+def run_ocaml(binary, data, timeout, work, args=()):
+    """run() of the OCaml agent (golden: keyed by the input and arguments;
+    the binary's path is masked in stderr)"""
+    k = {"run": "agent", "stdin": data, "args": list(args), "timeout": timeout}
+    return golden.call(G, k, lambda: run(binary, data, timeout, work, args))
+
+
 def run(binary, data, timeout, work, args=()):
     with tempfile.TemporaryFile(dir=work) as f:
         f.write(data)
@@ -263,7 +298,14 @@ def main():
 
     def get_ast(m):
         src, name, syn, files = m
-        asts[(src, name)] = ast_of(a.ast, syn, files, work, a.timeout)
+        try:
+            asts[(src, name)] = ast_of(a.ast, syn, files, work, a.timeout, "%s:%s" % (src, name))
+        except golden.Missing:
+            asts[(src, name)] = None
+            with LOCK:
+                missing.append("%s:%s" % (src, name))
+
+    missing = []
 
     with ThreadPoolExecutor(a.jobs) as ex:
         list(ex.map(get_ast, ms))
@@ -277,8 +319,14 @@ def main():
         r = random.Random("%d|%s|%s|%d" % (a.seed, src, name, k))
         others = [r.choice(pool) for _ in range(2)] if pool and r.random() < 0.3 else []
         data = stream(r, ast, others, size_of(ast))
-        o = run(a.ocaml, data, a.timeout, work)
-        if o is None:
+        try:
+            o = run_ocaml(a.ocaml, data, a.timeout, work)
+        except golden.Missing:
+            o = "missing"
+        if o == "missing":
+            v = "DIFF"
+            rr = None
+        elif o is None:
             v = "SKIP"
         else:
             rr = run(a.rust, data, a.timeout * 3, work)
@@ -312,7 +360,10 @@ def main():
         delim = b";" if args == ["--delimiter=;"] else (b"\n" if args == ["--delimiter", "\\n"] else D)
         data = delim.join([b'{"id":1,"data":"DEAD_RULES"}', b'{"id":2,"data":["INIT",%s]}' % sample,
                            b'{"id":3,"data":["CONTACT_MAP","low"]}']) + delim
-        o = run(a.ocaml, data, a.timeout, work, args)
+        try:
+            o = run_ocaml(a.ocaml, data, a.timeout, work, args)
+        except golden.Missing:
+            o = "missing"
         rr = run(a.rust, data, a.timeout * 3, work, args)
         v = "SAME" if o == rr else "DIFF"
         s = stats.setdefault("cli", {"SAME": 0, "DIFF": 0, "SKIP": 0})
@@ -321,12 +372,20 @@ def main():
             print("DIFF cli %r: ocaml %r rust %r" % (args, o, rr), flush=True)
     parsed = len(valid)
     print("models: %d (%d parsed by OCaml)" % (len(ms), parsed))
+    if GOLDEN != "live":
+        print("golden %s: %s (flavour %s)%s" % (GOLDEN, G.root, golden.flavour(),
+                                                 "; models without an AST record: %d" % len(missing) if missing else ""))
+        if GOLDEN == "record":
+            golden.provenance_to(G.root)
     tot = {"SAME": 0, "DIFF": 0, "SKIP": 0}
     for src in sorted(stats):
         s = stats[src]
         print("%s: SAME %d DIFF %d SKIP %d" % (src, s["SAME"], s["DIFF"], s["SKIP"]))
         for k in tot:
             tot[k] += s[k]
+    if missing:  # golden replay: a model without its recorded AST is a failure
+        print("golden: no AST record for %d model(s): %s" % (len(missing), " ".join(sorted(missing)[:20])))
+        tot["DIFF"] += len(missing)
     print("RESULT: SAME %d DIFF %d SKIP %d" % (tot["SAME"], tot["DIFF"], tot["SKIP"]))
     return 1 if tot["DIFF"] else 0
 

@@ -9,8 +9,15 @@ so the same mutants every run) are sent after the fixed cases.
 
 LOAD_REQ: a file holding one valid SimulationLoad message (its ast is
 reused for the SimulationLoad cases).
+
+Golden files (dev/oracle/golden.py, harness "agent_malformed"): with
+KAPPA_GOLDEN=SET the OCaml outcome of each case (keyed by its messages) comes
+from the golden set and OCAML_AGENT is not run; KAPPA_GOLDEN_RECORD=STAGE
+records them.
 """
 import json, os, subprocess, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import golden  # noqa: E402
 
 D = b'\x1e'
 
@@ -147,8 +154,12 @@ def main():
     bad = 0
     nmut = int(sys.argv[5]) if len(sys.argv) > 5 else 400
     cs = cases(load) + mutants(load, nmut)
+    G = golden.store('agent_malformed')
     for i, msgs in enumerate(cs):
-        a = run(o, msgs, tmp)
+        try:
+            a = golden.call(G, {'msgs': msgs}, lambda: run(o, msgs, tmp), 'case%d' % i)
+        except golden.Missing:
+            a = ('no golden record',)
         b = run(r, msgs, tmp)
         if a != b:
             bad += 1

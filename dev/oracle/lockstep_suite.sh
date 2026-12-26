@@ -10,11 +10,22 @@
 #           missing from KAPPABIN (KaSa, ... for the Rust KaSim) are taken
 #           from that directory. Tests run in a scratch copy, so the source
 #           tree is untouched. Compare two OUTDIRs with dev/oracle/lockstep_compare.sh.
+# Golden files (dev/oracle/golden.py, harness "lockstep"): with
+# KAPPA_GOLDEN_RECORD=STAGE and LOCKSTEP_GOLDEN_RECORD=1 (a run of the OCaml
+# KaSim: the reference), the traces are also written to the golden staging;
+# with KAPPA_GOLDEN=SET (replay, no OCaml), KAPPABIN_FALLBACK is ignored and
+# every tool comes from KAPPABIN (the Rust KaSa too). Compare against the
+# recorded reference with `lockstep_compare.sh golden OUTDIR`.
 set -eu
 KAPPABIN=$1
 OUTDIR=$2
 EVERY=${3:-1}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+GOLDEN=$(python3 -I "$ROOT/dev/oracle/golden.py" mode)
+if [ "$GOLDEN" = replay ] && [ -n "${KAPPABIN_FALLBACK:-}" ]; then
+  echo "lockstep_suite: golden replay: KAPPABIN_FALLBACK ignored, every tool from $KAPPABIN" >&2
+  KAPPABIN_FALLBACK=
+fi
 TIER_A="simulation compiler boolean_parameters"
 mkdir -p "$OUTDIR"
 OUTDIR=$(cd "$OUTDIR" && pwd)
@@ -50,3 +61,9 @@ for kind in $TIER_A; do
     printf '%-60s %8s lines\n' "${kind}/${name}" "$(wc -l < "$trace")"
   done
 done
+if [ "$GOLDEN" = record ] && [ -n "${LOCKSTEP_GOLDEN_RECORD:-}" ]; then
+  G=$(python3 -I "$ROOT/dev/oracle/golden.py" dir lockstep)
+  mkdir -p "$G/files"; cp "$OUTDIR"/*.jsonl "$G/files/"
+  python3 -I "$ROOT/dev/oracle/golden.py" provenance "$G/provenance.json"
+  echo "lockstep_suite: traces recorded in $G/files" >&2
+fi

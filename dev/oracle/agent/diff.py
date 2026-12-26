@@ -9,8 +9,14 @@ SimulationContinue / SimulationPause the driver polls SimulationInfo (ids
 >= 100000, not compared) until the simulation is not running, so that the
 compared transcript does not depend on timing. Zip responses are compared
 after masking the DOS time/date fields.
+
+Golden files (dev/oracle/golden.py, harness "agent_direct"): with
+KAPPA_GOLDEN=SET the OCaml transcript (keyed by the requests) comes from the
+golden set and OCAML_AGENT is not run; KAPPA_GOLDEN_RECORD=STAGE records it.
 """
 import base64, json, os, subprocess, sys, struct
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import golden  # noqa: E402
 
 D = b'\x1e'
 
@@ -138,7 +144,11 @@ def main():
     oc, rs, path = sys.argv[1:4]
     outdir = sys.argv[4] if len(sys.argv) > 4 else None
     reqs = read_reqs(path)
-    ro = run(oc, reqs)
+    try:
+        ro = golden.call(golden.store('agent_direct'), {'reqs': reqs}, lambda: run(oc, reqs), os.path.basename(path))
+    except golden.Missing:
+        print('DIFF %s (%d requests): no golden record' % (path, len(reqs)))
+        sys.exit(1)
     rr = run(rs, reqs)
     if outdir:
         os.makedirs(outdir, exist_ok=True)

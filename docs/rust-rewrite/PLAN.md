@@ -1868,6 +1868,19 @@ their outputs once, so the gates can run without OCaml:
 - Exit: every gate green in golden mode on a machine with no opam
   switch.
 
+Status: **step 11a done** (11a, uncommitted): the golden-file mechanism
+(`dev/oracle/golden.py`: `KAPPA_GOLDEN=SET` replay, `KAPPA_GOLDEN_RECORD`
+record, `KAPPA_GOLDEN_FLAVOUR` patched/unpatched; archives outside the tree
+in `/data/fengs/kappa-hpc/golden/<id>/`, manifest with sha256 and
+provenance in `dev/oracle/golden/<id>.json`) and a golden mode in every
+CLI-level harness (integration, kasa cli, kade, KaStor CLI, interactive,
+kasa agent, lockstep, kamoha, agents cli, the agent stack, switchman);
+set `b6-v1` (354 MiB) recorded from patched-b6 and the unpatched oracle;
+with the OCaml oracle hidden (no opam, no `_build`, no patched bin), every
+in-scope harness replays green with the live gate's counts, and the
+unpatched replay gives the unpatched live counts (TESTING.md §6). Step 11b (the Layer-2 `oracle_*` tests) is next; its design note is
+in TESTING.md §6.
+
 ### Phase 12: parser without ocamlyacc
 The Rust parsers (`kappa-grammar`, the KaSa/KaDE/agent front ends) were
 written to reproduce ocamlyacc/ocamllex behaviour, including error

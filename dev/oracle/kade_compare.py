@@ -52,6 +52,18 @@ the network instead of the export) is compared with the same driver:
 Writes DIR/results.jsonl (one line per case, with the two run times),
 DIR/summary.txt, and for each difference DIR/diffs/CASE/{ocaml,rust}/.
 Exit status 1 when a case differs, 0 otherwise.
+
+Golden files (dev/oracle/golden.py, harness "kade"): with KAPPA_GOLDEN=SET
+the OCaml runs are read from the golden set: the case's run (exit, stdout,
+stderr, files), the reruns of the KaDE hooks (ctx["rerun"]: the combined
+patched KaDE and the only/UB-n/KaDE binaries, recorded for every case where
+the combined binary's output differs from the unpatched one) and the KaSa
+syntax checks of the examples; the --fuzz models are the frozen ones of the
+golden set (not regenerated), and KNOWN_DIFFS_PATCHED_BIN is replaced by the
+recorded metadata (golden.stub_patched_bin). Absolute paths (the
+repository, the scratch and output directories) are stored as @REPO@,
+@WORK@, @OUT@. A case without a record is a DIFF ("no golden record").
+KAPPA_GOLDEN_RECORD=STAGE records all of that from the live run.
 """
 import argparse
 import glob
@@ -68,9 +80,19 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import golden  # noqa: E402
 import known_diffs  # noqa: E402
 
 KD = known_diffs.load()
+GOLDEN = golden.mode()
+if GOLDEN == "replay":
+    # the hooks find the recorded PATCHES / only/UB-n there; their reruns are records
+    # (unpatched flavour: no patched oracle)
+    _stub = golden.stub_patched_bin()
+    if _stub:
+        os.environ["KNOWN_DIFFS_PATCHED_BIN"] = _stub
+    else:
+        os.environ.pop("KNOWN_DIFFS_PATCHED_BIN", None)
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 INTEG = os.path.join(REPO, "tests", "integration")
 
@@ -82,6 +104,52 @@ OOM = (b"Out of memory", b"out of memory", b"memory allocation of", b"Cannot all
 def mask(b):
     b = CPU_RE.sub(b"CPU time: T s.", b)
     return VERSION_RE.sub(b"KaDE (VERSION)", b)
+
+
+# golden: the absolute paths of this run (repository, scratch, output
+# directories) <-> placeholders
+ROOTS = []
+
+
+def set_roots(**kw):
+    ROOTS[:] = sorted(((k, os.path.abspath(v)) for k, v in kw.items()), key=lambda x: -len(x[1]))
+
+
+def portable(x):
+    if isinstance(x, bytes):
+        for k, v in ROOTS:
+            x = x.replace(os.fsencode(v), b"@" + k.encode() + b"@")
+        return x
+    if isinstance(x, str):
+        for k, v in ROOTS:
+            x = x.replace(v, "@" + k + "@")
+        return x
+    if isinstance(x, (list, tuple)):
+        return type(x)(portable(y) for y in x)
+    if isinstance(x, dict):
+        return {portable(k): portable(v) for k, v in x.items()}
+    return x
+
+
+def localize(x):
+    if isinstance(x, bytes):
+        for k, v in ROOTS:
+            x = x.replace(b"@" + k.encode() + b"@", os.fsencode(v))
+        return x
+    if isinstance(x, str):
+        for k, v in ROOTS:
+            x = x.replace("@" + k + "@", v)
+        return x
+    if isinstance(x, (list, tuple)):
+        return type(x)(localize(y) for y in x)
+    if isinstance(x, dict):
+        return {localize(k): localize(v) for k, v in x.items()}
+    return x
+
+
+def case_key(case):
+    return portable({"id": case["id"], "args": case["args"], "cwd": case["cwd"], "stdin": case.get("stdin", b""),
+                     "pre": case.get("pre", {})})
 
 
 BACKENDS = [
@@ -407,7 +475,7 @@ def produced(root):
 
 
 def diff_items(o, r):
-    """o, r: (root, status, stdout, stderr); the list of differences as
+    """o, r: (root, status, stdout, stderr, files); the list of differences as
     (label, artifact, ocaml bytes, rust bytes) (known_diffs.py)"""
     items = []
     if r[1] in ("timeout", "oom"):
@@ -418,7 +486,7 @@ def diff_items(o, r):
         items.append(("stdout", "stdout", mask(o[2]), mask(r[2])))
     if mask(o[3]) != mask(r[3]):
         items.append(("stderr", "stderr", mask(o[3]), mask(r[3])))
-    fo, fr = produced(o[0]), produced(r[0])
+    fo, fr = o[4], r[4]
     for p in sorted(set(fo) | set(fr)):
         if p not in fo or p not in fr:
             items.append(("file %s only on the %s side" % (p, "OCaml" if p in fo else "Rust"), "file " + p,
@@ -429,7 +497,7 @@ def diff_items(o, r):
 
 
 def diff_kinds(o, r):
-    """o, r: (root, status, stdout, stderr); the list of differences"""
+    """o, r: (root, status, stdout, stderr, files); the list of differences"""
     return [x[0] for x in diff_items(o, r)]
 
 
@@ -438,13 +506,28 @@ def compare_case(job):
     base = tempfile.mkdtemp(prefix=case["id"][:40] + ".", dir=cfg["work"])
     res = {"id": case["id"], "src": case["src"], "args": case["args"]}
     sides = {}
+    G = golden.store("kade") if GOLDEN != "live" else None
+    ck = case_key(case)
     for side in ("ocaml", "rust"):
         root = os.path.join(base, side)
-        cwd = setup_cwd(root, case)
-        st, out, err, dt = run_one(cfg[side], cwd, case["args"], cfg["timeout"], case.get("stdin", b""),
-                                   cfg["mem_gb"])
-        res["t_" + side] = round(dt, 3)
-        sides[side] = (root, st, out, err)
+        if side == "ocaml" and GOLDEN == "replay":
+            try:
+                st, out, err, files, dt = localize(G.get({"run": "ocaml", "case": ck}))
+            except golden.Missing:
+                res.update(verdict="DIFF", why=["no golden record"])
+                shutil.rmtree(base, ignore_errors=True)
+                return res
+            res["t_" + side] = dt
+            sides[side] = (None, st, out, err, files)
+        else:
+            cwd = setup_cwd(root, case)
+            st, out, err, dt = run_one(cfg[side], cwd, case["args"], cfg["timeout"], case.get("stdin", b""),
+                                       cfg["mem_gb"])
+            res["t_" + side] = round(dt, 3)
+            sides[side] = (root, st, out, err, produced(root))
+            if side == "ocaml" and GOLDEN == "record":
+                G.put({"run": "ocaml", "case": ck}, portable((st, out, err, sides[side][4], round(dt, 3))),
+                      case["id"])
         if side == "ocaml" and st in ("timeout", "oom"):
             res["verdict"] = "SKIP"
             res["why"] = "OCaml " + st
@@ -455,20 +538,55 @@ def compare_case(job):
     diffs = [x[0] for x in items]
     reruns = {}
 
+    def rerun_live(binary):
+        root = os.path.join(base, "rerun%d" % len(reruns))
+        cwd = setup_cwd(root, case)
+        st, out, err, _ = run_one(binary, cwd, case["args"], cfg["timeout"], case.get("stdin", b""),
+                                  cfg["mem_gb"])
+        arts = {"exit": str(st).encode(), "stdout": mask(out), "stderr": mask(err)}
+        for p, b in produced(root).items():
+            arts["file " + p] = mask(b)
+        return arts
+
+    def role(binary):
+        """a patched binary as recorded: its path under KNOWN_DIFFS_PATCHED_BIN"""
+        pb = os.environ.get("KNOWN_DIFFS_PATCHED_BIN") or ""
+        return os.path.relpath(os.path.abspath(binary), os.path.abspath(pb)) if pb else os.path.abspath(binary)
+
     def rerun(binary):
         """the masked artifacts of a run of another KaDE (a patched OCaml
         oracle, for known_diffs hooks) on this case, in the same setup:
         {"exit": .., "stdout": .., "stderr": .., "file P": ..}"""
         if binary not in reruns:
-            root = os.path.join(base, "rerun%d" % len(reruns))
-            cwd = setup_cwd(root, case)
-            st, out, err, _ = run_one(binary, cwd, case["args"], cfg["timeout"], case.get("stdin", b""),
-                                      cfg["mem_gb"])
-            arts = {"exit": str(st).encode(), "stdout": mask(out), "stderr": mask(err)}
-            for p, b in produced(root).items():
-                arts["file " + p] = mask(b)
-            reruns[binary] = arts
+            if GOLDEN == "replay":
+                try:
+                    reruns[binary] = localize(G.get({"run": "rerun", "role": role(binary), "case": ck}))
+                except golden.Missing:
+                    # not recorded: the combined binary's output equals the
+                    # unpatched one (record_reruns); explains nothing
+                    reruns[binary] = {"exit": b"golden-missing"}
+            else:
+                reruns[binary] = rerun_live(binary)
+                if GOLDEN == "record":
+                    G.put({"run": "rerun", "role": role(binary), "case": ck}, portable(reruns[binary]))
         return reruns[binary]
+
+    if GOLDEN == "record" and sides["ocaml"][1] not in ("timeout", "oom"):
+        # the reruns a later replay may need, whatever the Rust output: the
+        # combined patched KaDE always, the only/UB-n binaries when the
+        # combined one differs from the unpatched OCaml run
+        pb = os.environ.get("KNOWN_DIFFS_PATCHED_BIN") or ""
+        comb = os.path.join(pb, "KaDE")
+        if pb and os.access(comb, os.X_OK):
+            o = sides["ocaml"]
+            unp = {"exit": str(o[1]).encode(), "stdout": mask(o[2]), "stderr": mask(o[3])}
+            for p, b in o[4].items():
+                unp["file " + p] = mask(b)
+            if rerun(comb) != unp:
+                od = os.path.join(pb, "only")
+                for u in sorted(os.listdir(od)) if os.path.isdir(od) else []:
+                    if os.access(os.path.join(od, u, "KaDE"), os.X_OK):
+                        rerun(os.path.join(od, u, "KaDE"))
 
     known, bad = KD.explain_all("kade_compare", case["id"], items,
                                 {"mask": mask, "args": case["args"], "rerun": rerun,
@@ -497,8 +615,18 @@ def compare_case(job):
         shutil.rmtree(dd, ignore_errors=True)
         os.makedirs(dd)
         for side in ("ocaml", "rust"):
-            root, code, out, err = sides[side]
-            shutil.copytree(root, os.path.join(dd, side), symlinks=True)
+            root, code, out, err, files = sides[side]
+            if root is not None:
+                shutil.copytree(root, os.path.join(dd, side), symlinks=True)
+            else:  # golden replay: the recorded files
+                for p, b in files.items():
+                    q = os.path.join(dd, side, p)
+                    if p.endswith("/"):
+                        os.makedirs(q, exist_ok=True)
+                        continue
+                    os.makedirs(os.path.dirname(q), exist_ok=True)
+                    with open(q, "wb") as fh:
+                        fh.write(b)
             for n, b in (("STDOUT", out), ("STDERR", err), ("EXIT", str(code).encode())):
                 with open(os.path.join(dd, side + "." + n), "wb") as fh:
                     fh.write(b)
@@ -513,7 +641,13 @@ def compare_case(job):
 
 def ocaml_parses(kasa, files, syn, work):
     """Does OCaml KaSa parse the files in syntax syn (exit 3 = syntax
-    error)?"""
+    error)? (golden: recorded, keyed by the files' names and bytes)"""
+    G = golden.store("kade") if GOLDEN != "live" else None
+    k = {"run": "kasa-parses", "syntax": syn, "files": [golden.file_key(f, REPO) for f in files]}
+    return golden.call(G, k, lambda: ocaml_parses_live(kasa, files, syn, work))
+
+
+def ocaml_parses_live(kasa, files, syn, work):
     d = tempfile.mkdtemp(dir=work)
     try:
         p = subprocess.run([kasa, "--reset-all", "--compute-contact-map", "-syntax", syn] + files, cwd=d,
@@ -557,6 +691,7 @@ def main():
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="kade_compare.", dir=os.environ.get("TMPDIR") or out)
+    set_roots(REPO=REPO, OUT=out, WORK=work)
     backends = pick(BACKENDS, a.backends)
     variants = pick(VARIANTS, a.option_sets)
     kasa = a.kasa or os.path.join(os.path.dirname(os.path.abspath(a.ocaml)), "KaSa")
@@ -581,8 +716,30 @@ def main():
             s0, n = (int(x) for x in a.fuzz.split(":"))
             fd = os.path.join(out, "fuzz-models")
             shutil.rmtree(fd, ignore_errors=True)
-            subprocess.run([sys.executable, "-I", os.path.join(REPO, "dev/oracle/kasa_fuzz_models.py"),
-                            str(s0), str(n), fd], check=True)
+            frozen = "fuzz-models-%d-%d" % (s0, n)
+            if GOLDEN == "replay":
+                # the frozen corpus of the golden set, not regenerated
+                src = golden.store("kade").files(frozen)
+                if not os.path.isdir(src):
+                    sys.exit("golden: no frozen fuzz models %s" % frozen)
+                shutil.copytree(src, fd)
+            else:
+                subprocess.run([sys.executable, "-I", os.path.join(REPO, "dev/oracle/kasa_fuzz_models.py"),
+                                str(s0), str(n), fd], check=True)
+            if GOLDEN == "record":
+                g = golden.store("kade").files(frozen)
+                shutil.rmtree(g, ignore_errors=True)
+                shutil.copytree(fd, g)
+            # models.txt: absolute paths (live) or names relative to fd (frozen copy)
+            with open(os.path.join(fd, "models.txt")) as fh:
+                lines = [l.rstrip("\n").split("\t", 1) for l in fh if l.strip()]
+            with open(os.path.join(fd, "models.txt"), "w") as fh:
+                for syn, f in lines:
+                    fh.write("%s\t%s\n" % (syn, os.path.join(fd, os.path.basename(f))))
+            if GOLDEN == "record":
+                with open(os.path.join(g, "models.txt"), "w") as fh:
+                    for syn, f in lines:
+                        fh.write("%s\t%s\n" % (syn, os.path.basename(f)))
             sets += read_sets(os.path.join(fd, "models.txt"))
         cases += model_cases("fuzz", sets, a.matrix or "diag", backends, variants)
     cfg = {"ocaml": os.path.abspath(a.ocaml), "rust": os.path.abspath(a.rust), "timeout": a.timeout,
@@ -612,6 +769,11 @@ def main():
                                                             c.get("SKIP", 0))
                      + ("  KNOWN %d" % c.get("KNOWN", 0) if KD else ""))
     lines += known_diffs.summary_lines(per_ub, KD, "kade_compare")
+    if GOLDEN != "live":
+        lines.append("golden %s: %s (flavour %s)" % (GOLDEN, golden.store("kade").root, golden.flavour()))
+        if GOLDEN == "record":
+            golden.record_patched_bin_meta()
+            golden.provenance_to(golden.store("kade").root)
     for f in sorted(fails, key=lambda r: r["id"])[:200]:
         lines.append("FAIL %s: %s" % (f["id"], f.get("why")))
     lines.append("RESULT: %s" % ("FAIL (%d)" % len(fails) if fails else "OK"))

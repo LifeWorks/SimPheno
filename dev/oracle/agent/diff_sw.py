@@ -8,8 +8,15 @@ usage: diff_sw.py SWITCHMAN_A SWITCHMAN_B REQFILE [OUTDIR]
 Null seeds are made fixed; SimulationInfo requests the client sent while
 the simulation was running are replaced by a settle loop (polls with ids
 >= 900000, not compared) followed by one SimulationInfo.
+
+Golden files (dev/oracle/golden.py, harness "agent_sw"): with KAPPA_GOLDEN=SET
+the answers of SWITCHMAN_A (the OCaml stack; keyed by the requests) come from
+the golden set and SWITCHMAN_A is not run; KAPPA_GOLDEN_RECORD=STAGE records
+them.
 """
 import json, os, subprocess, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import golden  # noqa: E402
 
 D = b'\x1e'
 
@@ -76,7 +83,12 @@ def run(exe, reqs):
 
 a, b, path = sys.argv[1:4]
 reqs = reqs_of(path)
-ra, rb = run(a, reqs), run(b, reqs)
+try:
+    ra = golden.call(golden.store('agent_sw'), {'reqs': reqs}, lambda: run(a, reqs), os.path.basename(path))
+except golden.Missing:
+    print('DIFF %s (%d requests): no golden record' % (path, len(reqs)))
+    sys.exit(1)
+rb = run(b, reqs)
 if len(sys.argv) > 4:
     os.makedirs(sys.argv[4], exist_ok=True)
     open(os.path.join(sys.argv[4], 'a.out'), 'wb').write(b'\n'.join(ra))

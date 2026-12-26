@@ -20,14 +20,21 @@ overwritten with its own AST, re-read, updated, moved, deleted), random
 (random request sequences over a few ids, positions and corpus contents,
 with mutated contents), malformed (fixed malformed messages and random
 byte-level mutants of valid ones).
+
+Golden files (dev/oracle/golden.py, harness "kamoha"): with KAPPA_GOLDEN=SET
+the OCaml side of every session (interactive and batch runs, keyed by the
+messages) comes from the golden set and --ocaml is not run (a session
+without a record is a DIFF); KAPPA_GOLDEN_RECORD=STAGE records it.
 """
 import argparse, glob, json, os, random, resource, select, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import golden  # noqa: E402
 import known_diffs  # noqa: E402
 
 KD = known_diffs.load()
+G = golden.store('kamoha')
 SESSION = ('answers', 'rest', 'stderr', 'exit')
 
 D = b'\x1e'
@@ -120,7 +127,17 @@ def run_batch(exe, msgs):
 
 
 def compare(args, name, msgs):
-    ia = run_interactive(args.ocaml, msgs)
+    try:
+        return compare1(args, name, msgs)
+    except golden.Missing as e:
+        return name, 'DIFF', 'no golden record: %s' % e
+
+
+def compare1(args, name, msgs):
+    ia = golden.call(G, {'run': 'interactive', 'msgs': msgs}, lambda: run_interactive(args.ocaml, msgs), name)
+    if G and G.mode == 'record' and args.batch:
+        # the batch run whatever the Rust side does (a later replay may need it)
+        golden.call(G, {'run': 'batch', 'msgs': msgs}, lambda: run_batch(args.ocaml, msgs), name)
     ib = run_interactive(args.rust, msgs)
     res = 'SAME'
     detail = ''
@@ -139,7 +156,10 @@ def compare(args, name, msgs):
             if not bad:
                 res, known = 'SAME', k
     if res == 'SAME' and args.batch:
-        ba = run_batch(args.ocaml, msgs)
+        if G and G.mode == 'record':
+            ba = G.get({'run': 'batch', 'msgs': msgs})
+        else:
+            ba = golden.call(G, {'run': 'batch', 'msgs': msgs}, lambda: run_batch(args.ocaml, msgs), name)
         bb = run_batch(args.rust, msgs)
         # a segmentation fault loses the answers not yet flushed, and how
         # much was flushed depends on how the input arrived (Lwt flushes
@@ -425,6 +445,10 @@ def main():
             if res == 'DIFF':
                 print('DIFF', name, detail[:1500].replace('\n', ' | '), flush=True)
     print('kamoha_compare:', ' '.join('%s=%d' % kv for kv in sorted(counts.items())), 'sessions=%d' % len(S))
+    if G:
+        print('golden %s: %s (flavour %s)' % (G.mode, G.root, golden.flavour()))
+        if G.mode == 'record':
+            golden.provenance_to(G.root)
     sys.exit(1 if counts.get('DIFF') else 0)
 
 

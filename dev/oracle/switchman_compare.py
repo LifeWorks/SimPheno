@@ -25,15 +25,23 @@ simulation, overwrite/INIT with the model's AST from --kamoha), scripted
 sequences over a few models), recorded (kappy request streams recorded at a
 switchman's stdin, e.g. agent_compare.sh's swrec/*.req), malformed (byte
 mutants of valid requests).
+
+Golden files (dev/oracle/golden.py, harness "switchman"): with
+KAPPA_GOLDEN=SET the left (OCaml) side of every session (keyed by its
+requests) and the ASTs of --kamoha (keyed by the model text) come from the
+golden set; --left and --kamoha are not run (a session without a record is
+a DIFF). KAPPA_GOLDEN_RECORD=STAGE records them.
 """
 import argparse, base64, glob, json, os, random, resource, select, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import golden  # noqa: E402
 import known_diffs  # noqa: E402
 
 # --left is the OCaml (oracle) side, --right the Rust side
 KD = known_diffs.load()
+G = golden.store('switchman')
 
 D = b'\x1e'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -176,7 +184,11 @@ def masked(reqs, r):
 
 
 def compare(args, name, reqs):
-    a = masked(reqs, run(args.left_exe, reqs))
+    try:
+        left = golden.call(G, {'run': 'session', 'reqs': reqs}, lambda: run(args.left_exe, reqs), name)
+    except golden.Missing as e:
+        return name, 'DIFF', 'no golden record: %s' % e
+    a = masked(reqs, left)
     b = masked(reqs, run(args.right_exe, reqs))
     res = 'SAME' if a == b else 'DIFF'
     detail = ''
@@ -225,9 +237,17 @@ def read(f):
 
 
 def ast_of(kamoha, text):
-    """The AST of a model (OCaml KaMoHa), or None"""
+    """The AST of a model (OCaml KaMoHa), or None (golden: keyed by the text;
+    not recorded: None)"""
     if not kamoha:
         return None
+    try:
+        return golden.call(G, {'run': 'ast', 'text': text}, lambda: ast_of_live(kamoha, text))
+    except golden.Missing:
+        return None
+
+
+def ast_of_live(kamoha, text):
     m = js([1, ['FileCreate', 0, 'model.ka', text]]) + D + js([2, ['ProjectParse']]) + D
     try:
         p = subprocess.run([kamoha, '--delimiter', '\\x1e'], input=m, capture_output=True, timeout=60)
@@ -463,7 +483,10 @@ def main():
     ap.add_argument('--jobs', type=int, default=int(os.environ.get('JOBS', '8')))
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    args.left_exe = mkbin(args.left, os.path.join(args.out, 'bin-left'), args.kamoha_rec)
+    if G and G.mode == 'replay':
+        args.left_exe = None
+    else:
+        args.left_exe = mkbin(args.left, os.path.join(args.out, 'bin-left'), args.kamoha_rec)
     args.right_exe = mkbin(args.right, os.path.join(args.out, 'bin-right'))
     files = corpus_files()
     src = args.sources.split(',')
@@ -489,6 +512,10 @@ def main():
             if res == 'DIFF':
                 print('DIFF', name, detail[:1500].replace('\n', ' | '), flush=True)
     print('switchman_compare:', ' '.join('%s=%d' % kv for kv in sorted(counts.items())), 'sessions=%d' % len(S))
+    if G:
+        print('golden %s: %s (flavour %s)' % (G.mode, G.root, golden.flavour()))
+        if G.mode == 'record':
+            golden.provenance_to(G.root)
     sys.exit(1 if counts.get('DIFF') else 0)
 
 
