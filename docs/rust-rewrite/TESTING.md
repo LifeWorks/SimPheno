@@ -456,7 +456,7 @@ The golden files are the recorded outputs of the OCaml oracle. With them,
 a comparison harness reads the OCaml side instead of running it, so the
 gates can run on a machine without the opam switch and without any OCaml
 binary (PLAN.md §12, Phase 11). Status: step 11a, the CLI-level
-harnesses (11a, uncommitted); step 11b (the Layer-2 `oracle_*` tests) is
+harnesses (11a, 77dc6bcfe); step 11b (the Layer-2 `oracle_*` tests) is
 not done yet.
 
 ### The switch
@@ -559,7 +559,7 @@ corpora and are stored with every record (`key`), so a replay checks that
 it sends exactly the recorded inputs (any change is `no golden record`).
 `astfuzz.py` used to put shared mutable values into its mutants, so a
 mutant depended on which cases a worker had run before; it now copies
-them (11a, uncommitted). Open-ended fuzzing (`kafuzz.py run|kasa|kade`)
+them (11a, 77dc6bcfe). Open-ended fuzzing (`kafuzz.py run|kasa|kade`)
 still needs a live oracle: its point is new inputs.
 
 ### Recording and replaying
@@ -598,7 +598,7 @@ dev/hpc/qrun.sh -n 48 -m 128gb -t 00:58:00 -N golden-rest2 -- $G/hide.sh $SET $G
 `KAPPA_GOLDEN_FLAVOUR=unpatched` replays the unpatched recording (its
 results equal a live run without `KNOWN_DIFFS_PATCHED_BIN`).
 
-### Set b6-v1 and its results (11a, uncommitted)
+### Set b6-v1 and its results (11a, 77dc6bcfe)
 
 `/data/fengs/kappa-hpc/golden/b6-v1`: 31 archives, 354 MiB compressed
 (4.5 GB uncompressed; the lockstep traces are 283 MiB of it, kasa agent 28

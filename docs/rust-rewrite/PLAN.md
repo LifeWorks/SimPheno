@@ -1868,7 +1868,7 @@ their outputs once, so the gates can run without OCaml:
 - Exit: every gate green in golden mode on a machine with no opam
   switch.
 
-Status: **step 11a done** (11a, uncommitted): the golden-file mechanism
+Status: **step 11a done** (11a, 77dc6bcfe): the golden-file mechanism
 (`dev/oracle/golden.py`: `KAPPA_GOLDEN=SET` replay, `KAPPA_GOLDEN_RECORD`
 record, `KAPPA_GOLDEN_FLAVOUR` patched/unpatched; archives outside the tree
 in `/data/fengs/kappa-hpc/golden/<id>/`, manifest with sha256 and
