@@ -101,7 +101,7 @@ fn run() {
             eprintln!("skipping: {e}");
             None
         }
-        Err(e) => panic!("{e} (build it with `dune build dev/oracle/kappa_oracle.exe`, or set KAPPA_SKIP_ORACLE=1)"),
+        Err(e) => panic!("{e} (build it with `dune build dev/oracle/kappa_oracle.exe`, or set KAPPA_ORACLE=none to skip)"),
     };
     let Some(mut oracle) = spawn() else { return };
     let root = common::repo_root();

@@ -74,14 +74,17 @@ fn self_init_bits() -> i64 {
 
 /// `Filename.temp_file prefix suffix`
 fn temp_file(prefix: &str, suffix: &str) -> Result<String, Failure> {
+    // `Filename.temp_dir_name`: $TMPDIR or /tmp on Unix, $TEMP or . on Windows
+    #[cfg(not(windows))]
     let dir = std::env::var_os("TMPDIR").map_or_else(|| "/tmp".into(), |d| ocaml_compat::ostr::of_os(&d));
+    #[cfg(windows)]
+    let dir = std::env::var_os("TEMP").map_or_else(|| ".".into(), |d| ocaml_compat::ostr::of_os(&d));
     let mut prng = State::make(&random_seed());
     let mut last = None;
     for _ in 0..=1000 {
         let rnd = prng.bits() & 0xFF_FFFF;
         let name = kappa_files::concat(&dir, &format!("{prefix}{rnd:06x}{suffix}"));
-        use std::os::unix::fs::OpenOptionsExt;
-        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(ocaml_compat::ostr::path(&name)) {
+        match ocaml_compat::sys::open_mode(std::fs::OpenOptions::new().write(true).create_new(true), 0o600).open(ocaml_compat::ostr::path(&name)) {
             Ok(_) => return Ok(name),
             Err(e) => last = Some(kappa_files::sys_error(&name, &e)),
         }
@@ -676,8 +679,10 @@ fn finalize(ctx: &mut Ctx, run: &RunCtx<'_>, sim: &mut Sim<'_>, progress: &mut p
                 Some(0) => {}
                 Some(n) => return Err(Failure::Exit(n, String::new(), String::new())),
                 None => {
-                    use std::os::unix::process::ExitStatusExt;
-                    let s = st.signal().unwrap_or(0);
+                    #[cfg(unix)]
+                    let s = std::os::unix::process::ExitStatusExt::signal(&st).unwrap_or(0);
+                    #[cfg(not(unix))]
+                    let s = 0;
                     return Err(Failure::Kappa(KappaError::Failure(format!("Killed with signal {s}"))));
                 }
             },

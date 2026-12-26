@@ -10,6 +10,7 @@ pub mod parse;
 pub mod printf;
 pub mod random;
 pub mod stdio;
+pub mod sys;
 
 /// OCaml 4.14 `Stdlib.nan` is `float_of_bits 0x7FF0_0000_0000_0001L` (a
 /// signalling-NaN pattern), not Rust's `f64::NAN` (`0x7FF8...`). The payload

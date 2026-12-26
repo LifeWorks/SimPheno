@@ -11,10 +11,13 @@
 //! switched between the OCaml binaries and a copy of ours next to symlinks
 //! to the OCaml tools, as in `messages_fuzz.rs`. Needs the OCaml build
 //! (`_build/install/default/bin`); skipped with a message otherwise, or when
-//! `KAPPA_SKIP_ORACLE` is set. The patched OCaml of `$KNOWN_DIFFS_PATCHED_BIN`
+//! `KAPPA_ORACLE=none` is set. The patched OCaml of `$KNOWN_DIFFS_PATCHED_BIN`
 //! is used when it holds UB-78 (the `--time-independent` help text of the
 //! usage message); with the unpatched one, Rust's fixed text is mapped back
 //! before the comparison.
+// Unix only (Phase 13): compares with the OCaml tools, whose harness
+// (bash scripts, symlinked work trees) and golden records are Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "../../kappa-grammar/tests/common/mod.rs"]
@@ -27,8 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn ocaml_bin() -> Option<PathBuf> {
-    if std::env::var_os("KAPPA_SKIP_ORACLE").is_some() {
-        eprintln!("KAPPA_SKIP_ORACLE set: skipped");
+    if oracle_client::skip_requested() {
         return None;
     }
     if let Some(d) = oracle_client::golden::patched_bin() {

@@ -33,12 +33,11 @@ fn arg_error(usage_msg: &str, prog: &str, msg: &str) -> i32 {
 
 /// `Arg.parse` of the agent's options: the delimiter, or the exit code
 pub fn parse_args(usage_msg: &str, argv: &[std::ffi::OsString]) -> Result<u8, i32> {
-    use std::os::unix::ffi::OsStrExt;
-    let prog = argv.first().map_or_else(String::new, |s| String::from_utf8_lossy(s.as_bytes()).into_owned());
+    let prog = argv.first().map_or_else(String::new, |s| String::from_utf8_lossy(s.as_encoded_bytes()).into_owned());
     let mut delimiter = 0x1eu8;
     let mut i = 1;
     while i < argv.len() {
-        let a = argv[i].as_bytes();
+        let a = argv[i].as_encoded_bytes();
         i += 1;
         if a.first() != Some(&b'-') {
             return Err(arg_error(usage_msg, &prog, &format!("Don't know what to do of {}", String::from_utf8_lossy(a))));
@@ -75,7 +74,7 @@ pub fn parse_args(usage_msg: &str, argv: &[std::ffi::OsString]) -> Result<u8, i3
                 None => {
                     if i < argv.len() {
                         i += 1;
-                        Some(argv[i - 1].as_bytes().to_vec())
+                        Some(argv[i - 1].as_encoded_bytes().to_vec())
                     } else {
                         return Err(arg_error(usage_msg, &prog, &format!("option '{key_s}' needs an argument")));
                     }
@@ -141,8 +140,10 @@ pub fn hang() -> ! {
 }
 
 /// OCaml leaves `SIGPIPE` at its default action (Rust ignores it)
+/// (no `SIGPIPE` on Windows: nothing to do)
 pub fn default_sigpipe() {
     // SAFETY: setting a signal disposition
+    #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }

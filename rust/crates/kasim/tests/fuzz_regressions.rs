@@ -9,13 +9,16 @@
 //! masked).
 //!
 //! Needs the OCaml build (`_build/install/default/bin`); skipped with a
-//! message otherwise, or when `KAPPA_SKIP_ORACLE` is set. With
+//! message otherwise, or when `KAPPA_ORACLE=none` is set. With
 //! `KNOWN_DIFFS_PATCHED_BIN` holding a patched OCaml KaSim
 //! (dev/oracle/known_diffs/build_patched.sh; not with `KNOWN_DIFFS=0`), the
 //! OCaml KaSim and KaStor come from there (docs/rust-rewrite/KNOWN_DIFFS.md,
 //! "Patched KaSim oracle"). A case whose `cmd.json` has
 //! `"patched_oracle": "UB-n"` needs that patched oracle (its expected
 //! behaviour is the one of a fixed upstream bug) and is skipped without it.
+// Unix only (Phase 13): compares with the OCaml tools, whose harness
+// (bash scripts, symlinked work trees) and golden records are Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
@@ -176,7 +179,7 @@ fn run_ocaml(w: &Path, bin: &Path, patched: bool, name: &str, args: &[String], t
 
 #[test]
 fn fuzz_regressions_identical() {
-    if std::env::var_os("KAPPA_SKIP_ORACLE").is_some() {
+    if oracle_client::skip_requested() {
         return;
     }
     let root = repo_root();

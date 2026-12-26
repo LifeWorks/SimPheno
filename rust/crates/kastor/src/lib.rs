@@ -409,8 +409,7 @@ fn poll_break() -> Result<(), Fatal> {
 fn read_stdin() -> Result<Option<Vec<u8>>, Fatal> {
     let mut buf = vec![0u8; 4096];
     loop {
-        // SAFETY: reading into a live buffer of that size
-        let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        let n = ocaml_compat::sys::read_fd(0, &mut buf);
         if n < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 poll_break()?;
@@ -485,15 +484,9 @@ extern "C" fn on_sigint(_: libc::c_int) {
 
 /// `Sys.catch_break true`
 fn catch_break() {
-    // SAFETY: installs an async-signal-safe handler (an atomic store); no
-    // SA_RESTART, so that a blocked read returns EINTR
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = on_sigint as extern "C" fn(libc::c_int) as libc::sighandler_t;
-        libc::sigemptyset(&mut sa.sa_mask);
-        sa.sa_flags = 0;
-        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-    }
+    // an async-signal-safe handler (an atomic store); no SA_RESTART, so
+    // that a blocked read returns EINTR (Unix)
+    ocaml_compat::sys::install_sigint(on_sigint);
 }
 
 /// The whole program on `argv` (`argv[0]` = the program name): the exit

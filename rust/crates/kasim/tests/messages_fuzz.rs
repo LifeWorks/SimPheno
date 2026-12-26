@@ -13,8 +13,11 @@
 //! valid UTF-8 (OCaml strings are bytes; see `ocaml_compat::ostr`).
 //!
 //! Needs the OCaml build (`_build/install/default/bin`); skipped with a
-//! message otherwise, or when `KAPPA_SKIP_ORACLE` is set. The corpus part
+//! message otherwise, or when `KAPPA_ORACLE=none` is set. The corpus part
 //! alone: `KAPPA_FUZZ_CASES=0`.
+// Unix only (Phase 13): compares with the OCaml tools, whose harness
+// (bash scripts, symlinked work trees) and golden records are Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "../../kappa-grammar/tests/common/mod.rs"]
@@ -25,8 +28,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn ocaml_bin() -> Option<PathBuf> {
-    if std::env::var_os("KAPPA_SKIP_ORACLE").is_some() {
-        eprintln!("KAPPA_SKIP_ORACLE set: skipped");
+    if oracle_client::skip_requested() {
         return None;
     }
     // the patched OCaml oracle when it holds the lexer fix UB-3 (UB-3..UB-6)

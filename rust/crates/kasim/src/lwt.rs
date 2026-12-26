@@ -69,15 +69,9 @@ extern "C" fn on_sigint(_: libc::c_int) {
 /// (checked by [`take_break`] between simulation events and while waiting
 /// for input).
 pub fn catch_break() {
-    // SAFETY: installs an async-signal-safe handler (atomic stores only);
-    // no SA_RESTART, so that a blocked read returns EINTR.
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = on_sigint as extern "C" fn(libc::c_int) as libc::sighandler_t;
-        libc::sigemptyset(&mut sa.sa_mask);
-        sa.sa_flags = 0;
-        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-    }
+    // an async-signal-safe handler (atomic stores only); no SA_RESTART, so
+    // that a blocked read returns EINTR (Unix)
+    ocaml_compat::sys::install_sigint(on_sigint);
 }
 
 /// Whether `Sys.Break` must be raised now.
@@ -120,8 +114,7 @@ pub fn flush() {
 /// One `read(0, buf)`; `Err` when `Sys.Break` must be raised.
 fn read_fd0(buf: &mut [u8]) -> Result<usize, Break> {
     loop {
-        // SAFETY: plain read(2) into a valid buffer of the given length.
-        let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        let n = ocaml_compat::sys::read_fd(0, buf);
         if n >= 0 {
             return Ok(n as usize);
         }

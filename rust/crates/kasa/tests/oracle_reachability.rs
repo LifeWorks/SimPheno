@@ -17,12 +17,18 @@
 //! Golden replay (`KAPPA_GOLDEN`, sources `integration`) runs without the
 //! scripts (module `replay`: no OCaml, no Python).
 
+// Unix only (Phase 13): compares with the OCaml tools, whose harness
+// (bash scripts, symlinked work trees) and golden records are Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
 use std::path::PathBuf;
 
 #[test]
 fn reachability_vs_oracle_kasa_reachability() {
+    if oracle_client::skip_requested() {
+        return;
+    }
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
     // the patched oracle of $KNOWN_DIFFS_PATCHED_BIN when its KASA_PATCHES
     // lists a fix (docs/rust-rewrite/KNOWN_DIFFS.md, "Patched KaSa oracle")

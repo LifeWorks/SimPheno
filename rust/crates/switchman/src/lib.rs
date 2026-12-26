@@ -26,6 +26,12 @@
 //! `Fatal error: exception ...`, exit 2 (the agents are killed by the
 //! `at_exit` of `on_message`).
 
+// Unix only (Phase 13): the agents are started with `fork`/`execvp`, their
+// pipes are polled with `poll`, and the exec failure is reported through a
+// close-on-exec pipe; a Windows port would need a different process and
+// I/O model (rust/README.md, "Platforms").
+#![cfg(unix)]
+
 pub mod kasa_errors;
 
 use kamoha::mpi::{next, read_int, read_parsing_compil, read_string, type_error, Msg};
@@ -198,6 +204,22 @@ fn char_escaped(c: u8) -> String {
     }
 }
 
+/// `pipe2(p, O_CLOEXEC)`; where there is no `pipe2` (macOS), `pipe` then
+/// `FD_CLOEXEC` on both ends (the switchman starts its agents from one
+/// thread, so no other `fork` can see them in between).
+///
+/// # Safety
+/// A plain system call writing into `p`.
+unsafe fn cloexec_pipe(p: &mut [libc::c_int; 2]) {
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC);
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
+    if libc::pipe(p.as_mut_ptr()) == 0 {
+        libc::fcntl(p[0], libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(p[1], libc::F_SETFD, libc::FD_CLOEXEC);
+    }
+}
+
 impl Child {
     /// `Lwt_process.open_process_full (command, [|command; "--delimiter";
     /// Char.escaped delimiter|])`: `fork`, then `execvp` in the child. A
@@ -217,10 +239,10 @@ impl Child {
         let mut p_exec = [-1; 2];
         // SAFETY: pipes, fork, and only dup2/execvp/write/_exit in the child
         unsafe {
-            libc::pipe2(p_in.as_mut_ptr(), libc::O_CLOEXEC);
-            libc::pipe2(p_out.as_mut_ptr(), libc::O_CLOEXEC);
-            libc::pipe2(p_err.as_mut_ptr(), libc::O_CLOEXEC);
-            libc::pipe2(p_exec.as_mut_ptr(), libc::O_CLOEXEC);
+            cloexec_pipe(&mut p_in);
+            cloexec_pipe(&mut p_out);
+            cloexec_pipe(&mut p_err);
+            cloexec_pipe(&mut p_exec);
             let pid = libc::fork();
             if pid == 0 {
                 libc::dup2(p_in[0], 0);
@@ -1442,16 +1464,11 @@ pub fn main() -> i32 {
         Ok(d) => d,
         Err(code) => return code,
     };
-    // Sys.executable_name: /proc/self/exe
-    let exe = std::fs::read_link("/proc/self/exe")
-        .map(|p| {
-            use std::os::unix::ffi::OsStrExt;
-            p.as_os_str().as_bytes().to_vec()
-        })
-        .unwrap_or_else(|_| {
-            use std::os::unix::ffi::OsStrExt;
-            argv.first().map(|a| a.as_bytes().to_vec()).unwrap_or_default()
-        });
+    // Sys.executable_name: /proc/self/exe on Linux (`current_exe` reads that
+    // link), the OS's own call elsewhere (macOS: _NSGetExecutablePath)
+    let exe = std::env::current_exe()
+        .map(|p| p.as_os_str().as_encoded_bytes().to_vec())
+        .unwrap_or_else(|_| argv.first().map(|a| a.as_encoded_bytes().to_vec()).unwrap_or_default());
     let mut sw = Switchman::new(&exe, delimiter);
     let mut message: Vec<u8> = Vec::new();
     let code = 'run: loop {

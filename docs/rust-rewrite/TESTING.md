@@ -952,3 +952,130 @@ Python-assisted replay, the same per-set DIFF counts of
 `oracle_reachability` (e.g. set 21: 72 SAME, 85 DIFF) and the same
 `integration_tier_a` FAIL and DIFF lines. The 11a harnesses replayed
 under `hide.sh` (`g11a-*`) give the 11b counts.
+
+## 8. Phase 13: cargo build, install, CI (13, uncommitted)
+
+**One build, every tool.** `cargo build --release` (in `rust/`) builds the
+eight binaries of the OCaml `dune build @install` (kappa-binaries +
+kappa-agents: KaSim, KaSa, KaDE, KaStor, KaSimAgent, KaSaAgent, KaMoHa,
+KappaSwitchman; same names, compared with `_build/install/default/bin`)
+and the test-only binaries. `--version` of the eight prints the same
+text as the OCaml binary with the build's own `git describe` (DV-2):
+`Kappa Simulator: V` (KaSim, KaStor, the agents, KaMoHa, the switchman),
+`Kappa Static Analyzer (V)` (KaSa), `KaDE (V)` (KaDE), each with the same
+`(without Tk interface)` line where OCaml has it (job 374581). The
+`cargo install` recipe of rust/README.md ("Installing", one command per
+binary crate, `--bin KaSa --bin KaSaAgent` for `kasa`) installs exactly
+the eight into one directory; installed `KaSim` runs a `$TRACK` model with
+its stories computed by the installed `KaStor`, and the installed
+switchman starts and answers (job 374581). Builds without git: with the
+`git` program replaced by a failing stub, and from a copy of `rust/` that
+is not a git checkout, the build succeeds and `--version` says `unkown`
+(OCaml's fallback, same spelling); `KAPPA_VERSION` sets it (job 374581).
+The build scripts (`kasim`, `kastor`, `kappa-params`) only watch the git
+HEAD, index and current ref when they exist (`git rev-parse`, so
+worktrees work too).
+
+**Release profile.** `lto = "fat"`, `codegen-units = 1`, `debug = 1`
+unchanged; `panic` stays `unwind` (the port's OCaml exceptions are caught
+unwinding panics). New `dist` profile = release + `strip = "debuginfo"`,
+for the release archives: 6× smaller binaries, same speed within 1% (job
+374588; `debug = 0` was measured and dropped, job 374583: minikai +4%,
+KaSa +9%, from a different code layout). mimalloc kept.
+
+**`KAPPA_ORACLE=none`.** `oracle_client::skip_requested()` is true when
+`KAPPA_ORACLE=none` (or the older `KAPPA_SKIP_ORACLE=1`); it then writes
+`SKIP (KAPPA_ORACLE=none) <test>: ...` to the process's stderr in one
+write, past libtest's capture, and the oracle test returns. Combined with
+`KAPPA_GOLDEN` or `KAPPA_GOLDEN_RECORD` it panics (checked: job 374581).
+`Oracle::spawn*` refuses to start an oracle in that mode
+(`OracleError::Disabled`), so a test that forgets the check fails instead
+of silently passing. The default stays live; a missing oracle or golden
+record still fails. The tests that used `KAPPA_SKIP_ORACLE` directly
+(`kasim`'s five OCaml comparisons, `kastor`'s `compare_ocaml`) and
+`kasa`'s `oracle_reachability` (which ran `patched_bin.sh` first) now call
+`skip_requested()`.
+
+Run (job 374579, `runs/11/p13/none.sh` under `hide13.sh`: no opam, no
+`_build`, no patched oracles, no golden sets, Python replaced by a
+failing stub, `KAPPA_ORACLE=none`): `cargo test --release --workspace`
+exit 0 in 45 s: 327 passed, 0 failed, 2 ignored, in 124 test
+executables + 26 doc-test groups; 85 tests return at the SKIP check, so
+**242 tests run**. Per executable (`runs/11/p13/none/per-binary.tsv`):
+35 executables skip completely: `kappa-cflow` `oracle_blackboard`,
+`oracle_causal`, `oracle_cflow`, `oracle_heuristics`, `oracle_kastor`;
+`kappa-ds` `oracle_map`, `oracle_nbr`, `oracle_random_tree`, `oracle_set`;
+`kappa-grammar` `oracle_ast_json`, `oracle_compile`,
+`oracle_compiled_json`, `oracle_engine`, `oracle_lexer`,
+`oracle_lkappa_compiler`, `oracle_parse`; `kappa-kasa` `oracle_frontend`;
+`kappa-logging` `oracle_loggers`; `kappa-sim` `oracle_counter_sets`,
+`oracle_edges`, `oracle_matching`, `oracle_printers`; `kappa-sitegraph`
+`oracle_signature`; `kappa-symmetries` `oracle_symmetries`;
+`kappa-toolset` `oracle_setmap`; `kasa` `oracle_reachability`; `kasim`
+`fuzz_regressions`, `integration_tier_a`, `lockstep_tier_a`,
+`messages_fuzz`, `non_utf8`; `kastor` `compare_ocaml`; `ocaml-compat`
+`oracle_hashtbl`, `oracle_printf`, `oracle_random`. 12 skip part of their
+tests and run the Rust-only rest (`oracle_collections` 1 of 3,
+`oracle_influence` 1/2, `oracle_graph` 1/2, `oracle_stdio` 1/2,
+`oracle_mvbdu` 2/3, `oracle_numerical` 1/2, `oracle_params` 3/6,
+`oracle_pattern` 1/2, `oracle_misc` 2/7, `oracle_storage` 2/7,
+`oracle_trace` 1/4, `oracle_format` 1/2); the others run in full (the
+regen test of `kappa-yacc`, the `ub*` regressions, unit tests).
+
+**Portability** (Linux aarch64, macOS, Windows). Found by `cargo clippy
+--workspace --all-targets --target T` for the CI targets (std from rustup;
+mimalloc's C replaced by a stub compiler, since nothing is linked;
+`runs/11/p13/xcheck.sh`); every target is clean (0 errors, 0 warnings,
+job 374585: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+`x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-gnu`,
+`x86_64-pc-windows-msvc`). Fixed: OS strings as bytes through
+`OsStr::as_encoded_bytes` and `ocaml_compat::ostr::os_string` (were
+`std::os::unix::ffi`); the mimalloc constructor in the platform's
+constructor section (`.init_array` / `__DATA,__mod_init_func` /
+`.CRT$XCU`; the ELF section name broke macOS); the `Lwt_unix` eventfd
+(Linux only) generalised to `kappa_sim::lockstep::lwt_notification_fds`
+(a pipe elsewhere, as Lwt); `pipe2` (not on macOS) behind
+`switchman::cloexec_pipe`; `/proc/self/exe` replaced by `current_exe`
+(same on Linux); new `ocaml_compat::sys` (read/write on descriptors,
+`SIGINT` handler, `Sys.time`, `gethostname`, `localtime`/`gmtime`,
+permission bits, `strerror`) with a Windows implementation;
+`KaSimAgent`'s stdin readiness on Windows through a reader thread;
+`Filename.temp_dir_name` (`%TEMP%`); errno names from the error kind on
+Windows; `oracle-client` without Unix-only metadata calls. Gated: the
+`switchman` library is `#[cfg(unix)]` (its `KappaSwitchman` prints that
+it is not available on Windows, exit 2), and the seven OCaml-comparison
+test files listed in rust/README.md "Platforms" are `#![cfg(unix)]`.
+What runs on macOS and Windows is checked by CI only (not on the
+cluster): the first CI run after the push is the first execution there.
+
+**CI.** `.github/workflows/rust.yml` (push / pull request on `rust/**`):
+build, clippy `-D warnings`, `cargo test --release --workspace` with
+`KAPPA_ORACLE=none` on Linux x86_64 and aarch64, macOS arm64, Windows
+x86_64; release-profile overrides for the tests (no LTO, 16 codegen
+units). `.github/workflows/rust-release.yml`: tags `v*` only; `dist`
+binaries per target, archives with `.sha256`, `SHA256SUMS`, GitHub release
+by `gh release create --verify-tag`. Both validated with PyYAML and
+actionlint 1.7.7 + shellcheck 0.10.0 (0 findings, job 374587).
+
+**Phase 13 gates** (13, uncommitted) (scripts in `runs/11/p13`, copies of
+`runs/11/p12`'s plus `hide13.sh`, `none.sh`, `xcheck.sh`, `install.sh`,
+`timing.sh`, `dist2.sh`, `yamlcheck.sh`): build and clippy (0 warnings,
+job 374579); live: `testsA` 123 binaries, 325 passed, 0 failed,
+`fuzz_regressions` 20/20 under load (374589); `testsB`
+(`oracle_influence`) 2 passed (374590); `rest1` integration 159 and 264,
+kasa cli 140, kade compare OK, unpatched `.ref` check 0 (374591); `rest2`
+kasa agent 2010 SAME, lockstep 57, kamoha 3841 + 3 UB-151, agents cli
+81/82 + 1 UB-152, agent stack (direct 453, switchman 39, kappy,
+malformed 540, AST 2000 × 2), switchman 1499 (374592): the counts of
+Phase 12. Golden replay, OCaml and Python hidden (`hide12.sh`): `cargo
+build --workspace` from scratch + `cargo test --workspace` 327 passed, 0
+failed, 2 ignored (374597); the test binaries one by one, part A 123
+binaries 325 passed, 0 failed, `fuzz_regressions` 20/20, part B
+(`oracle_influence`) 2 passed (374613); the 11a harnesses under `hide.sh`: C1 and C2 with the live
+counts (374611, 374612; agents cli 80/82 + 2 UB-152, the racy case),
+KaStor CLI 5/5 and interactive 124 (374614). `KAPPA_ORACLE=none` under
+`hide13.sh`: 327 passed, 242 run (374579). No stray files from the gates
+(two empty `output/profiling.html` files that the Phase 13 timing runs,
+not a gate, left in the working directory were removed: `KaDE
+n_phos_sites_10.ka -syntax 3 -d DIR` writes `./output/profiling.html`
+whatever `-d` says, and the OCaml KaDE does the same, job 374659).

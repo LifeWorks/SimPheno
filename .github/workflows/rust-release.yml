@@ -1,0 +1,121 @@
+# Release archives of the Rust tools (rust/), built when a tag v* is pushed
+# (and only then): one archive per platform with the binaries, README and
+# licence, a .sha256 file per archive and SHA256SUMS, attached to a GitHub
+# release named after the tag. Phase 13 of docs/rust-rewrite/PLAN.md.
+#
+# The binaries are built with the `dist` profile (rust/Cargo.toml: the
+# release profile without debug information) and report the tag as their
+# version (KAPPA_VERSION, DV-2). KappaSwitchman is Unix only and is not in
+# the Windows archive (rust/README.md, "Platforms").
+name: rust-release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      KAPPA_VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+
+      - name: Build
+        working-directory: rust
+        run: |
+          BINS="KaSim KaSimAgent KaSa KaSaAgent KaDE KaStor KaMoHa"
+          case "$TARGET" in *windows*) ;; *) BINS="$BINS KappaSwitchman" ;; esac
+          echo "BINS=$BINS" >> "$GITHUB_ENV"
+          args=(); for b in $BINS; do args+=(--bin "$b"); done
+          cargo build --profile dist --locked --target "$TARGET" "${args[@]}"
+
+      - name: Package
+        run: |
+          name="kappa-tools-${GITHUB_REF_NAME}-${TARGET}"
+          mkdir -p "dist/$name"
+          case "$TARGET" in *windows*) ext=.exe ;; *) ext= ;; esac
+          for b in $BINS; do cp "rust/target/$TARGET/dist/$b$ext" "dist/$name/"; done
+          cp rust/README.md "dist/$name/README.md"
+          cp LGPL-LICENSE "dist/$name/"
+          cd dist
+          case "$TARGET" in
+            *windows*) 7z a -tzip "$name.zip" "$name" > /dev/null; archive="$name.zip" ;;
+            *) tar -czf "$name.tar.gz" "$name"; archive="$name.tar.gz" ;;
+          esac
+          if command -v sha256sum > /dev/null; then sha256sum "$archive" > "$archive.sha256"; else shasum -a 256 "$archive" > "$archive.sha256"; fi
+          cat "$archive.sha256"
+          # smoke test, where the runner can run the target (not x86_64 macOS on an arm64 runner)
+          case "$TARGET" in x86_64-apple-darwin) ;; *) "./$name/KaSim$ext" --version ;; esac
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: kappa-tools-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum -- *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Kappa tools (Rust) $GITHUB_REF_NAME" --generate-notes \
+            ./*.tar.gz ./*.zip ./*.sha256 SHA256SUMS

@@ -17,3 +17,16 @@ debug = 1
 # Phase 6c: whole-program optimisation, ~9-21% faster simulations
 lto = "fat"
 codegen-units = 1
+# panic stays "unwind": kappa-params' OCaml exceptions (exception::raise /
+# catch) are unwinding panics; "abort" would turn every caught OCaml
+# exception into a crash (Phase 13, rust/README.md)
+
+# The binaries of the release archives (Phase 13): the release build with
+# its debug information stripped after linking (`debug = 1` above is for
+# profiles and backtraces with line numbers). The code is compiled exactly
+# as for release (setting `debug = 0` instead changed code layout and made
+# KaSim minikai 4% and KaSa 9% slower); only the files are smaller.
+# `cargo build --profile dist` writes them to target/dist/.
+[profile.dist]
+inherits = "release"
+strip = "debuginfo"

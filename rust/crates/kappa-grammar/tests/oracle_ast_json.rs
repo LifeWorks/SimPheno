@@ -66,7 +66,7 @@ fn run() {
             eprintln!("skipping: {e}");
             return;
         }
-        Err(e) => panic!("{e} (build it with `dune build dev/oracle/kappa_oracle.exe`, or set KAPPA_SKIP_ORACLE=1)"),
+        Err(e) => panic!("{e} (build it with `dune build dev/oracle/kappa_oracle.exe`, or set KAPPA_ORACLE=none to skip)"),
     };
     let root = repo_root();
     let mut files = Vec::new();

@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 
 fn oracle() -> Option<Oracle> {
     if skip_requested() {
-        eprintln!("KAPPA_SKIP_ORACLE=1: skipping oracle test");
         return None;
     }
     Some(Oracle::spawn().unwrap_or_else(|e| panic!("{e}")))

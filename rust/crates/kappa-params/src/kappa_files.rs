@@ -21,7 +21,6 @@ use crate::filename::{check_suffix, chop_suffix_or_extension, concat, dirname, i
 use kappa_logging::channel::{self, error_message, Fmt, OpenFlags, OutChannel};
 use kappa_logging::exn::Exn;
 use std::cell::RefCell;
-use std::os::unix::fs::DirBuilderExt;
 
 #[derive(Debug, Clone)]
 struct State {
@@ -80,7 +79,7 @@ pub fn mk_dir_r(d: &str) {
     fn aux(d: &str) -> Result<(), (String, std::io::Error)> {
         if !ocaml_compat::ostr::path(d).exists() {
             aux(&dirname(d))?;
-            std::fs::DirBuilder::new().mode(0o775).create(ocaml_compat::ostr::path(d)).map_err(|e| (d.to_string(), e))?;
+            ocaml_compat::sys::dir_mode(&mut std::fs::DirBuilder::new(), 0o775).create(ocaml_compat::ostr::path(d)).map_err(|e| (d.to_string(), e))?;
         }
         Ok(())
     }

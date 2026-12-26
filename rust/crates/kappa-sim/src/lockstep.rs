@@ -95,7 +95,7 @@ pub fn init(args: &[Vec<u8>]) -> Result<(), String> {
         .append(true)
         .open(&path)
         .map_err(|e| {
-            let mut m = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();
+            let mut m = path.as_os_str().as_encoded_bytes().to_vec();
             m.extend_from_slice(b": ");
             m.extend_from_slice(&strerror(&e));
             format!("Sys_error({})", ocaml_quote(&m))
@@ -208,5 +208,28 @@ pub fn end_iteration(event: i64, time: f64, null_events: i64, rng: &str, graph: 
         // OCaml flushes after every line; a write error is ignored here
         // (OCaml would raise Sys_error at the flush)
         let _ = out.write_all(line.as_bytes());
+    }
+}
+
+/// `Lwt_unix`'s module initialiser (`lwt_unix_init_notification`) opens its
+/// notification channel, which stays open for the whole run: an eventfd on
+/// Linux, a pipe (two descriptors) where there is no eventfd (macOS). The
+/// OCaml tools that link `Lwt_unix` (KaSim, KaStor) have that many file
+/// descriptors fewer for their outputs, which decides when a run that keeps
+/// files open hits the limit (UB-29). Nothing on Windows.
+pub fn lwt_notification_fds() {
+    // SAFETY: plain syscalls; the descriptors are deliberately never closed.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let _ = libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK);
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    unsafe {
+        let mut fds = [-1 as libc::c_int; 2];
+        if libc::pipe(fds.as_mut_ptr()) == 0 {
+            for fd in fds {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
     }
 }

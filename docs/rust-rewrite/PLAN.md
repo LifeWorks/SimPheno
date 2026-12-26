@@ -1928,6 +1928,26 @@ TESTING.md §7.
 - Replace the OCaml `Makefile`/dune targets users rely on with
   equivalents (or document the mapping in `rust/README.md`).
 
+Status (13, uncommitted): `cargo build --release` builds the eight tools
+of the OCaml install (same names; `--version` texts as OCaml's with the
+Rust build's `git describe`, DV-2); a `cargo install --path` recipe per
+binary crate (rust/README.md, "Installing"), tested into a scratch root;
+builds without git give `unkown` (OCaml's fallback), `KAPPA_VERSION` sets
+the version; release profile unchanged (fat LTO, one codegen unit,
+`debug = 1`, `panic = "unwind"`, needed by the caught OCaml exceptions),
+new `dist` profile (release + `strip = "debuginfo"`, same speed within
+1%) for the release archives. Tests: `KAPPA_ORACLE=none` skips every
+OCaml comparison with a `SKIP` line (327 pass, 85 of them at the SKIP
+check, 242 run; 35 test executables skip completely). Portability:
+Linux aarch64, macOS and Windows build and lint clean (`cargo clippy
+--target`); `KappaSwitchman` is Unix only (fork/exec/poll), gated with
+`cfg(unix)`; Windows limitations in rust/README.md, "Platforms". CI
+workflow `.github/workflows/rust.yml` (Linux x86_64/aarch64, macOS,
+Windows; build, clippy, tests in `KAPPA_ORACLE=none`) and release
+workflow `.github/workflows/rust-release.yml` (tags `v*` only). The
+make/dune → cargo mapping is in rust/README.md. Golden-mode gates are
+not in CI: the golden set is not published. TESTING.md §8.
+
 ### Phase 14: kappy packaging
 `kappy` (Python client) drives the agents. Package it against the Rust
 binaries:

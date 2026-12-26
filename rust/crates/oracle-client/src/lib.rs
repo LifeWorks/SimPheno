@@ -2,8 +2,16 @@
 //!
 //! The oracle is located through `KAPPA_ORACLE`, or defaults to the dune build
 //! output of this repository. Tests that need the oracle **fail** when it is
-//! missing (a silently skipped differential test is worse than none), unless
-//! `KAPPA_SKIP_ORACLE=1` is set explicitly.
+//! missing (a silently skipped differential test is worse than none), and in
+//! golden replay (`KAPPA_GOLDEN`) a missing record fails too.
+//!
+//! The one explicit way out is **`KAPPA_ORACLE=none`** (Phase 13, for CI and
+//! any machine with neither OCaml nor a golden set; `KAPPA_SKIP_ORACLE=1` is
+//! the older spelling): every test that compares with OCaml returns at once
+//! through [`skip_requested`] and says so on stderr (`SKIP (KAPPA_ORACLE=none)
+//! ...`, written past the test harness's output capture, so it shows in
+//! `cargo test` logs); the other tests run as usual. It cannot be combined
+//! with `KAPPA_GOLDEN` or `KAPPA_GOLDEN_RECORD`.
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -35,6 +43,9 @@ struct Live {
 #[derive(Debug)]
 pub enum OracleError {
     NotFound(PathBuf),
+    /// `KAPPA_ORACLE=none`: a test spawned the oracle without asking
+    /// [`skip_requested`] first
+    Disabled(PathBuf),
     Io(std::io::Error),
     Protocol(String),
 }
@@ -46,6 +57,12 @@ impl std::fmt::Display for OracleError {
                 f,
                 "OCaml oracle not found at {}. Build it with `dune build dev/oracle/kappa_oracle.exe` \
                  (opam switch kappa-oracle) or set KAPPA_ORACLE. Set KAPPA_SKIP_ORACLE=1 to skip.",
+                p.display()
+            ),
+            OracleError::Disabled(p) => write!(
+                f,
+                "KAPPA_ORACLE=none, but this test started the OCaml oracle {} without checking \
+                 oracle_client::skip_requested() first",
                 p.display()
             ),
             OracleError::Io(e) => write!(f, "oracle io error: {e}"),
@@ -71,9 +88,38 @@ pub fn oracle_path() -> PathBuf {
         .join("../../../_build/default/dev/oracle/kappa_oracle.exe")
 }
 
-/// True when the user explicitly opted out of oracle tests.
+/// True in the no-oracle mode: `KAPPA_ORACLE=none` (or `KAPPA_SKIP_ORACLE=1`,
+/// the older spelling, or any non-empty value of it). Panics when combined
+/// with a golden mode.
+pub fn oracle_none() -> bool {
+    let none = std::env::var("KAPPA_ORACLE").is_ok_and(|v| v == "none")
+        || std::env::var_os("KAPPA_SKIP_ORACLE").is_some_and(|v| !v.is_empty() && v != "0");
+    if none && golden::mode() != golden::Mode::Live {
+        #[allow(clippy::panic)]
+        {
+            panic!("KAPPA_ORACLE=none (or KAPPA_SKIP_ORACLE) cannot be combined with KAPPA_GOLDEN or KAPPA_GOLDEN_RECORD");
+        }
+    }
+    none
+}
+
+/// True when the user explicitly opted out of oracle tests
+/// (`KAPPA_ORACLE=none`, see the crate doc): the caller, a test that
+/// compares with OCaml, returns at once. Prints `SKIP (KAPPA_ORACLE=none)
+/// <test name>` on the process's stderr, past the test harness's output
+/// capture.
 pub fn skip_requested() -> bool {
-    std::env::var("KAPPA_SKIP_ORACLE").map(|v| v == "1").unwrap_or(false)
+    let none = oracle_none();
+    if none {
+        let t = std::thread::current();
+        let name = t.name().unwrap_or("?");
+        // one write, so that the line is not interleaved with other output
+        let line = format!(
+            "SKIP (KAPPA_ORACLE=none) {name}: compares with the OCaml oracle (run it live, or replay a golden set with KAPPA_GOLDEN)\n"
+        );
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
+    none
 }
 
 /// Another oracle executable of `dev/oracle` (Phase 7+: one per ported
@@ -200,6 +246,9 @@ impl Oracle {
     }
 
     fn spawn_at(path: PathBuf) -> Result<Oracle, OracleError> {
+        if oracle_none() {
+            return Err(OracleError::Disabled(path));
+        }
         let golden = golden::store().map(|st| (st, role_of(&path)));
         if golden::replaying() {
             return Ok(Oracle { live: None, golden, dead: false });
@@ -329,8 +378,7 @@ impl Oracle {
 
 /// a file's modification time (seconds, nanoseconds), if it exists
 fn mtime(path: &str) -> Option<(i64, i64)> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| (m.mtime(), m.mtime_nsec()))
+    std::fs::metadata(path).ok().map(|m| golden::mtime_of(&m))
 }
 
 /// The role of an oracle executable in golden records: `patched/REL` for

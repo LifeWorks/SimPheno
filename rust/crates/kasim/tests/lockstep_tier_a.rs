@@ -6,10 +6,13 @@
 //! after every event (`KAPPA_CHECK_INVARIANTS=1`).
 //!
 //! Needs the OCaml build (`dune build @install` → `_build/install/default/bin`);
-//! skipped with a message otherwise, or when `KAPPA_SKIP_ORACLE` is set.
+//! skipped with a message otherwise, or when `KAPPA_ORACLE=none` is set.
 //! With `KNOWN_DIFFS_PATCHED_BIN`, the OCaml KaSim comes from the patched
 //! oracle (dev/oracle/known_diffs/patched_bin.sh; KNOWN_DIFFS.md, "Patched
 //! KaSim oracle").
+// Unix only (Phase 13): compares with the OCaml tools, whose harness
+// (bash scripts, symlinked work trees) and golden records are Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
@@ -98,7 +101,7 @@ fn run(root: &Path, work: &Path, bin: &Path, test: &str, tag: &str, check: bool)
 
 #[test]
 fn tier_a_subset_traces_identical() {
-    if std::env::var_os("KAPPA_SKIP_ORACLE").is_some() {
+    if oracle_client::skip_requested() {
         return;
     }
     let root = repo_root();

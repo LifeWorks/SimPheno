@@ -482,8 +482,7 @@ pub fn unescaped(s: &[u8]) -> Option<Vec<u8>> {
 pub fn write_all(fd: i32, b: &[u8]) {
     let mut off = 0;
     while off < b.len() {
-        // SAFETY: writing from a live buffer
-        let n = unsafe { libc::write(fd, b[off..].as_ptr().cast(), b.len() - off) };
+        let n = ocaml_compat::sys::write_fd(fd, &b[off..]);
         if n < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;
@@ -506,12 +505,11 @@ fn parse_args(argv: &[std::ffi::OsString]) -> Result<u8, i32> {
 
 /// `Arg.parse` of an agent's options: the delimiter, or the exit code
 pub fn parse_agent_args(cli: &AgentCli, argv: &[std::ffi::OsString]) -> Result<u8, i32> {
-    use std::os::unix::ffi::OsStrExt;
-    let prog = argv.first().map_or_else(String::new, |s| String::from_utf8_lossy(s.as_bytes()).into_owned());
+    let prog = argv.first().map_or_else(String::new, |s| String::from_utf8_lossy(s.as_encoded_bytes()).into_owned());
     let mut delimiter = 0x1eu8;
     let mut i = 1;
     while i < argv.len() {
-        let a = argv[i].as_bytes();
+        let a = argv[i].as_encoded_bytes();
         i += 1;
         if a.first() != Some(&b'-') {
             continue;
@@ -552,7 +550,7 @@ pub fn parse_agent_args(cli: &AgentCli, argv: &[std::ffi::OsString]) -> Result<u
                 None => {
                     if i < argv.len() {
                         i += 1;
-                        Some(argv[i - 1].as_bytes().to_vec())
+                        Some(argv[i - 1].as_encoded_bytes().to_vec())
                     } else {
                         return Err(arg_error(cli, &prog, &format!("option '{key_s}' needs an argument")));
                     }
@@ -569,11 +567,10 @@ pub fn parse_agent_args(cli: &AgentCli, argv: &[std::ffi::OsString]) -> Result<u
             b"--log" => {
                 let v = value.unwrap_or_default();
                 if v != b"-" {
-                    let p = std::ffi::OsStr::from_bytes(&v);
+                    let p = ocaml_compat::ostr::os_string(v.clone());
                     let mut o = std::fs::OpenOptions::new();
                     o.append(true).create(true);
-                    use std::os::unix::fs::OpenOptionsExt;
-                    o.mode(0o640);
+                    ocaml_compat::sys::open_mode(&mut o, 0o640);
                     if let Err(e) = o.open(p) {
                         write_all(
                             2,
@@ -615,6 +612,19 @@ pub fn parse_agent_args(cli: &AgentCli, argv: &[std::ffi::OsString]) -> Result<u
     Ok(delimiter)
 }
 
+#[cfg(not(unix))]
+fn unix_err_name(e: &std::io::Error) -> &'static str {
+    // Windows error codes are not errno values: the kind of the error
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT",
+        std::io::ErrorKind::PermissionDenied => "EACCES",
+        std::io::ErrorKind::IsADirectory => "EISDIR",
+        std::io::ErrorKind::NotADirectory => "ENOTDIR",
+        _ => "EUNKNOWNERR",
+    }
+}
+
+#[cfg(unix)]
 fn unix_err_name(e: &std::io::Error) -> &'static str {
     match e.raw_os_error() {
         Some(libc::ENOENT) => "ENOENT",
@@ -626,6 +636,7 @@ fn unix_err_name(e: &std::io::Error) -> &'static str {
 }
 
 /// Whether stdin has data (or EOF) right now
+#[cfg(unix)]
 fn stdin_ready() -> bool {
     let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
     // SAFETY: one valid pollfd
@@ -633,12 +644,91 @@ fn stdin_ready() -> bool {
     n > 0
 }
 
+/// Whether stdin has data (or EOF) right now (Windows: the reader thread
+/// of [`win_stdin`] has a chunk waiting)
+#[cfg(not(unix))]
+fn stdin_ready() -> bool {
+    win_stdin::ready()
+}
+
 /// `read(0, buf, 4096)` (`Lwt_io.stdin` refills): `None` at EOF
+#[cfg(not(unix))]
+pub fn read_stdin() -> Option<Vec<u8>> {
+    win_stdin::read()
+}
+
+/// Windows has no `poll` on a pipe or console: a thread reads the standard
+/// input in chunks of up to 4096 bytes (as `read_stdin` on Unix) and hands
+/// them over through a channel, so that [`stdin_ready`] can look without
+/// blocking.
+#[cfg(not(unix))]
+mod win_stdin {
+    use std::io::Read;
+    use std::sync::mpsc::{channel, Receiver, TryRecvError};
+    use std::sync::{Mutex, OnceLock};
+
+    struct St {
+        rx: Receiver<Option<Vec<u8>>>,
+        /// a chunk (or EOF) taken by `ready` and not read yet
+        pending: Option<Option<Vec<u8>>>,
+    }
+
+    fn st() -> &'static Mutex<St> {
+        static ST: OnceLock<Mutex<St>> = OnceLock::new();
+        ST.get_or_init(|| {
+            let (tx, rx) = channel();
+            std::thread::spawn(move || {
+                let mut stdin = std::io::stdin();
+                loop {
+                    let mut buf = vec![0u8; 4096];
+                    match stdin.read(&mut buf) {
+                        Ok(0) | Err(_) => {
+                            let _ = tx.send(None);
+                            return;
+                        }
+                        Ok(n) => {
+                            buf.truncate(n);
+                            if tx.send(Some(buf)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+            Mutex::new(St { rx, pending: None })
+        })
+    }
+
+    pub fn ready() -> bool {
+        let mut st = st().lock().unwrap_or_else(|e| e.into_inner());
+        if st.pending.is_some() {
+            return true;
+        }
+        match st.rx.try_recv() {
+            Ok(x) => {
+                st.pending = Some(x);
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => true,
+        }
+    }
+
+    pub fn read() -> Option<Vec<u8>> {
+        let mut st = st().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(x) = st.pending.take() {
+            return x;
+        }
+        st.rx.recv().ok().flatten()
+    }
+}
+
+/// `read(0, buf, 4096)` (`Lwt_io.stdin` refills): `None` at EOF
+#[cfg(unix)]
 pub fn read_stdin() -> Option<Vec<u8>> {
     let mut buf = vec![0u8; 4096];
     loop {
-        // SAFETY: reading into a live buffer of that size
-        let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        let n = ocaml_compat::sys::read_fd(0, &mut buf);
         if n < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;

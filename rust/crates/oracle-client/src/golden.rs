@@ -41,6 +41,15 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// A file's modification time (seconds and nanoseconds since the epoch;
+/// `st_mtime`/`st_mtime_nsec` on Unix), (0, 0) when unknown.
+pub fn mtime_of(md: &std::fs::Metadata) -> (i64, i64) {
+    match md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+        Some(d) => (d.as_secs() as i64, i64::from(d.subsec_nanos())),
+        None => (0, 0),
+    }
+}
+
 /// The golden-file mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -586,15 +595,23 @@ impl TarSink {
                     if let Some(d) = path.parent() {
                         std::fs::create_dir_all(d)?;
                     }
+                    #[cfg(unix)]
                     std::os::unix::fs::symlink(field(157, 100), &path)?;
+                    #[cfg(not(unix))]
+                    return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "golden archive with a symlink: Unix only"));
                 }
                 b'0' | 0 | b'7' => {
                     if let Some(d) = path.parent() {
                         std::fs::create_dir_all(d)?;
                     }
                     let f = std::fs::File::create(&path)?;
-                    use std::os::unix::fs::PermissionsExt;
-                    f.set_permissions(std::fs::Permissions::from_mode(mode & 0o777 | 0o600))?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        f.set_permissions(std::fs::Permissions::from_mode(mode & 0o777 | 0o600))?;
+                    }
+                    #[cfg(not(unix))]
+                    let _ = mode;
                     file = Some(f);
                 }
                 _ => {}
@@ -949,8 +966,8 @@ impl Store {
             if !md.is_file() {
                 continue;
             }
-            use std::os::unix::fs::MetadataExt;
-            let id = (std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()), md.mtime(), md.mtime_nsec(), md.size());
+            let (ms, mns) = mtime_of(&md);
+            let id = (std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()), ms, mns, md.len());
             let memo = self.file_memo.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
             let h = match memo {
                 Some(h) => h,
@@ -1204,8 +1221,14 @@ fn record_meta(p: &Path) {
                     walk(&q, root, out);
                 }
             } else {
-                use std::os::unix::fs::PermissionsExt;
-                if q.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
+                #[cfg(unix)]
+                let exec = {
+                    use std::os::unix::fs::PermissionsExt;
+                    q.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+                };
+                #[cfg(not(unix))]
+                let exec = q.extension().is_some_and(|e| e == "exe");
+                if exec {
                     out.push(q.strip_prefix(root).unwrap_or(&q).to_string_lossy().to_string());
                 }
             }
@@ -1262,8 +1285,11 @@ fn stub_patched_bin() -> Option<PathBuf> {
             let _ = std::fs::create_dir_all(d);
         }
         let _ = std::fs::write(&p, format!("#!/bin/sh\necho 'golden stub of the patched OCaml {n}: not runnable' >&2\nexit 125\n"));
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755));
+        }
     }
     for f in ["PATCHES", "KASA_PATCHES"] {
         if let Ok(b) = std::fs::read(src.join(f)) {

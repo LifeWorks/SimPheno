@@ -390,9 +390,8 @@ impl<E> From<Exn> for SeqErr<E> {
 /// `Sys_error "<strerror>"` when it cannot be read (a directory)
 pub fn read_file(fname: &str) -> R<Vec<u8>> {
     use std::io::Read;
-    use std::os::unix::ffi::OsStrExt;
     let fb = ocaml_compat::ostr::to_bytes(fname);
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&fb));
+    let path = ocaml_compat::ostr::path(fname);
     // `strerror`: the `Display` of an OS error without " (os error N)"
     let strerror = |e: std::io::Error| {
         let m = e.to_string();

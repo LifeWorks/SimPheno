@@ -21,7 +21,6 @@
 
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
 /// The OCaml string with bytes `b`.
@@ -57,13 +56,30 @@ pub fn into_bytes(s: String) -> Vec<u8> {
 }
 
 /// The OCaml string of an OS string (command line, environment, paths).
+/// On Unix these are the OS bytes; on Windows the WTF-8 bytes of the
+/// UTF-16 string (UTF-8 for any valid Unicode text).
 pub fn of_os(s: &OsStr) -> String {
-    of_bytes(s.as_bytes())
+    of_bytes(s.as_encoded_bytes())
+}
+
+/// The OS string with bytes `b` (the inverse of [`OsStr::as_encoded_bytes`]):
+/// the bytes themselves on Unix; on Windows, where an OS string is UTF-16,
+/// `b` decoded as UTF-8 (invalid sequences become U+FFFD).
+pub fn os_string(b: Vec<u8>) -> OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(b)
+    }
+    #[cfg(not(unix))]
+    {
+        OsString::from(String::from_utf8_lossy(&b).into_owned())
+    }
 }
 
 /// The file system path named by the OCaml string `s`.
 pub fn path(s: &str) -> PathBuf {
-    PathBuf::from(OsString::from_vec(to_bytes(s).into_owned()))
+    PathBuf::from(os_string(to_bytes(s).into_owned()))
 }
 
 /// Something written out as OCaml bytes: a `str`/`String` is an OCaml string

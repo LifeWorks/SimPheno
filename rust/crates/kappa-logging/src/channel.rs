@@ -27,7 +27,6 @@ use ocaml_compat::stdio;
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::rc::Rc;
 
 /// OCaml's `IO_BUFFER_SIZE`
@@ -110,7 +109,7 @@ impl OutChannel {
     /// `Sys_error "name: strerror"`.
     pub fn open_out_gen(flags: OpenFlags, perm: u32, name: &str) -> Result<OutChannel, Exn> {
         let mut o = std::fs::OpenOptions::new();
-        o.write(true).mode(perm);
+        ocaml_compat::sys::open_mode(o.write(true), perm);
         if flags.append {
             o.append(true);
         }
@@ -343,13 +342,20 @@ pub fn sys_time() -> f64 {
     if let Some(t) = TIME_HOOK.with(|h| h.borrow_mut().as_mut().map(|f| f())) {
         return t;
     }
-    // SAFETY: getrusage writes into the zeroed struct we pass
-    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
-    // SAFETY: valid pointer to an rusage struct
-    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
-    let mut acc = 0.;
-    acc += ru.ru_utime.tv_sec as f64 + ru.ru_utime.tv_usec as f64 / 1e6 + ru.ru_stime.tv_sec as f64 + ru.ru_stime.tv_usec as f64 / 1e6;
-    acc
+    #[cfg(unix)]
+    {
+        // SAFETY: getrusage writes into the zeroed struct we pass
+        let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: valid pointer to an rusage struct
+        unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
+        let mut acc = 0.;
+        acc += ru.ru_utime.tv_sec as f64 + ru.ru_utime.tv_usec as f64 / 1e6 + ru.ru_stime.tv_sec as f64 + ru.ru_stime.tv_usec as f64 / 1e6;
+        acc
+    }
+    #[cfg(not(unix))]
+    {
+        ocaml_compat::sys::process_time()
+    }
 }
 
 type TimeHook = Box<dyn FnMut() -> f64>;

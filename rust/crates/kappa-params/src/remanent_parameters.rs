@@ -676,29 +676,13 @@ pub fn version_kasa_full_name() -> String {
     format!("Kappa Static Analyzer ({VERSION_STRING})")
 }
 
-fn tm_of(t: libc::time_t, local: bool) -> Tm {
-    // SAFETY: localtime_r/gmtime_r only write into the struct we pass
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe {
-        if local {
-            libc::localtime_r(&t, &mut tm);
-        } else {
-            libc::gmtime_r(&t, &mut tm);
-        }
-    }
-    Tm {
-        tm_sec: i64::from(tm.tm_sec),
-        tm_min: i64::from(tm.tm_min),
-        tm_hour: i64::from(tm.tm_hour),
-        tm_mday: i64::from(tm.tm_mday),
-        tm_mon: i64::from(tm.tm_mon),
-        tm_year: i64::from(tm.tm_year),
-    }
+fn tm_of(t: i64, local: bool) -> Tm {
+    let tm = ocaml_compat::sys::tm_of(t, local);
+    Tm { tm_sec: tm.tm_sec, tm_min: tm.tm_min, tm_hour: tm.tm_hour, tm_mday: tm.tm_mday, tm_mon: tm.tm_mon, tm_year: tm.tm_year }
 }
 
-fn now() -> libc::time_t {
-    // SAFETY: time(NULL)
-    unsafe { libc::time(std::ptr::null_mut()) }
+fn now() -> i64 {
+    ocaml_compat::sys::now()
 }
 
 /// `Unix.localtime (Unix.gettimeofday ())`
@@ -714,14 +698,10 @@ fn time_shift() -> i64 {
 
 /// `try Unix.gethostname () with _ -> "javascript"`
 fn gethostname() -> String {
-    let mut buf = [0u8; 256];
-    // SAFETY: the buffer and its length
-    let r = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if r != 0 {
-        return "javascript".into();
+    match ocaml_compat::sys::hostname() {
+        Some(b) => ocaml_compat::ostr::of_bytes(&b),
+        None => "javascript".into(),
     }
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    ocaml_compat::ostr::of_bytes(&buf[..n])
 }
 
 /// `get_symbols`

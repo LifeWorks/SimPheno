@@ -19,7 +19,11 @@ Status (2026-12-25, (wrap, d6796303b)): the port is complete. Every tool is port
 of the 140 recorded upstream bugs are fixed (3 needed no change, 4 are
 open), and the full
 gate suite is green against the patched OCaml oracle. Next is replacing
-OCaml in the repository (PLAN.md §12, phases 11–16).
+OCaml in the repository (PLAN.md §12, phases 11–16). Phases 11–12 froze
+the oracle into golden files and removed every OCaml tool from the build;
+Phase 13 (13, uncommitted) adds `cargo install`, the `dist` profile,
+builds without git, the `KAPPA_ORACLE=none` test mode, Linux aarch64,
+macOS and Windows support, and the CI and release workflows.
 
 The plan, the test strategy and the full progress log are in
 [`docs/rust-rewrite/PLAN.md`](../docs/rust-rewrite/PLAN.md).
@@ -28,16 +32,19 @@ The plan, the test strategy and the full progress log are in
 
 Requirements:
 
-- **Rust:** a stable Rust toolchain with `cargo`. The workspace uses
-  edition 2021. The repository has no `rust-toolchain` file and declares
-  no minimum Rust version. It is built and tested with stable
+- **Rust:** a recent stable Rust toolchain with `cargo`. The workspace
+  uses edition 2021. The repository has no `rust-toolchain` file and
+  declares no minimum Rust version. It is built and tested with stable
   `rustc 1.100.0`.
-- **C compiler:** the `mimalloc` crate compiles C code.
+- **C compiler:** the `mimalloc` crate compiles C code (`cc` or `clang`
+  on Linux and macOS, the MSVC build tools on Windows).
 - **Network:** `cargo` fetches the crates.io dependencies (`libc`,
-  `mimalloc`, `serde_json`, and `proptest` for the tests) on the first
-  build. `Cargo.lock` is committed.
-- **Linux:** only Linux x86_64 has been tested. The agents use `fork`,
-  `execvp`, `poll` and `/proc/self/exe`.
+  `mimalloc`, `serde_json`, `md-5`, `lzma-rs`, and `proptest` for the
+  tests) on the first build. `Cargo.lock` is committed.
+- **Platform:** Linux, macOS or Windows; see "Platforms" below.
+- **Not needed:** OCaml, opam, dune, ocamlyacc, Python or git. Nothing
+  outside `rust/` is read at build time (Phase 12), and git only provides
+  the version string (below).
 
 Build from the `rust/` directory:
 
@@ -47,22 +54,64 @@ cargo build --release
 ```
 
 From the repository root, use
-`cargo build --release --manifest-path rust/Cargo.toml` instead. The
-binaries are written to `rust/target/release/`. Use the release build:
-the debug build is much slower.
+`cargo build --release --manifest-path rust/Cargo.toml` instead. This one
+command builds every tool (the eight binaries of the table below, the
+same names as the OCaml `dune build @install`) and the test-only
+binaries. They are written to `rust/target/release/`. Use the release
+build: the debug build is much slower.
 
 The release profile (`rust/Cargo.toml`) uses `lto = "fat"` and
-`codegen-units = 1`, which make simulations 9–21% faster. It also keeps
-`debug = 1`, so that profiles and backtraces have line numbers. A full
-release build takes a few minutes.
+`codegen-units = 1`, which make simulations 9–21% faster (Phase 6c). It
+also keeps `debug = 1`, so that profiles and backtraces have line
+numbers; this makes the binaries large (KaSim 25 MB, KaSa 53 MB) but not
+slower. `panic` stays `unwind`: the port's OCaml exceptions
+(`kappa_params::exception`) are unwinding panics that are caught, so
+`panic = "abort"` would turn them into crashes. A full release build
+takes a few minutes. The `dist` profile is the release profile with the
+debug information stripped after linking (`cargo build --profile dist`,
+binaries in `rust/target/dist/`: KaSim 3.9 MB, KaSa 8.9 MB, KaDE 8.9 MB,
+KappaSwitchman 1.3 MB); the release archives use it. Its speed is the
+release build's: on toy_Wnt (400k events), minikai (1M events), KaSa and
+KaDE on `n_phos_sites_10`, five interleaved runs each, the medians differ
+by less than 1% (13, uncommitted) (job 374588). Setting `debug = 0`
+instead of stripping was measured too and dropped: it changes the code
+layout, and made minikai 4% and KaSa 9% slower (job 374583).
 
 `--version` prints a version string computed at build time with
-`git describe --always --dirty`, as dune does for OCaml. To set it
-yourself, set `KAPPA_VERSION` when you build (see DV-2 below):
+`git describe --always --dirty`, as dune does for OCaml. Without git (no
+`git` program, or a source tree that is not a git checkout, such as an
+unpacked archive) the build still succeeds and the version is `unkown`,
+as OCaml's (the same spelling). To set it yourself, set `KAPPA_VERSION`
+when you build (see DV-2 below); the release workflow sets it to the tag:
 
 ```sh
 KAPPA_VERSION=v4.1.3 cargo build --release
 ```
+
+### Installing
+
+`cargo install` installs the tools into `~/.cargo/bin` (or `--root DIR`
+then `DIR/bin`). Install them all into the same directory: `KaSim` starts
+`KaStor`, and `KappaSwitchman` starts `KaMoHa`, `KaSimAgent` and
+`KaSaAgent`, from the directory of their own executable. From `rust/`:
+
+```sh
+cargo install --locked --path crates/kasim      # KaSim, KaSimAgent
+cargo install --locked --path crates/kastor     # KaStor
+cargo install --locked --path crates/kasa --bin KaSa --bin KaSaAgent
+cargo install --locked --path crates/kade       # KaDE
+cargo install --locked --path crates/kamoha     # KaMoHa
+cargo install --locked --path crates/switchman  # KappaSwitchman (Linux, macOS)
+```
+
+The `--bin` options keep the test-only binaries of the `kasa` crate
+(`kasa-reachability-oracle`, `kasa-json-oracle`) out of the installation.
+Each command builds in a fresh temporary directory; set
+`CARGO_TARGET_DIR` to one directory to share the work between them. The
+installed binaries are the release profile's. Alternatively, copy the
+eight binaries of `rust/target/release/` (or `target/dist/`) to a
+directory of your choice, or take a release archive (see "Continuous
+integration and releases").
 
 ## The binaries
 
@@ -102,6 +151,102 @@ the binaries together, as `rust/target/release/` does.
 
 Not ported: the JavaScript web app and Electron GUI (`gui/`), the
 js_of_ocaml builds, and the Tk argument GUI (`superargTk`).
+
+## Platforms
+
+Status (13, uncommitted). The CI workflow (`.github/workflows/rust.yml`)
+builds, lints and tests every platform below; the full differential gate
+suite runs on Linux x86_64 only, where the OCaml oracle is.
+
+| Platform | Tools | Notes |
+|---|---|---|
+| Linux x86_64 | all | where the port was developed and every gate runs |
+| Linux aarch64 | all | CI; `cargo clippy --target aarch64-unknown-linux-gnu` clean |
+| macOS (arm64, x86_64) | all | CI on arm64; `KappaSwitchman` uses `pipe` + `FD_CLOEXEC` (no `pipe2`) and finds its agents through `current_exe` (no `/proc`); the `Lwt_unix` notification descriptors are a pipe (two descriptors) instead of an eventfd, as OCaml's |
+| Windows x86_64 | all but `KappaSwitchman` | see below |
+
+**Windows.** `KaSim`, `KaStor`, `KaSa`, `KaDE`, `KaSimAgent`, `KaSaAgent`
+and `KaMoHa` build and run; `KappaSwitchman` does not: it starts its
+agents with `fork`/`execvp`, polls their pipes with `poll` and learns of
+a failed `exec` through a close-on-exec pipe, which has no Windows
+counterpart without a new process and I/O model. On Windows its binary
+only prints that it is not available and exits with code 2 (the
+`switchman` library is `#[cfg(unix)]`), and the release archive leaves it
+out; kappy's `KappaStd` therefore needs Linux or macOS (the agents
+themselves can be driven directly). Other differences on Windows
+(`ocaml_compat::sys`):
+
+- file and directory permission bits are not set (`0o640` logs, `0o775`
+  output directories);
+- Ctrl-C reaches `KaSim`/`KaStor` through the C runtime's `signal`; a read
+  of the standard input that is waiting (interactive mode, `KaStor` as an
+  agent) is not interrupted by it, so the pause or break takes effect at
+  the next event or input line;
+- `KaSimAgent` reads its standard input on a helper thread (Windows has no
+  `poll` on pipes), so that a running simulation keeps going while no
+  request is waiting;
+- command-line arguments, file names and paths are UTF-16 on Windows: the
+  tools see them as UTF-8 (non-UTF-8 names, which the Unix tools keep as
+  raw bytes, do not exist there);
+- `Sys.time` is `GetProcessTimes`, `Unix.gethostname` is `%COMPUTERNAME%`,
+  and the temporary directory is `%TEMP%` (OCaml's `Filename` on Windows).
+
+The tests that compare with the OCaml tools (`integration_tier_a`,
+`lockstep_tier_a`, `fuzz_regressions`, `messages_fuzz`, `non_utf8`,
+`kastor`'s `compare_ocaml`, `kasa`'s `oracle_reachability`) are compiled on
+Unix only (`#![cfg(unix)]`): their harness is bash scripts and symlinked
+work trees, and the OCaml oracle is Unix-only anyway. Clone with
+`git config core.autocrlf false` on Windows: the tests compare outputs
+byte for byte with files of the repository (the Kappa lexers accept CRLF
+models either way).
+
+## From make and dune to cargo
+
+The OCaml build is driven by `make` and dune; the Rust build by cargo
+alone (run these in `rust/`, or add `--manifest-path rust/Cargo.toml`):
+
+| OCaml | Rust | Notes |
+|---|---|---|
+| `make all` (`dune build @install`; copies to `bin/`) | `cargo build --release` | binaries in `rust/target/release/` instead of `_build/install/default/bin/` and `bin/` |
+| `make agents` | `cargo build --release` | the agents are always built |
+| `opam install kappa-binaries kappa-agents`, `dune install` | `cargo install --locked --path crates/...` | see "Installing" |
+| `dune runtest` (part of `make check`) | `cargo test --release` | without the OCaml oracle: `KAPPA_ORACLE=none cargo test --release` (see "Cargo tests") |
+| `make check` (the integration part) | `make -C tests/integration KAPPABIN=$PWD/rust/target/release/ all` (from the repository root) | runs the upstream integration tests with the Rust tools and compares with the `.ref` files, which the OCaml tools wrote: where Rust fixes an upstream bug, a `.ref` file differs on purpose; the reference comparison is `dev/oracle/integration_compare.sh` (below) or the `integration_tier_a` test |
+| `make build-tests` (`dune promote`, rewrite `.ref` files) | none | the `.ref` files stay the OCaml ones until Phase 16 |
+| `make clean` | `cargo clean` | |
+| `make profiling` (landmarks) | `cargo build --release` + `perf` | the release profile keeps line-level debug information |
+| `make doc`, `make doc_html` (the LaTeX manual) | unchanged | the manual is not built by cargo; `cargo doc --no-deps` documents the crates |
+| `make Kappapp*`, `*.bc.js` (Electron and JavaScript UI) | none | not ported (PLAN.md §12, Phase 15) |
+| `ocamlyacc` parser tables | `cargo run -p kappa-yacc` | regenerates `kappa-grammar`'s tables from `rust/crates/kappa-grammar/grammar/*.mly` (Phase 12) |
+
+## Continuous integration and releases
+
+Status (13, uncommitted).
+
+- `.github/workflows/rust.yml` runs on every push and pull request that
+  touches `rust/` (or the workflow): `cargo build --release --workspace`,
+  `cargo clippy --workspace --all-targets -- -D warnings` and
+  `cargo test --release --workspace` with `KAPPA_ORACLE=none`, on Linux
+  x86_64 (`ubuntu-latest`), Linux aarch64 (`ubuntu-24.04-arm`), macOS
+  arm64 (`macos-latest`) and Windows x86_64 (`windows-latest`). The tests
+  are built optimised but without the release profile's fat LTO
+  (`CARGO_PROFILE_RELEASE_LTO=false`, 16 codegen units), which would make
+  each of the ~120 test executables a whole-program link; the LTO build
+  itself is checked by the build step. Checkouts keep LF line endings.
+  The OCaml workflow `ci.yml` is unchanged.
+- `.github/workflows/rust-release.yml` runs only when a tag `v*` is
+  pushed. It builds the seven tools (eight on Unix, with
+  `KappaSwitchman`) with the `dist` profile and `KAPPA_VERSION` set to the
+  tag, for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (both
+  on Ubuntu 22.04, for an older glibc), `aarch64-apple-darwin`,
+  `x86_64-apple-darwin` and `x86_64-pc-windows-msvc`; packs each with this
+  README and `LGPL-LICENSE` into `kappa-tools-<tag>-<target>.tar.gz`
+  (`.zip` on Windows) with a `.sha256` file; and creates a GitHub release
+  named after the tag with the archives, their checksums and
+  `SHA256SUMS`.
+- Neither workflow needs OCaml or the golden set. The differential gates
+  (TESTING.md) stay on the cluster: the golden set (`b6-v1`, 679 MB) is
+  not published.
 
 ## Differences from the OCaml tools
 
@@ -246,7 +391,7 @@ current state of every bug is in UPSTREAM_BUGS.md.
 The Python client `kappy` (`KappaStd`, in `kappy/kappa_std.py`) starts
 `KappaSwitchman` from a bin directory. The switchman starts `KaMoHa`,
 `KaSimAgent` and `KaSaAgent` from the directory of its own executable
-(`/proc/self/exe`). `rust/target/release/` contains all four, so you can
+(`/proc/self/exe` on Linux; Linux and macOS only, see "Platforms"). `rust/target/release/` contains all four, so you can
 pass it directly:
 
 ```python
@@ -379,14 +524,33 @@ cargo clippy --release --all-targets   # the gates require 0 warnings
 ```
 
 Many tests compare with the oracle: the Layer-2 module oracles,
-`_build/install/default/bin`, and the lockstep traces. These tests
-**fail** when the oracle is missing, so that they are never skipped
-silently. Set `KAPPA_SKIP_ORACLE=1` to skip them, or `KAPPA_ORACLE` to
-point at `kappa_oracle.exe`. Some tests compare with OCaml binaries
-patched for the fixed upstream bugs. They take them from
-`KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md; the final gates use
-`/data/fengs/kappa-hpc/runs/11/patched-b6/bin`, which has every patch,
-see TESTING.md).
+`_build/install/default/bin`, and the lockstep traces. There are three
+modes:
+
+| Mode | How | What the oracle tests do |
+|---|---|---|
+| live (default) | nothing set | run the OCaml oracle; they **fail** when it is missing, so that they are never skipped silently. `KAPPA_ORACLE` points at another `kappa_oracle.exe` |
+| golden replay | `KAPPA_GOLDEN=SET` | read the OCaml answers from a recorded golden set (TESTING.md §6); a missing record fails the test |
+| no oracle | `KAPPA_ORACLE=none` | return at once and print `SKIP (KAPPA_ORACLE=none) <test>` on stderr (shown in `cargo test` output); every other test runs. This is the CI mode. `KAPPA_SKIP_ORACLE=1` is the older spelling. It cannot be combined with `KAPPA_GOLDEN` |
+
+With `KAPPA_ORACLE=none` and no OCaml, Python or golden set on the
+machine, `cargo test --release --workspace` passes 327 tests (2 ignored)
+in 124 test executables and 26 doc-test groups; 85 of them return at the
+`SKIP` check, so 242 run (13, uncommitted). The 35 test executables whose tests all skip are the
+Layer-2 oracle tests of `kappa-ds`, `kappa-grammar`, `kappa-cflow`,
+`kappa-sim`, `kappa-sitegraph`, `kappa-symmetries` and `ocaml-compat`
+(all but `oracle_collections` and `oracle_format`), `kappa-kasa`'s
+`oracle_frontend`, `kappa-toolset`'s `oracle_setmap`, `kappa-logging`'s
+`oracle_loggers` and `kasa`'s `oracle_reachability`, `kasim`'s `integration_tier_a`, `lockstep_tier_a`,
+`fuzz_regressions`, `messages_fuzz` and `non_utf8`, and `kastor`'s
+`compare_ocaml`; twelve more skip some of their tests and run the
+Rust-only ones. The list is in
+`docs/rust-rewrite/TESTING.md`, section 8.
+
+Some tests compare with OCaml binaries patched for the fixed upstream
+bugs. They take them from `KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md;
+the final gates use `/data/fengs/kappa-hpc/runs/11/patched-b6/bin`, which
+has every patch, see TESTING.md).
 
 ### Comparison scripts
 

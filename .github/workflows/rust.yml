@@ -1,0 +1,115 @@
+# The Rust port (rust/): build, clippy and tests on Linux (x86_64, aarch64),
+# macOS and Windows. Phase 13 of docs/rust-rewrite/PLAN.md.
+#
+# CI has neither the OCaml oracle nor the golden set, so the tests run with
+# KAPPA_ORACLE=none: every test that compares with OCaml returns at once and
+# prints "SKIP (KAPPA_ORACLE=none) <test>" (rust/README.md, "Tests"); all
+# other tests run. The OCaml workflow (ci.yml) is separate.
+name: rust
+
+on:
+  push:
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  KAPPA_ORACLE: none
+  RUST_BACKTRACE: "1"
+  # the tests run optimised (some are slow unoptimised) but without the
+  # release profile's fat LTO and single codegen unit, which make each of
+  # the ~120 test executables a whole-program link (rust/README.md)
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+          - name: macos-aarch64
+            os: macos-latest
+          - name: windows-x86_64
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      # the tests compare outputs byte for byte with files of the repository:
+      # no CRLF conversion on Windows
+      - name: Keep LF line endings
+        working-directory: .
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: rust-${{ matrix.name }}-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rust-${{ matrix.name }}-${{ hashFiles('rust/Cargo.lock') }}-
+            rust-${{ matrix.name }}-
+
+      - name: Build (every binary)
+        run: cargo build --release --workspace --locked
+
+      - name: Versions
+        run: |
+          for b in KaSim KaSa KaDE KaStor KaSimAgent KaSaAgent KaMoHa KappaSwitchman; do
+            printf '%s: ' "$b"; ./target/release/$b --version 2>&1 | head -1 || true
+          done
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests (KAPPA_ORACLE=none)
+        run: |
+          cargo test --release --workspace --locked 2>&1 | tee test.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Test summary
+        if: always()
+        run: |
+          [ -f test.log ] || exit 0
+          grep -E '^test result' test.log | awk '{p+=$4; f+=$6; i+=$8} END {print "tests passed", p, "failed", f, "ignored", i}'
+          echo "skipped (KAPPA_ORACLE=none): $(grep -c '^SKIP (KAPPA_ORACLE=none)' test.log)"

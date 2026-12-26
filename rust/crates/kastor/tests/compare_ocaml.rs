@@ -27,7 +27,7 @@
 //! Rust KaStor is faster); both kinds are also appended to
 //! `<KAPPA_KASTOR_OUT>/timeouts.txt` so that they can be rerun with a
 //! longer limit. Rust timing out alone is a failure. Missing OCaml
-//! binary: failure unless `KAPPA_SKIP_ORACLE=1`.
+//! binary: failure unless `KAPPA_ORACLE=none`.
 //!
 //! Golden files (dev/oracle/golden.py, harness `kastor_cli`;
 //! docs/rust-rewrite/TESTING.md): with `KAPPA_GOLDEN=SET` the OCaml run of
@@ -39,6 +39,9 @@
 //! also recorded. The work directory and the repository are stored as
 //! `@WORK@` and `@REPO@` in the recorded inputs and outputs.
 
+// Unix only (Phase 13): compares with the OCaml tools, whose harness
+// (bash scripts, symlinked work trees) and golden records are Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
 use std::collections::BTreeMap;
@@ -54,6 +57,9 @@ fn repo() -> PathBuf {
 /// (dev/oracle/known_diffs/build_patched.sh) when there is one (the story
 /// table has UB-61 and UB-62 fixed), else the repository's.
 fn ocaml() -> Option<PathBuf> {
+    if oracle_client::skip_requested() {
+        return None;
+    }
     if golden() == Golden::Replay {
         return Some(PathBuf::from("/nonexistent-ocaml-golden-mode"));
     }
@@ -63,9 +69,6 @@ fn ocaml() -> Option<PathBuf> {
     let p = patched.unwrap_or_else(|| repo().join("_build/install/default/bin/KaStor"));
     if p.exists() {
         Some(p)
-    } else if std::env::var("KAPPA_SKIP_ORACLE").is_ok() {
-        eprintln!("skipping: no OCaml KaStor");
-        None
     } else {
         panic!("no OCaml KaStor at {}", p.display())
     }

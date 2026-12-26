@@ -3,7 +3,6 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 /// `Filename.is_implicit`
 pub fn is_implicit(f: &str) -> bool {
@@ -163,7 +162,7 @@ pub fn mk_dir_r(d: &str) -> Result<(), FileError> {
         return Ok(());
     }
     mk_dir_r(&dirname(d))?;
-    std::fs::DirBuilder::new().mode(0o775).create(ocaml_compat::ostr::path(d)).map_err(|e| unix_error("mkdir", d, &e))
+    ocaml_compat::sys::dir_mode(&mut std::fs::DirBuilder::new(), 0o775).create(ocaml_compat::ostr::path(d)).map_err(|e| unix_error("mkdir", d, &e))
 }
 
 /// `Kappa_files` global state
@@ -182,7 +181,7 @@ pub struct KappaFiles {
 
 fn open_gen(p: &str, truncate: bool) -> io::Result<File> {
     let mut o = OpenOptions::new();
-    o.write(true).create(true).mode(0o666);
+    ocaml_compat::sys::open_mode(o.write(true).create(true), 0o666);
     if truncate {
         o.truncate(true);
     } else {

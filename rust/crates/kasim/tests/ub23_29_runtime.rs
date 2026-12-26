@@ -133,6 +133,13 @@ fn ub28_infinite_quantity_is_an_error_unless_it_removes_agents() {
 
 /// a directory of `dir` without write permission; `None` when the
 /// permission is not enforced (e.g. running as root)
+#[cfg(not(unix))]
+fn read_only_dir(_dir: &Path) -> Option<PathBuf> {
+    eprintln!("no Unix permission bits on this platform: skipped");
+    None
+}
+
+#[cfg(unix)]
 fn read_only_dir(dir: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
@@ -146,8 +153,13 @@ fn read_only_dir(dir: &Path) -> Option<PathBuf> {
 }
 
 fn writable(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 #[test]

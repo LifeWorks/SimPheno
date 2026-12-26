@@ -4,9 +4,12 @@
 //! output file must be identical.
 //!
 //! Needs the OCaml build (`dune build @install` → `_build/install/default/bin`);
-//! skipped with a message otherwise, or when `KAPPA_SKIP_ORACLE` is set.
+//! skipped with a message otherwise, or when `KAPPA_ORACLE=none` is set.
 //! Golden replay (`KAPPA_GOLDEN`) runs the script's replay mode in Rust
 //! (module `replay`): no OCaml, no Python.
+// Unix only (Phase 13): compares with the OCaml tools, whose harness
+// (bash scripts, symlinked work trees) and golden records are Unix-only.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
@@ -36,8 +39,7 @@ fn repo_root() -> PathBuf {
 
 #[test]
 fn integration_subset_matches_ocaml() {
-    if std::env::var_os("KAPPA_SKIP_ORACLE").is_some() {
-        eprintln!("KAPPA_SKIP_ORACLE set: skipped");
+    if oracle_client::skip_requested() {
         return;
     }
     let root = repo_root();

@@ -6,7 +6,10 @@ use ocaml_compat::stdio::with_out;
 
 /// `Sys.time ()`: processor time of the process, in seconds
 pub fn sys_time() -> f64 {
+    #[cfg(not(unix))]
+    return ocaml_compat::sys::process_time();
     // SAFETY: getrusage only writes into the struct we pass
+    #[cfg(unix)]
     unsafe {
         let mut ru: libc::rusage = std::mem::zeroed();
         if libc::getrusage(libc::RUSAGE_SELF, &mut ru) != 0 {
@@ -32,8 +35,7 @@ fn pp_not_null(x: Option<f64>) -> String {
 impl Progress {
     /// `Progress_report.create bar_size bar_char`
     pub fn create(bar_size: i64, bar_char: u8) -> Progress {
-        // SAFETY: isatty has no memory effects
-        if unsafe { libc::isatty(1) } == 1 {
+        if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
             Progress::Text { last_length: 0, last_event_nb: 0, last_time: -5. }
         } else {
             with_out(|f| {

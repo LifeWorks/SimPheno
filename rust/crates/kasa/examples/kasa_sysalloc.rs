@@ -4,7 +4,7 @@
 
 fn main() {
     let argv: Vec<String> =
-        std::env::args_os().map(|a| ocaml_compat::ostr::of_bytes(std::os::unix::ffi::OsStrExt::as_bytes(a.as_os_str()))).collect();
+        std::env::args_os().map(|a| ocaml_compat::ostr::of_bytes(a.as_encoded_bytes())).collect();
     let code = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || kasa::run(&argv))

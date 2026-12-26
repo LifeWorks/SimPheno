@@ -36,7 +36,11 @@ pub extern "C" fn configure() {
     }
 }
 
-/// `configure` in `.init_array` (each binary that links this crate).
+/// `configure` in the platform's constructor table (each binary that links
+/// this crate): `.init_array` (ELF), `__mod_init_func` (Mach-O), `.CRT$XCU`
+/// (PE, run by the C runtime before `main`).
 #[used]
-#[link_section = ".init_array"]
+#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(windows, link_section = ".CRT$XCU")]
+#[cfg_attr(not(any(target_vendor = "apple", windows)), link_section = ".init_array")]
 pub static INIT: extern "C" fn() = configure;

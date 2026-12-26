@@ -634,6 +634,7 @@ dependencies = [
 name = "ocaml-compat"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "md-5",
  "oracle-client",
  "proptest",

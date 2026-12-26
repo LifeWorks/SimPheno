@@ -38,13 +38,7 @@ pub fn base64(input: &[u8]) -> String {
 
 /// `Fakezip.dostime_of_unixtime` (`Unix.localtime`)
 fn dostime(t: i64) -> (u32, u32) {
-    // SAFETY: localtime_r only writes into the struct we pass
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        let tt: libc::time_t = t as libc::time_t;
-        libc::localtime_r(&tt, &mut tm);
-        tm
-    };
+    let tm = ocaml_compat::sys::tm_of(t, true);
     let time = ((tm.tm_sec as u32) >> 1) + ((tm.tm_min as u32) << 5) + ((tm.tm_hour as u32) << 11);
     let date = (tm.tm_mday as u32) + (((tm.tm_mon + 1) as u32) << 5) + (((tm.tm_year - 80) as u32) << 9);
     (time, date)

@@ -10,7 +10,6 @@ use kappa_symmetries::rule_modes::{Arity, Direction};
 use kappa_terms::alg_expr::{self, AlgExpr};
 use ocaml_compat::format::{Arg, Formatter};
 use ocaml_compat::stdio::with_out;
-use std::os::unix::ffi::OsStrExt;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -197,12 +196,12 @@ fn dump(compil: &Compil, network: &Network) -> R {
 
 fn main() {
     let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let bytes: Vec<Vec<u8>> = raw.iter().skip(1).map(|a| a.as_bytes().to_vec()).collect();
+    let bytes: Vec<Vec<u8>> = raw.iter().skip(1).map(|a| a.as_encoded_bytes().to_vec()).collect();
     if let Err(e) = kappa_sim::lockstep::init(&bytes) {
         ocaml_compat::stdio::print_err(format!("Fatal error: exception {e}\n"));
         std::process::exit(2);
     }
-    let argv: Vec<String> = raw.iter().map(|a| ocaml_compat::ostr::of_bytes(a.as_bytes())).collect();
+    let argv: Vec<String> = raw.iter().map(|a| ocaml_compat::ostr::of_bytes(a.as_encoded_bytes())).collect();
     let code = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {

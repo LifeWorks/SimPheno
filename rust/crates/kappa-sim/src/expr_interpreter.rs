@@ -37,7 +37,10 @@ pub fn nbr_error(e: NbrError) -> KappaError {
 
 /// `Sys.time ()`
 pub fn sys_time() -> f64 {
+    #[cfg(not(unix))]
+    return ocaml_compat::sys::process_time();
     // SAFETY: getrusage only writes into the zeroed struct we pass.
+    #[cfg(unix)]
     unsafe {
         let mut ru: libc::rusage = std::mem::zeroed();
         if libc::getrusage(libc::RUSAGE_SELF, &mut ru) != 0 {
