@@ -33,9 +33,9 @@ UB-115, UB-133, UB-134, UB-139, UB-153; toolset storages, KaSa latent
 bugs, mvbdu helpers, the counting engine (b5, 6aa0f8d19)): strict
 comparison against the patched OCaml ("Patched fixes of batch b5" below).
 Batch b6 (UB-2, UB-10, UB-13, UB-17, UB-35, UB-36, UB-40; the long
-counter chains of UB-11 (b6, uncommitted)): strict comparison against the
+counter chains of UB-11 (b6, 08ed64bb9)): strict comparison against the
 patched OCaml ("Patched fixes of batch b6" below).
-Current combined patched oracle: runs/11/patched-b6/bin (b6, uncommitted).
+Current combined patched oracle: runs/11/patched-b6/bin (b6, 08ed64bb9).
 Before: runs/11/patched-b5/bin (b5, 6aa0f8d19).
 
 ## Problem
@@ -1176,7 +1176,7 @@ UPSTREAM_BUGS.md, "Batch b5 checks".
 
 ### Patched fixes of batch b6 (UB-2, UB-10, UB-13, UB-17, UB-35, UB-36, UB-40; UB-11 long chains)
 
-**Status: Fixed in Rust (b6, uncommitted).** Every new entry has
+**Status: Fixed in Rust (b6, 08ed64bb9).** Every new entry has
 `"rules": []` and compares **strictly** against `$KNOWN_DIFFS_PATCHED_BIN`;
 the new patches are line-neutral:
 
