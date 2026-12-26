@@ -224,14 +224,15 @@ pub fn print_counter(parameter: &Parameters, error: Errors, counter: &ck::Counte
                 sy.close_counterdelta
             )
         }
-        // upstream: closed with the `CVAR` closing symbol
+        // UB-82: closed with the delta closing symbol (upstream: the `CVAR`
+        // one; both are "" in the shipped symbol tables)
         Some(n) => lfprintf!(
             logger,
             "%s%s%i%s",
             sy.open_counterdelta,
             sy.counterdeltaminus_symbol,
             Arg::I(n.wrapping_neg()),
-            sy.close_countercvar
+            sy.close_counterdelta
         ),
     }
     error

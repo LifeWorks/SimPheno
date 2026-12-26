@@ -39,21 +39,19 @@
 //!   the interrupted call) when the callback raises `Sys.Break`
 //!   (`Err(Exn::SysBreak)`); other exceptions propagate. The accumulator is
 //!   cloned before each call for that reason (`B: Clone`).
-//! * Upstream quirks reproduced: `expand_and_copy` to a larger size copies
-//!   only `dimension` slots, losing the last one (index `dimension`);
-//!   `expand_and_copy` to a size `<=` the current one keeps the record's
-//!   `size` but makes an array of `size` slots only (one short), so a
-//!   later access to slot `size` (any fold/iter/key_list/print, or
-//!   get/set/free of that key) raises `Invalid_argument "index out of
-//!   bounds"`, and a negative size raises `Invalid_argument "Array.sub"`
-//!   at once; `fold2`/`fold2_common` of `IntStorageImperatif` stop at the
-//!   smaller size; `QuickKeyList::free` leaves the key in the key list
-//!   (later folds log errors for it, and re-setting it lists it twice);
-//!   `QuickKeyList::for_all`/`fold_with_interruption` visit the most
-//!   recently added key first, `iter`/`fold` the oldest first;
-//!   `QuickKeyList::fold_with_interruption` restarts every step from the
-//!   error log it was given (the errors of earlier steps are lost unless
-//!   the last step keeps them).
+//! * Upstream bugs fixed here (batch b5; the OCaml oracle carries the
+//!   same fixes, dev/oracle/known_diffs/UB-41.patch .. UB-44.patch):
+//!   `expand_and_copy` copies the keys `0 .. dimension` when it grows
+//!   (UB-41; upstream lost the last one), keeps `size + 1` slots when it
+//!   shrinks (upstream made an array one short) and logs a negative size
+//!   as `create` does (upstream raised `Invalid_argument "Array.sub"`);
+//!   `fold2` of `IntStorageImperatif` visits the keys of both storages up
+//!   to the larger size (UB-42; `fold2_common` stops at the smaller size,
+//!   which is right); `QuickKeyList::free` removes a bound key from the key
+//!   list (UB-43); `QuickKeyList::for_all`/`fold_with_interruption` visit
+//!   the oldest key first, as `iter`/`fold` (UB-45), and
+//!   `fold_with_interruption` threads the error log from step to step
+//!   (UB-44).
 
 use kappa_logging::channel::OutChannel;
 use kappa_logging::lfprintf;
@@ -104,7 +102,7 @@ pub type Fold2F<'f, K, A, B, C> = dyn FnMut(&Parameters, Errors, K, A, B, C) -> 
 
 /// OCaml `module type Storage`
 pub trait Storage {
-    type Key: Clone;
+    type Key: Clone + PartialEq;
     type Dimension: Clone;
     /// `'a t`
     type T<A: Clone>: Clone;
@@ -346,21 +344,27 @@ impl Storage for IntStorageImperatif {
         if dimension < size {
             let (error, array2) = Self::create::<A>(parameters, error, size)?;
             {
-                // Array.blit array.array 0 array'.array 0 dimension
-                // (always in range: dimension <= length of both arrays)
+                // Array.blit array.array 0 array'.array 0 (dimension + 1):
+                // the keys 0 .. dimension (UB-41; upstream copied
+                // `dimension` slots and lost the last one)
                 let src = array.array.borrow();
                 let mut dst = array2.array.borrow_mut();
-                let n = usize::try_from(dimension).unwrap_or(0);
+                let n = usize::try_from(dimension.saturating_add(1)).unwrap_or(0);
                 if n > src.len() || n > dst.len() {
                     return Err(Exn::InvalidArgument("Array.blit".into()));
                 }
                 dst[..n].clone_from_slice(&src[..n]);
             }
             Ok((error, array2))
+        } else if size < 0 {
+            // UB-41: a negative size is logged as `create` does (upstream
+            // raised `Invalid_argument "Array.sub"`)
+            Self::create(parameters, error, size)
         } else {
-            // Array.sub array.array 0 size (one slot short)
+            // Array.sub array.array 0 (size + 1): the keys 0 .. size
+            // (UB-41; upstream made an array one slot short)
             let src = array.array.borrow();
-            let n = match usize::try_from(size) {
+            let n = match usize::try_from(size.saturating_add(1)) {
                 Ok(n) if n <= src.len() => n,
                 _ => return Err(Exn::InvalidArgument("Array.sub".into())),
             };
@@ -626,13 +630,16 @@ impl Storage for IntStorageImperatif {
         t2: &IntArray<B>,
         init: C,
     ) -> R<(Errors, C)> {
-        let size = t1.size.min(t2.size);
+        // UB-42: up to the larger size (upstream stopped at the smaller
+        // one and skipped the keys of the larger storage beyond it);
+        // `fold2_common` is right to stop at the smaller size
+        let size = t1.size.max(t2.size);
         let mut remanent = (error, init);
         let mut k = 0;
         while k <= size {
             let (error, sol) = remanent;
-            let x2 = t2.slot(k)?;
-            let x1 = t1.slot(k)?;
+            let x2 = if k > t2.size { None } else { t2.slot(k)? };
+            let x1 = if k > t1.size { None } else { t1.slot(k)? };
             remanent = match (x1, x2) {
                 (Some(x1), None) => f(parameters, error, k, x1, sol)?,
                 (None, Some(x2)) => g(parameters, error, k, x2, sol)?,
@@ -1346,14 +1353,16 @@ impl<Bs: Storage> Storage for QuickKeyList<Bs> {
         key: Self::Key,
         array: Self::T<A>,
     ) -> R<(Errors, Self::T<A>)> {
-        let (error, basic) = Bs::free(parameters, error, key, array.basic)?;
-        Ok((
-            error,
-            Quick {
-                basic,
-                keys: array.keys,
-            },
-        ))
+        // UB-43: a bound key leaves the key list too (upstream kept it:
+        // later folds logged errors for it, and setting it again listed
+        // it twice)
+        let (error, old) = Bs::unsafe_get(parameters, error, key.clone(), &array.basic)?;
+        let (error, basic) = Bs::free(parameters, error, key.clone(), array.basic)?;
+        let keys = match old {
+            Some(_) => PList::of_slice(&array.keys.iter().filter(|k| **k != key).cloned().collect::<Vec<_>>()),
+            None => array.keys,
+        };
+        Ok((error, Quick { basic, keys }))
     }
 
     fn get<A: Clone>(
@@ -1435,7 +1444,8 @@ impl<Bs: Storage> Storage for QuickKeyList<Bs> {
         a: &Self::T<A>,
     ) -> R<(Errors, bool)> {
         let (mut error, list) = Self::key_list(parameters, error, a)?;
-        for h in list {
+        // UB-45: oldest key first, as `iter`/`fold` (upstream: newest first)
+        for h in list.into_iter().rev() {
             match Self::get(parameters, error, h.clone(), a)? {
                 (e, None) => {
                     let (e, ()) = warn(parameters, e, (FILE, 700), "", Exn::Exit, ());
@@ -1483,13 +1493,14 @@ impl<Bs: Storage> Storage for QuickKeyList<Bs> {
         b: B,
     ) -> R<(Errors, B)> {
         let (error, list) = Self::key_list(parameters, error, a)?;
-        let mut output = (error.clone(), b);
-        for head in list {
-            // OCaml uses the error log from before the loop at every step
-            // (`get parameters error head a`), not the one in `output`;
-            // the `try .. with Sys.Break` covers the `get` too
+        let mut output = (error, b);
+        // UB-45: oldest key first, as `iter`/`fold` (upstream: newest
+        // first); UB-44: each step starts from the error log of the
+        // previous one (upstream restarted from the log given to the
+        // fold); the `try .. with Sys.Break` covers the `get` too
+        for head in list.into_iter().rev() {
             let b = output.1.clone();
-            let r = match Self::get(parameters, error.clone(), head.clone(), a) {
+            let r = match Self::get(parameters, output.0.clone(), head.clone(), a) {
                 Ok((e, None)) => Ok(invalid_arg(parameters, e, 730, b)),
                 Ok((e, Some(im))) => f(parameters, e, head, im, b),
                 Err(x) => Err(x),

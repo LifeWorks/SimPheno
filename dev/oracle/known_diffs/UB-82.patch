@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/frontend/print_ckappa.ml
++++ b/core/KaSa_rep/frontend/print_ckappa.ml
+@@ -220,7 +220,7 @@
+         (Remanent_parameters.get_open_counterdelta parameter)
+         (Remanent_parameters.get_counterdeltaminus_symbol parameter)
+         (-n)
+-        (Remanent_parameters.get_close_countercvar parameter)
++        (Remanent_parameters.get_close_counterdelta parameter) (* UB-82 *)
+   in
+   error
+ 

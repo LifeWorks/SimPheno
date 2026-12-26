@@ -1,0 +1,18 @@
+{
+  "ub": "UB-115",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Covering_classes_main dropped error logs: clean_classes' recursive aux closed over an outer error log (the errors of earlier iterations were lost), site_covering_classes' inner fold restarted every add from the dictionary fold's log, and the site-dependency dump (only reachable programmatically) discarded its errors and printed on stdout. Fixed: logs threaded (the check_point of clean_classes kept: it now compares the log just before Set.inter with the one after it), the dump keeps its errors and prints on the logger. Latent (nothing logged on valid models). UB-115.patch (covering_classes_main.ml, line-neutral); Rust kappa-reachability covering_classes_main.rs. Part of the patched KaSa, strict.",
+  "oracle_patch": "UB-115.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -1,0 +1,16 @@
+{
+  "ub": "UB-111",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Mvbdu_algebra.width added the width of the true branch twice and never visited the false branch. Fixed. Latent (library API only). UB-111.patch (mvbdu_algebra.ml, mvbdu_wrapper.ml; line-neutral) also holds UB-112 and UB-113; Rust kappa-mvbdu mvbdu_algebra.rs. Part of the patched KaSa stage oracles (oracle_kasa_mvbdu: kappa-mvbdu oracle_mvbdu.rs 'width'), strict.",
+  "oracle_patch": "UB-111.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_kasa_mvbdu"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

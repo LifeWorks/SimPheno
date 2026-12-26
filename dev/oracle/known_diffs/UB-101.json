@@ -1,0 +1,18 @@
+{
+  "ub": "UB-101",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Preprocess.set_released_sites: the callback for a site of the lhs missing in the rhs returned the set from before this agent instead of the accumulator, losing the released sites of the agent found earlier in the fold. Fixed: it returns the accumulator (the warning stays). Latent. UB-101.patch (preprocess.ml, line-neutral); Rust kappa-kasa preprocess.rs. Part of the patched KaSa, strict.",
+  "oracle_patch": "UB-101.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_frontend"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

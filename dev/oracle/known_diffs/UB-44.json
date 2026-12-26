@@ -1,0 +1,19 @@
+{
+  "ub": "UB-44",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Quick_key_list.fold_with_interruption started every step from the error log given to the fold, so the errors of all steps but the last were lost. Fixed: each step starts from the previous step's log. Latent. OCaml change in UB-41.patch; Rust kappa-toolset int_storage.rs. Strict against the patched oracle_toolset and KaSa.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-41"
+  },
+  "rules": []
+}

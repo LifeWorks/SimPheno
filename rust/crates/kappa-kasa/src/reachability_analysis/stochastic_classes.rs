@@ -131,7 +131,11 @@ fn scan_rule_set(parameters: &Parameters, error: Errors, handler: &KappaHandler,
                     }
                     let (error, array) = Q::unsafe_get(parameters, error, agent_type, &store_result)?;
                     let (error, array) = match array {
-                        None => SiteUnionFind::create(parameters, error, nsites)?,
+                        // UB-153: keys 0 .. nsites - 1, the sites of the
+                        // agent (upstream `create nsites` made the keys
+                        // 0 .. nsites: a phantom site, whose dump logged
+                        // two errors per agent)
+                        None => SiteUnionFind::create(parameters, error, nsites - 1)?,
                         Some(a) => (error, a),
                     };
                     let sites: Vec<CSiteName> = sites_list.iter().copied().collect();

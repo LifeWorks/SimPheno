@@ -235,7 +235,7 @@ impl Domain for DynamicContactMapDomain {
         let parameter = analyzer_headers::get_parameter(static_);
         let set_before = self.contact_map_dynamic.clone();
         let error = self.collect_bonds_initial(parameter, error, species);
-        let (error, set_diff) = wset::diff(parameter, error, &self.contact_map_dynamic, &set_before);
+        let (error, set_diff) = wset::minus(parameter, error, &self.contact_map_dynamic, &set_before); // UB-47: minus, the new bonds
         self.collect_events(static_, error, &set_diff, Vec::new())
     }
 
@@ -313,7 +313,7 @@ impl Domain for DynamicContactMapDomain {
         let (error2, union) = wset::union(parameters, error.clone(), &contact_map, &bond_rhs_set);
         let error = check_point(parameters, error, error2, (FILE, 457), "", Exn::Exit);
         self.contact_map_dynamic = union;
-        let (error2, map_diff) = wset::diff(parameters, error.clone(), &self.contact_map_dynamic, &contact_map);
+        let (error2, map_diff) = wset::minus(parameters, error.clone(), &self.contact_map_dynamic, &contact_map); // UB-47: minus, the new bonds
         let error = check_point(parameters, error, error2, (FILE, 467), "", Exn::Exit);
         let error = map_diff.fold(|bond, error| self.add_bond_in_map_of_bonds(parameters, error, *bond), error);
         let (error, event_list) = self.collect_events(static_, error, &map_diff, Vec::new());

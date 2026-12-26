@@ -1,0 +1,16 @@
+{
+  "ub": "UB-50",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Dictionary.unsafe_allocate did not reset is_stabilized, so a stabilized dictionary did not see the new entry in translate/iter. Fixed: is_stabilized = false, as allocate does. Latent (no caller in core/). UB-50.patch (dictionary.ml, line-neutral); Rust kappa-toolset dictionary.rs. Strict against the patched oracle_toolset (oracle_misc.rs).",
+  "oracle_patch": "UB-50.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

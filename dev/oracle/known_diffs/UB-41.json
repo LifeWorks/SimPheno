@@ -1,0 +1,19 @@
+{
+  "ub": "UB-41",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Int_storage_imperatif.expand_and_copy copied only `dimension` slots when it grew (the key `dimension` was lost) and made an array one slot short when it shrank (a later access to key `size` raised Invalid_argument \"index out of bounds\"; a negative size raised Invalid_argument \"Array.sub\"). Fixed: Array.blit (dimension + 1), Array.sub (size + 1), a negative size logged as create does. Latent (Nearly_infinite_arrays.set never writes slot `size`). UB-41.patch (int_storage.ml, line-neutral) also holds UB-42..UB-45; Rust kappa-toolset int_storage.rs. Part of the patched KaSa (patched_kasa) and of the patched Layer-2 oracle_toolset (kappa-toolset oracle_storage.rs), strict.",
+  "oracle_patch": "UB-41.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent",
+      "KaStor"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

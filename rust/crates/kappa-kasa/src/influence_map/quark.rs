@@ -9,10 +9,13 @@
 //! accumulators of the lhs scan) but the inner storages were mutated in
 //! place. The `new == old` shortcuts of the label sets are `ptr_eq`.
 //!
-//! Upstream quirks reproduced (see docs/rust-rewrite/UPSTREAM_BUGS.md):
-//! UB-103 (`clean_bound_modif` maps a side-effect label `l < 0` to agent
-//! `1 - l`), UB-104 (the bound-site tests of the lhs and the dead
-//! agents/sites/states tested by rules are computed and dropped).
+//! Upstream bug fixed (batch b5, see docs/rust-rewrite/UPSTREAM_BUGS.md):
+//! UB-103 (`clean_bound_modif` decodes a side-effect label `l < 0` as agent
+//! `-1 - l`; upstream `1 - l`). Upstream quirk reproduced: UB-104 (the
+//! bound-site tests of the lhs and the dead agents/sites/states tested by
+//! rules are computed and dropped; only the in-place updates of shared
+//! storages remain). Its fix was withdrawn in batch b5: keeping them adds
+//! influence-map arcs, some malformed (UPSTREAM_BUGS.md, UB-104).
 
 use crate::frontend::cckappa_sig::{
     Agent, Compil, EnrichedRule, EnrichedVariable, Interval, IntervalAgent, KappaHandler, Mixture, Port, ProperAgent,
@@ -482,7 +485,9 @@ fn clean_bound_modif(
     (map1, set1): (Sites, BoundSiteSet),
     (map2, set2): (Sites, BoundSiteSet),
 ) -> (Errors, Sites, Sites) {
-    let agent_id_of_label = |l: Label| if l >= 0 { l } else { 1 - l };
+    // UB-103: side-effect labels are `-1 - agent_id` (upstream decoded
+    // them as `1 - l`, i.e. `agent_id + 2`)
+    let agent_id_of_label = |l: Label| if l >= 0 { l } else { -1 - l };
     let filter = |s: &BoundSiteSet| s.filter(&mut |&(_, agent_id, _, _)| agent_id_of_label(agent_id) < common_prefix);
     let minus = |a: &BoundSiteSet, b: &BoundSiteSet| a.filter(&mut |x| !b.mem(x));
     let set1_ = filter(&set1);

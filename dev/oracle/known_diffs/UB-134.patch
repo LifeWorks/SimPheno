@@ -1,0 +1,56 @@
+--- a/core/KaSa_rep/reachability_analysis/views_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/views_domain.ml
+@@ -1599,7 +1599,7 @@
+           Communication.relative_address = [];
+         }
+       in
+-      let error, dynamic, new_answer = aux dynamic next_path in
++      let error, dynamic, new_answer = aux error dynamic next_path (* UB-134 *) in
+       error, (dynamic, new_answer)
+ 
+   (*-------------------------------------------------------------*)
+@@ -1860,7 +1860,7 @@
+              If the former_answer is Val l,
+              then the answer must be Val l', with l' a sublist of l *)
+           let error, dynamic, new_answer =
+-            let rec aux dynamic path =
++            let rec aux error dynamic path (* UB-134 *) =
+               let step_list = path.Communication.relative_address in
+               match step_list with
+               | step :: _ ->
+@@ -1899,7 +1899,7 @@
+                 in
+                 error, dynamic, update_answer
+             in
+-            aux dynamic current_path
++            aux error dynamic current_path
+           in
+           (*final intersection with contact map*)
+           let update_answer =
+@@ -2124,7 +2124,7 @@
+                           Communication.relative_address = [];
+                         }
+                       in
+-                      let error, dynamic, new_answer = aux dynamic next_path in
++                      let error, dynamic, new_answer = aux error dynamic next_path (* UB-134 *) in
+                       error, (dynamic, new_answer)
+                   ) else (
+                     let error', (dynamic, new_answer) =
+@@ -2533,7 +2533,7 @@
+                 answer_contact_map " in the contact map"
+             in
+             let error, dynamic, new_answer =
+-              let rec aux dynamic path =
++              let rec aux error dynamic path (* UB-134 *) =
+                 let step_list = path.Communication.relative_address in
+                 match step_list with
+                 | step :: _ ->
+@@ -2567,7 +2567,7 @@
+                   in
+                   error, dynamic, update_answer
+               in
+-              aux dynamic current_path
++              aux error dynamic current_path
+             in
+             (*---------------------------------------------------------*)
+             let update_answer =

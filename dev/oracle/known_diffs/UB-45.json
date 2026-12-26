@@ -1,0 +1,19 @@
+{
+  "ub": "UB-45",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Quick_key_list.for_all and fold_with_interruption visited the most recent key first while iter and fold visit the oldest first. Fixed: oldest first everywhere (List.rev). Only the order of callback side effects changes. OCaml change in UB-41.patch; Rust kappa-toolset int_storage.rs. Strict against the patched oracle_toolset and KaSa.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-41"
+  },
+  "rules": []
+}

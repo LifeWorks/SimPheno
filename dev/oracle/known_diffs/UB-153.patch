@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/reachability_analysis/stochastic_classes.ml
++++ b/core/KaSa_rep/reachability_analysis/stochastic_classes.ml
+@@ -169,7 +169,7 @@
+                   match get_array with
+                   | None ->
+                     Ckappa_sig.Site_union_find.create parameters error
+-                      (Ckappa_sig.int_of_site_name nsites)
++                      (Ckappa_sig.int_of_site_name nsites - 1) (* UB-153 *)
+                   | Some a -> error, a
+                 in
+                 (*compute the union for the list of site*)

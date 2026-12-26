@@ -1,8 +1,11 @@
 //! Port of mvbdu_algebra.ml, instantiated with the memoised functions of
 //! boolean_mvbdu.ml (see there). Every lookup, allocation, store and
 //! warning happens in the OCaml order; upstream quirks are kept (e.g.
-//! `width` adds the width of the true branch twice, `height` stops at the
-//! first non-head node, `keep_head_only*` never store their result).
+//! `keep_head_only*` never store their result). Fixed in batch b5 (with
+//! the OCaml oracle, dev/oracle/known_diffs/UB-111.patch): `width` adds the
+//! widths of both branches (UB-111; upstream the true branch's twice) and
+//! `height` visits every node below the head variable (UB-112; upstream
+//! it stopped, with a warning, at the first one).
 
 use crate::boolean_mvbdu::{
     BinaryMemo, Handler, Hash1, Hash2, Hash3, T2, UnaryMemo, binary_f, binary_get, binary_store,
@@ -834,8 +837,8 @@ pub fn width(
                 Cell::Leaf(false) => (error, 0),
                 Cell::Node(mv) => {
                     let (error, bt) = width(parameters, error, handler, &mv.branch_true);
-                    // upstream: the "false" width is the true branch's again
-                    let (error, bf) = width(parameters, error, handler, &mv.branch_true);
+                    // UB-111: the false branch (upstream: the true one again)
+                    let (error, bf) = width(parameters, error, handler, &mv.branch_false);
                     let (error, bt) = match bt {
                         Some(b) => (error, b),
                         None => warn(parameters, error, (FILE, 796), "", Exn::Exit, 0),
@@ -874,12 +877,16 @@ pub fn height(
                 Cell::Leaf(_) => (error, Some(0)),
                 Cell::Node(x) => {
                     let var_ref = x.variable;
+                    // UB-112: the accumulator starts at 0 and the walk goes
+                    // on over the whole list (upstream: it started at
+                    // `None`, so the first node below the head logged a
+                    // warning and ended the walk)
                     let mut stack = vec![input.clone()];
-                    let acc: Option<i64> = None;
+                    let mut acc: i64 = 0;
                     let mut error = error;
                     loop {
                         let Some(t) = stack.pop() else {
-                            break (error, acc);
+                            break (error, Some(acc));
                         };
                         match &t.value {
                             Cell::Node(y) if y.variable == var_ref => {
@@ -893,12 +900,8 @@ pub fn height(
                                     None => warn(parameters, error, (FILE, 839), "", Exn::Exit, 0),
                                     Some(h) => (error, h),
                                 };
-                                // upstream: acc is still None here, and aux returns
-                                let (e, acc) = match acc {
-                                    None => warn(parameters, e, (FILE, 844), "", Exn::Exit, 0),
-                                    Some(a) => (e, a),
-                                };
-                                break (e, Some(acc.max(1 + h)));
+                                error = e;
+                                acc = acc.max(1 + h);
                             }
                         }
                     }

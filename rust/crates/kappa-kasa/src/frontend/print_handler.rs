@@ -333,9 +333,10 @@ pub fn print_list_of_lines(parameters: &Parameters, list: &[&str]) {
 
 /// `gexf_of_contact_map ?loggers parameters error handler`
 ///
-/// Upstream bug reproduced (UB-90): the edges from an agent to its sites
-/// use the agent number (`string_of_agent_name` of the dictionary key) as
-/// agent name, while the nodes use the agent name.
+/// Upstream bug fixed (UB-90, batch b5): the edges from an agent to its
+/// sites name the agent as the nodes do (upstream used the agent number,
+/// `string_of_agent_name` of the dictionary key, so the edges pointed to
+/// nodes that do not exist).
 pub fn gexf_of_contact_map(
     loggers: Option<&Logger>,
     parameters: &Parameters,
@@ -418,8 +419,9 @@ pub fn gexf_of_contact_map(
     );
     print_list_of_lines(&parameters_gexf, &["   </nodes>", "   <edges>"]);
     let (error, counter) = AgentDic::fold(
-        &mut |_, _, agent_name, (error, counter): (Errors, i64)| {
-            let string_name = agent_name.to_string();
+        &mut |agent_string, _, agent_name, (error, counter): (Errors, i64)| {
+            // UB-90: the edges name the agent (the node ids), not its number
+            let string_name = agent_string.to_string();
             let (error, site_dic) = misc_sa::unsome(
                 ok(NearlyInfImperatif::get(
                     &parameters_gexf,

@@ -1,0 +1,37 @@
+--- a/core/KaSa_rep/counting_enumerating_species/counting_test.ml
++++ b/core/KaSa_rep/counting_enumerating_species/counting_test.ml
+@@ -112,7 +112,7 @@
+     ("Counting0", fun x -> x, Int_inf.equal (fst n) (snd n), None);
+     ( "Counting1",
+       fun x ->
+-        x, Int_inf.equal (fst n) (Int_inf.Int (Big_int.big_int_of_int 41)), None
++        x, Int_inf.equal (fst n) (Int_inf.Int (Big_int.big_int_of_int 31)), None
+     );
+     ("Counting2", fun x -> x, Int_inf.equal (fst m) (snd m), None);
+     ("Counting3", fun x -> x, Int_inf.equal (fst m) Int_inf.Infinity, None);
+--- a/core/KaSa_rep/counting_enumerating_species/int_inf.ml
++++ b/core/KaSa_rep/counting_enumerating_species/int_inf.ml
+@@ -37,7 +37,7 @@
+ let bi_add = f_gen_binary Big_int.add_big_int
+ let bi_mult = f_gen_binary Big_int.mult_big_int
+ let big_zero = Big_int.zero_big_int
+-let big_two = Big_int.unit_big_int
++let big_two = Big_int.big_int_of_int 2 (* UB-139 *)
+ let infty = Infinity
+ let bi_one = Int (Big_int.big_int_of_int 1)
+ let bi_zero = Int (Big_int.big_int_of_int 0)
+--- a/core/KaSa_rep/sanity_test/sanity_test.expected
++++ b/core/KaSa_rep/sanity_test/sanity_test.expected
+@@ -5,10 +5,10 @@
+ 
+ 2+(0:1-3:(0:1-2:1))+((4:5-4:3)^2)
+ 
+- There are 41 chemical species.
++ There are 31 chemical species.
+ 
+ 
+- There are 41 chemical species.
++ There are 31 chemical species.
+ 
+ 
+ Second test

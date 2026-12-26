@@ -43,6 +43,15 @@ Remaining wrap-up items:
   oracle runs/11/patched-b4 (KaSa patches; UB-106 shares UB-105's patch).
   UB-130 not fixed: its proposed fix makes the pairs-of-bonds analysis
   unsound (UB-154, filed). UB-153 filed (stochastic classes: phantom site).
+  Batch b5 (b5, uncommitted): UB-41..UB-52, UB-80, UB-81, UB-82, UB-90,
+  UB-101, UB-103, UB-111..UB-115, UB-132, UB-133, UB-134, UB-138, UB-139,
+  UB-153 fixed in Rust (toolset storages and maps, mvbdu helpers, KaSa
+  latent bugs and error logs, the counting engine, the stochastic classes'
+  phantom site); patched oracle runs/11/patched-b5 (+ `oracle_toolset`);
+  Rust only: UB-52, UB-80, UB-81, UB-90, UB-114, UB-132, UB-138. UB-51
+  verified latent; UB-46 found not latent (KaSa crashed on a site twice in
+  an agent). UB-104 not fixed: its proposed fix adds malformed
+  influence-map arcs. UB-130/UB-154 still open.
 - **Harness gaps** (TESTING.md, "Harness gaps"):
   - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
     `integration_compare.sh`;

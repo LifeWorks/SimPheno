@@ -108,6 +108,20 @@ impl BigInt {
     pub fn succ(&self) -> BigInt {
         self.add(&BigInt::of_i64(1))
     }
+
+    /// the magnitude shifted right by one bit (an exact halving of an even
+    /// number)
+    fn half(&self) -> BigInt {
+        let mut r = self.mag.clone();
+        let mut carry = 0u32;
+        for x in r.iter_mut().rev() {
+            let next = *x & 1;
+            *x = (*x >> 1) | (carry << 31);
+            carry = next;
+        }
+        trim(&mut r);
+        BigInt::mk(self.neg, r)
+    }
 }
 
 impl std::fmt::Display for BigInt {
@@ -192,12 +206,13 @@ pub fn bi_string_of(i: &IntInf) -> String {
     }
 }
 
-/// `bi_n_n_plus_1_divided_by_2 n`. `big_two` is `Big_int.unit_big_int`
-/// (one): `i mod 1 = 0` always holds and `i / 1 = i`, so the result is
-/// `n * (n + 1)`, not `n * (n + 1) / 2` (UB-139).
+/// `bi_n_n_plus_1_divided_by_2 n` = `n * (n + 1) / 2` (UB-139 fixed:
+/// upstream `big_two` was `Big_int.unit_big_int`, one, so every `n` was
+/// "even" and the result was `n * (n + 1)`). `n * (n + 1)` is even, so
+/// the halving is exact, as each branch of the fixed OCaml.
 pub fn bi_n_n_plus_1_divided_by_2(n: &IntInf) -> IntInf {
     match n {
-        IntInf::Int(i) => IntInf::Int(i.mul(&i.succ())),
+        IntInf::Int(i) => IntInf::Int(i.mul(&i.succ()).half()),
         IntInf::Infinity => IntInf::Infinity,
     }
 }
@@ -217,6 +232,13 @@ mod tests {
         assert_eq!(BigInt::of_i64(-5).add(&BigInt::of_i64(3)).to_string(), "-2");
         assert_eq!(BigInt::of_i64(-5).add(&BigInt::of_i64(5)), BigInt::default());
         assert_eq!(BigInt::of_i64(1_000_000_000).mul(&BigInt::of_i64(-1_000_000_000)).to_string(), "-1000000000000000000");
-        assert_eq!(bi_string_of(&bi_n_n_plus_1_divided_by_2(&bi_of_int(6))), "42");
+        // UB-139: n (n + 1) / 2 (upstream 42 for 6)
+        for (n, r) in [(0, "0"), (1, "1"), (2, "3"), (5, "15"), (6, "21"), (7, "28"), (-3, "3"), (-4, "6")] {
+            assert_eq!(bi_string_of(&bi_n_n_plus_1_divided_by_2(&bi_of_int(n))), r, "n = {n}");
+        }
+        let big = BigInt::of_i64(i64::MAX);
+        let exp = big.mul(&big.succ());
+        assert_eq!(bi_n_n_plus_1_divided_by_2(&IntInf::Int(big)), IntInf::Int(exp.half()));
+        assert_eq!(bi_string_of(&bi_n_n_plus_1_divided_by_2(&bi_of_int(i64::MAX))), "42535295865117307928310139910543638528");
     }
 }

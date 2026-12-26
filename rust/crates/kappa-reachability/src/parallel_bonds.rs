@@ -474,9 +474,11 @@ fn discover_a_new_pair_of_modify_sites(
     )
 }
 
-/// `can_we_prove_this_is_not_the_first_application` (sic: true when the
-/// rule is surely applied for the first time; UB-132)
-fn can_we_prove_this_is_not_the_first_application(precondition: &Precondition) -> bool {
+/// OCaml `can_we_prove_this_is_not_the_first_application`, renamed after
+/// what it returns (UB-132): true when the rule is surely applied for the
+/// first time (`Maybe` gives false). The boolean is right; only the
+/// upstream name and comments are inverted.
+fn is_surely_the_first_application(precondition: &Precondition) -> bool {
     match communication::is_the_rule_applied_for_the_first_time(precondition) {
         MaybeBool::SureValue(b) => b,
         MaybeBool::Maybe => false,
@@ -792,7 +794,9 @@ impl Domain for ParallelBondsDomain {
             Map::empty(),
         );
         let empty_map: RuleMap<DoubleBonds> = Map::empty();
-        let store_parallel_map = if can_we_prove_this_is_not_the_first_application(&precondition) {
+        // first application: record the double bonds created by the rhs;
+        // not the first application (or unknown): nothing new to record
+        let store_parallel_map = if is_surely_the_first_application(&precondition) {
             &self.local_static.store_rule_double_bonds_rhs
         } else {
             &empty_map

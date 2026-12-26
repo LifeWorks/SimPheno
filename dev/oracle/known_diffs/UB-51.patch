@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/more_datastructures/misc_sa.ml
++++ b/core/KaSa_rep/more_datastructures/misc_sa.ml
+@@ -32,7 +32,7 @@
+ let rev_inter_list compare l1 l2 =
+   let rec aux l1 l2 rep =
+     match l1, l2 with
+-    | [], _ | _, [] -> List.rev rep
++    | [], _ | _, [] -> rep (* UB-51: decreasing, so inter_list is increasing *)
+     | a :: b, c :: d ->
+       if compare a c = 0 then
+         aux b d (a :: rep)

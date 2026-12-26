@@ -1,0 +1,19 @@
+{
+  "ub": "UB-48",
+  "status": "fixed",
+  "commit": "",
+  "summary": "SetMap.Map.map2_with_logs gave h the error log from before the right subtree for a key in both maps, dropping the right subtree's errors. Fixed: h gets the log after the right subtree. Latent (no caller's h logs). OCaml change in UB-46.patch; Rust kappa-toolset map_wrapper.rs. Strict against the patched oracle_toolset and KaSa.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-46"
+  },
+  "rules": []
+}

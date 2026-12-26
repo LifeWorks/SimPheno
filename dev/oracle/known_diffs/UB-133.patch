@@ -1,0 +1,17 @@
+--- a/core/KaSa_rep/reachability_analysis/views_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/views_domain.ml
+@@ -2974,12 +2974,12 @@
+         List.fold_left
+           (fun (error, handler, output) bdu ->
+             (* rename bdu to the original variable names *)
+-            let error, handler, renamed_mvbdu =
++            let error'', handler, renamed_mvbdu (* UB-133 *) =
+               rename_bdu_to_original_names parameters error handler bdu map2
+                 nsites
+             in
+             let error =
+-              Exception.check_point Exception.warn parameters error error'
++              Exception.check_point Exception.warn parameters error error''
+                 __POS__ Exit
+             in
+             let error, handler, hconsed_vars =

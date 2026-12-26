@@ -127,7 +127,7 @@ impl Domain for SideEffectsDomain {
                     (error, (precondition, Vec::new()))
                 } else {
                     let (error, not_seen_yet) =
-                        ok(wmap::remove(parameter, error, &source, &side_effects_r_id.not_seen_yet));
+                        wmap::remove(parameter, error, &source, &side_effects_r_id.not_seen_yet);
                     let local = self.local.clone();
                     let (error, local) =
                         ok(NearlyInfImperatif::set(parameter, error, r_id, SideEffects { seen, not_seen_yet }, local));

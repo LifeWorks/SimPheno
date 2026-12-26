@@ -945,8 +945,8 @@ pub fn join_mixture(
     }
 }
 
-/// `add_agent` (upstream: adding an agent at a `SKIP` position makes the
-/// OCaml recursion diverge until `Stack_overflow`, see UB-80)
+/// `add_agent` (UB-80 fixed: an agent added at a `SKIP` position fills
+/// the gap; upstream the recursion diverged until `Stack_overflow`)
 pub fn add_agent(
     parameters: &Parameters,
     error: Errors,
@@ -967,12 +967,16 @@ pub fn add_agent(
         mixture: &Mixture,
     ) -> (Errors, Mixture) {
         match mixture {
+            // UB-80: at `k = 0` the gap is filled without recursing
+            // (upstream recursed with -1 first and overflowed the stack),
+            // and before it the updated tail is kept (upstream returned
+            // the old tail, dropping the insertion)
             Skip(m) => {
-                let (error, m2) = aux(parameters, error, agent, k - 1, m);
                 if k == 0 {
-                    (error, Comma(agent.clone(), Rc::new(m2)))
+                    (error, Comma(agent.clone(), m.clone()))
                 } else {
-                    (error, Skip(m.clone()))
+                    let (error, m2) = aux(parameters, error, agent, k - 1, m);
+                    (error, Skip(Rc::new(m2)))
                 }
             }
             Comma(a, m) => {
@@ -1021,10 +1025,7 @@ pub fn add_agent(
                 }
             }
             EmptyMix => {
-                if k < 0 {
-                    // `aux2 k` never reaches 0
-                    kappa_params::exception::raise(Exn::StackOverflow)
-                }
+                // `k >= 0` here (negative ids are refused at entry, UB-80)
                 let mut m = Comma(agent.clone(), Rc::new(EmptyMix));
                 for _ in 0..k {
                     m = Skip(Rc::new(m));
@@ -1032,6 +1033,11 @@ pub fn add_agent(
                 (error, m)
             }
         }
+    }
+    if agent_id < 0 {
+        // UB-80: a negative id is a warning, as in `mod_agent_gen`
+        // (upstream overflowed the stack)
+        return warn(parameters, error, (FILE, 541), "", Exn::Exit, mixture.clone());
     }
     aux(parameters, error, &agent, agent_id, mixture)
 }
@@ -1149,12 +1155,13 @@ pub fn has_bound_site(x: &str, interface: &Interface<Counter>) -> bool {
     )
 }
 
-/// `has_counter` (upstream: after a port it looks for a *site* named `x`
-/// in the rest of the interface, UB-81)
+/// `has_counter` (UB-81 fixed: upstream, after a port, it looked for a
+/// *site* named `x` in the rest of the interface)
 pub fn has_counter(x: &str, interface: &Interface<Counter>) -> bool {
     match interface {
         Interface::EmptyIntf => false,
-        Interface::PortSep(_, intf) => has_site(x, intf),
+        // UB-81: keep looking for a counter (upstream looked for a site)
+        Interface::PortSep(_, intf) => has_counter(x, intf),
         Interface::CounterSep(c, intf) => c.counter_name == x || has_counter(x, intf),
     }
 }

@@ -1,0 +1,19 @@
+{
+  "ub": "UB-43",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Quick_key_list.free cleared the slot but kept the key in the key list (later folds logged 133:k errors for it, setting it again listed it twice). Fixed: a bound key is removed from the key list. Latent. OCaml change in UB-41.patch; Rust kappa-toolset int_storage.rs. Strict against the patched oracle_toolset and KaSa.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-41"
+  },
+  "rules": []
+}

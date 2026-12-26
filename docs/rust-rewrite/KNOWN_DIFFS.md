@@ -27,8 +27,13 @@ below).
 Batch b4 (UB-83, UB-100, UB-102, UB-105, UB-106, UB-107, UB-108, UB-109,
 UB-110, UB-118, UB-123, UB-125, UB-127, UB-129, UB-149; KaSa (b4,
 18b3c5336)): strict comparison against the patched OCaml KaSa ("Patched
-KaSa fixes of batch b4" below). Current combined patched oracle:
-runs/11/patched-b4/bin (b4, 18b3c5336; before: runs/11/patched-b3/bin).
+KaSa fixes of batch b4" below).
+Batch b5 (UB-41..UB-50, UB-51, UB-82, UB-101, UB-103, UB-111..UB-113,
+UB-115, UB-133, UB-134, UB-139, UB-153; toolset storages, KaSa latent
+bugs, mvbdu helpers, the counting engine (b5, uncommitted)): strict
+comparison against the patched OCaml ("Patched fixes of batch b5" below).
+Current combined patched oracle: runs/11/patched-b5/bin (b5, uncommitted).
+Before: runs/11/patched-b4/bin (b4, 18b3c5336).
 
 ## Problem
 
@@ -1112,6 +1117,59 @@ UB-149) attribute each difference; gate scripts
 runs/11/b4/{build,testsA,testsB,rest1,rest2}.sh (the tests part split in
 two: `oracle_influence` alone takes about 38 min). Reach and gate numbers:
 UPSTREAM_BUGS.md, "Batch b4 checks".
+
+### Patched fixes of batch b5 (UB-41..UB-51, UB-82, UB-101, UB-103, UB-111..UB-113, UB-115, UB-133, UB-134, UB-139, UB-153)
+
+**Status: Fixed in Rust (b5, uncommitted).** Every entry has `"rules": []`
+and compares **strictly** against `$KNOWN_DIFFS_PATCHED_BIN`; all patches
+are line-neutral. With `"patched_kasa": true` (KaSa, KaSaAgent and the
+`oracle_kasa_*` stage tests use the patched KaSa):
+
+- `UB-41.patch` (int_storage.ml; `UB-42..45.json` are `patch_of` UB-41):
+  `expand_and_copy` keeps every key and logs a negative size, `fold2` over
+  the larger storage, `Quick_key_list.free` updates the key list, the
+  key-list folds thread their log and walk in insertion order.
+- `UB-46.patch` (setMap.ml, map_wrapper.ml, dynamic_contact_map_domain.ml;
+  `UB-47..49.json` are `patch_of` UB-46): `Map.remove` of a missing key is
+  logged, `Set.diff` is symmetric (the dynamic contact map, which wants the
+  new bonds, calls `Set.minus`), `map2` keeps the right subtree's log,
+  `Proj2` overwrites. KaDE `--with-symmetries` reaches the KaSa
+  preprocessing, where the unfixed OCaml KaDE died on the `Failure`
+  (exit 2): `UB-46.json` has a KaDE rule with the hook `UB-46.py` (as the
+  other KaDE fixes: the Rust artifact must equal the combined patched
+  KaDE's, `only/UB-46/KaDE` attributes it).
+- `UB-50.patch` (dictionary.ml): `unsafe_allocate` unstabilizes.
+- `UB-51.patch` (misc_sa.ml): `inter_list` in increasing order.
+- `UB-82.patch` (print_ckappa.ml), `UB-101.patch` (preprocess.ml),
+  `UB-103.patch` (quark.ml), `UB-115.patch` (covering_classes_main.ml),
+  `UB-133.patch`, `UB-134.patch` (views_domain.ml): output-neutral on the
+  corpus.
+- `UB-111.patch` (mvbdu_algebra.ml, mvbdu_wrapper.ml; `UB-112.json`,
+  `UB-113.json` are `patch_of` UB-111): `width`, `height`, the reverse
+  renaming list (compared by the `oracle_mvbdu` fuzz).
+- `UB-153.patch` (stochastic_classes.ml): no phantom site in the
+  stochastic classes; the `dbgflow` cases lose the dump's errors.
+
+`UB-139.patch` (int_inf.ml, counting_test.ml, sanity_test.expected) has
+`"patched_kasa": false`: no KaSa command reaches the counting engine; the
+Rust sanity test compares with the repository's `.expected` with its two
+count lines replaced by the corrected 31.
+
+The patched oracle also builds `oracle_toolset` now (ORACLES of
+`build_patched.sh`): the Layer-2 tests `oracle_storage.rs`,
+`oracle_setmap.rs` and `oracle_misc.rs` run it through
+`oracle_client::patched_or_named` (UB-41, UB-46, UB-50); without a patched
+oracle they fail, as the KaSa stage tests of batch b4. UB-104 is not in
+the set: its proposed fix adds malformed influence-map arcs on 6 corpus
+models (UPSTREAM_BUGS.md, UB-104); the withdrawn patch is in
+runs/11/b5/withdrawn. Rust-only fixes (no OCaml output to compare or not
+reachable by a gate): UB-52, UB-80, UB-81, UB-90, UB-114, UB-132, UB-138.
+The step oracles runs/11/patched-b5a (= patched-b4 + UB-41, UB-46,
+UB-50), patched-b5b (+ UB-51) and patched-b5c (+ UB-82, UB-101, UB-103,
+UB-111, UB-115, UB-133, UB-134, UB-153), then patched-b5 (+ UB-139)
+attribute each difference; gate scripts
+runs/11/b5/{build,testsA,testsB,rest1,rest2}.sh. Reach and gate numbers:
+UPSTREAM_BUGS.md, "Batch b5 checks".
 
 ## Option alias substitution (UB-141)
 

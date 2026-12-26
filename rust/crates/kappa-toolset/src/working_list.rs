@@ -118,18 +118,13 @@ pub fn pop(
                 ),
             )
         }
-        // both lists empty with a non-empty pool: OCaml loops forever
-        None => (
-            error,
-            (
-                None,
-                WorkList {
-                    in_list,
-                    out_list,
-                    pool,
-                },
-            ),
-        ),
+        // both lists empty with a non-empty pool (unreachable through the
+        // API): a logged warning and the empty list (UB-52; upstream
+        // `pop` loops forever on this state)
+        None => {
+            let (error, ()) = kappa_params::exception::warn(parameter, error, (FILE, 92), "", Exn::Exit, ());
+            (error, (None, empty()))
+        }
     }
 }
 
@@ -137,4 +132,28 @@ pub fn pop(
 /// returns its argument: OCaml's `==` test on the result)
 pub fn mem(e: i64, x: &WorkList) -> bool {
     x.pool.mem(&e)
+}
+
+#[cfg(test)]
+#[allow(clippy::panic)]
+mod tests {
+    use super::*;
+
+    /// UB-52: an inconsistent work list (no element in the lists, one in
+    /// the pool) pops nothing, logs a warning and becomes empty
+    #[test]
+    fn ub52_pop_on_empty_lists_with_a_pool() {
+        use kappa_params::exception_without_parameter as ewp;
+        let p = kappa_params::remanent_parameters::get_parameters(None, kappa_params::remanent_parameters_sig::CalledFrom::Server)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let x = WorkList {
+            in_list: Vec::new(),
+            out_list: Vec::new(),
+            pool: Set::empty().add(3),
+        };
+        let (error, (h, x)) = pop(&p, ewp::empty_exceptions_caught_and_uncaught(), x);
+        assert_eq!(h, None);
+        assert!(is_empty(&x));
+        assert_eq!(ewp::get_uncaught_exception_list(&error).len() + ewp::get_caught_exception_list(&error).len(), 1);
+    }
 }

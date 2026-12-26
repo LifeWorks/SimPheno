@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/more_datastructures/dictionary.ml
++++ b/core/KaSa_rep/more_datastructures/dictionary.ml
+@@ -252,7 +252,7 @@
+             in_construction.hash_table
+         in
+         let hash = { hash_table; fresh = fresh + 1 } in
+-        let dictionary = { dictionary with in_construction = hash } in
++        let dictionary = { dictionary with in_construction = hash; is_stabilized = false (* UB-50 *) } in
+         error, (fresh, asso, asso_id, dictionary)
+ 
+       let iter parameters error f dic =

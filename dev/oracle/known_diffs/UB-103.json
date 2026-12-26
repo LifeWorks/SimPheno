@@ -1,0 +1,18 @@
+{
+  "ub": "UB-103",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Quark.clean_bound_modif decoded a side-effect label l < 0 as agent 1 - l instead of -1 - l (labels are -1 - agent_id). Fixed. Latent (the misclassified entries can never match). UB-103.patch (quark.ml, line-neutral); Rust kappa-kasa quark.rs. Part of the patched KaSa, strict.",
+  "oracle_patch": "UB-103.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -1,0 +1,34 @@
+--- a/core/KaSa_rep/abstract_domains/mvbdu/mvbdu_algebra.ml
++++ b/core/KaSa_rep/abstract_domains/mvbdu/mvbdu_algebra.ml
+@@ -788,7 +788,7 @@
+         in
+         let error, (handler, b_false) =
+           width allocate memoized_fun error parameters handler
+-            mvbdu.Mvbdu_sig.branch_true
++            mvbdu.Mvbdu_sig.branch_false (* UB-111 *)
+         in
+         let error, b_true =
+           match b_true with
+@@ -844,9 +844,9 @@
+                 | None -> Exception.warn parameters error __POS__ Exit 0
+                 | Some acc -> error, acc
+               in
+-              error, (handler, Some (max acc (1 + h))))
++              aux handler error q (Some (max acc (1 + h))) (* UB-112 *))
+         in
+-        aux handler error [ mvbdu_input ] None
++        aux handler error [ mvbdu_input ] (Some 0) (* UB-112 *)
+     in
+     (match mvbdu_output with
+     | None -> error, (handler, None)
+--- a/core/KaSa_rep/abstract_domains/mvbdu/mvbdu_wrapper.ml
++++ b/core/KaSa_rep/abstract_domains/mvbdu/mvbdu_wrapper.ml
+@@ -821,7 +821,7 @@
+ 
+   let build_renaming_list = build_association_list
+   let build_sorted_renaming_list = build_sorted_association_list
+-  let build_reverse_sorted_renaming_list = build_sorted_renaming_list
++  let build_reverse_sorted_renaming_list = build_reverse_sorted_association_list (* UB-113 *)
+   let empty_renaming_list = empty_association_list
+ 
+   let build_variables_list =

@@ -1,0 +1,19 @@
+{
+  "ub": "UB-51",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Misc_sa.inter_list returned the intersection of two sorted lists in decreasing order; Usual_domains.glb_list chains two intersections in the views domain (glb_list answer_contact_map (glb_list new_answer former_answer)), and the merge walk over a decreasing list drops common elements. Fixed: rev_inter_list returns the decreasing list, inter_list the increasing one. See UPSTREAM_BUGS.md for the measured reach. UB-51.patch (misc_sa.ml, line-neutral); Rust kappa-toolset misc_sa.rs. Part of the patched KaSa (patched_kasa) and of the patched oracle_toolset, strict.",
+  "oracle_patch": "UB-51.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

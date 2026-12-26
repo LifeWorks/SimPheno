@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/influence_map/quark.ml
++++ b/core/KaSa_rep/influence_map/quark.ml
+@@ -580,7 +580,7 @@
+       if l >= 0 then
+         l
+       else
+-        1 - l
++        -1 - l (* UB-103: labels -1 - agent_id *)
+     in
+     Ckappa_sig.agent_id_of_int n
+   in

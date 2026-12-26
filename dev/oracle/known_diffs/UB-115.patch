@@ -1,0 +1,94 @@
+--- a/core/KaSa_rep/reachability_analysis/covering_classes_main.ml
++++ b/core/KaSa_rep/reachability_analysis/covering_classes_main.ml
+@@ -392,7 +392,7 @@
+           | error, None -> error, Covering_classes_type.CV_map_and_set.Set.empty
+           | error, Some set -> error, set
+         in
+-        let rec aux to_visit potential_supersets =
++        let rec aux error to_visit potential_supersets (* UB-115 *) =
+           match to_visit with
+           | [] -> error, remanent
+           | t' :: tl' ->
+@@ -426,7 +426,7 @@
+               in
+               error, result_covering_dic
+             ) else
+-              aux tl' potential_superset
++              aux error tl' potential_superset
+         in
+         (*-------------------------------------------------------------------*)
+         (*check the beginning state of a superset*)
+@@ -439,7 +439,7 @@
+           in
+           error, result_covering_dic
+         ) else
+-          aux tl potential_supersets)
++          aux error tl potential_supersets)
+     (error, init_remanent) current_covering_classes
+ 
+ (*-------------------------------------------------------------------------*)
+@@ -487,26 +487,26 @@
+         let number_cv = Covering_classes_type.int_of_cv_id get_number_cv + 1 in
+         (*----------------------------------------------------------------*)
+         (*print covering classes*)
+-        let _ =
++        let error (* UB-115 *) =
+           if Remanent_parameters.get_dump_site_dependencies parameters then (
+             let parameters = Remanent_parameters.update_prefix parameters "" in
+             let error, agent_string =
+               Handler.string_of_agent parameters error handler agent_type
+             in
+-            let _ =
++            let error =
+               Covering_classes_type.Dictionary_of_List_sites_or_guard.iter
+                 parameters error
+                 (fun parameters error elt_id (*key*) site_type_list (*value*) _
+                      _ ->
+                   let _ =
+-                    Printf.fprintf stdout
++                    Loggers.fprintf (Remanent_parameters.get_logger parameters)
+                       "Potential dependencies between sites:Number of covering \
+                        classes:%i\n"
+                       number_cv
+                   in
+                   let _ =
+                     (*print covering_class_id*)
+-                    Printf.fprintf stdout
++                    Loggers.fprintf (Remanent_parameters.get_logger parameters)
+                       "Potential dependencies between sites:\n\
+                        agent_type:%s:%s:covering_class_id:%i\n"
+                       (Ckappa_sig.string_of_agent_name agent_type)
+@@ -523,11 +523,11 @@
+                         let () =
+                           match site_type with
+                           | Ckappa_sig.Site s ->
+-                            Printf.fprintf stdout "site_type:%i:%s\n"
++                            Loggers.fprintf (Remanent_parameters.get_logger parameters) "site_type:%i:%s\n"
+                               (Ckappa_sig.int_of_site_name s)
+                               site_string
+                           | Ckappa_sig.Guard_p g ->
+-                            Printf.fprintf stdout "guard_parameter:%i:%s\n"
++                            Loggers.fprintf (Remanent_parameters.get_logger parameters) "guard_parameter:%i:%s\n"
+                               (Ckappa_sig.int_of_guard_parameter g)
+                               site_string
+                         in
+@@ -537,8 +537,8 @@
+                   error)
+                 store_remanent_dic.Covering_classes_type.store_dic
+             in
+-            ()
+-          )
++            error
++          ) else error
+         in
+         (*---------------------------------------------------------------*)
+         (*store the covering classes after cleaning theirs duplicate classes*)
+@@ -602,7 +602,7 @@
+             (fun list_of_site_type ((), ()) cv_id (error, store_result) ->
+               (*get site_cv in value*)
+               List.fold_left
+-                (fun (_error, store_result) site_type_cv ->
++                (fun (error, store_result) site_type_cv (* UB-115 *) ->
+                   let error, store_result =
+                     Common_map.add_dependency_pair_sites_cv parameters error
+                       (agent_type_cv, site_type_cv)

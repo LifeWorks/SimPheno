@@ -1,0 +1,18 @@
+{
+  "ub": "UB-133",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Views_domain.smash_map checked each renaming against the stale error log of mvbdu_true, so once anything was logged every later check replaced the real log by the stale one plus an Exit warning. Fixed: each check compares the log taken just before rename_bdu_to_original_names with the one after it. Latent (nothing logged on valid models). UB-133.patch (views_domain.ml, line-neutral); Rust kappa-reachability views_domain.rs. Part of the patched KaSa, strict.",
+  "oracle_patch": "UB-133.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

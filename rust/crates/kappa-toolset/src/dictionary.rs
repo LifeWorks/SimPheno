@@ -8,9 +8,11 @@
 //!   equality for `Rc`).
 //! * `translate`/`iter` stabilize a copy (O(n)) when the dictionary is not
 //!   stabilized, and do not keep it.
-//! * Upstream bug reproduced: `unsafe_allocate` does not mark the
-//!   dictionary as unstabilized, so a stabilized dictionary does not see
-//!   the new entry in `translate`/`iter`.
+//! * Upstream bug fixed (UB-50, batch b5; dev/oracle/known_diffs/UB-50.patch):
+//!   `unsafe_allocate` marks the dictionary as unstabilized, as
+//!   `allocate` does, so `translate`/`iter` see the new entry (upstream
+//!   kept the flag). Re-allocating an existing value gives it a new id:
+//!   that is the "unsafe" part.
 //! * The exceptions are `Exn::Other` with OCaml's `Printexc` names
 //!   (`exn_to_json` gives `"Unknown"` for them).
 
@@ -358,7 +360,8 @@ impl<K: Ord + Clone, A: Clone, B: Clone> Dictionary<K, A, B> {
             &ic.hash_table,
         );
         let d = Dictionary {
-            is_stabilized: dictionary.is_stabilized,
+            // UB-50: the new entry needs a new stabilization
+            is_stabilized: false,
             stabilized: Rc::clone(&dictionary.stabilized),
             in_construction: InConstruction {
                 hash_table,

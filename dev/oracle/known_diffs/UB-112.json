@@ -1,0 +1,17 @@
+{
+  "ub": "UB-112",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Mvbdu_algebra.height started its accumulator at None, so the first node below the head variable logged a warning and ended the walk (the height of one sub-mvbdu only). Fixed: the accumulator starts at Some 0 and the walk visits the whole list. Latent. OCaml change in UB-111.patch; Rust kappa-mvbdu mvbdu_algebra.rs. Strict against the patched oracle_kasa_mvbdu.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_kasa_mvbdu"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-111"
+  },
+  "rules": []
+}

@@ -1,0 +1,11 @@
+--- a/core/KaSa_rep/frontend/preprocess.ml
++++ b/core/KaSa_rep/frontend/preprocess.ml
+@@ -1325,7 +1325,7 @@
+ 
+ let set_released_sites parameters error k ag ag' set =
+   Ckappa_sig.Site_map_and_set.Map.fold2 parameters error
+-    (fun parameters error _site _state _ ->
++    (fun parameters error _site _state set (* UB-101: the accumulator *) ->
+       Exception.warn parameters error __POS__ Exit set)
+     (fun parameters error site state set ->
+       if state.Cckappa_sig.site_free = Some true then (

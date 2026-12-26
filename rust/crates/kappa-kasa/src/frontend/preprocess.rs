@@ -11,8 +11,6 @@
 //!   agent was dead only because of undefined sites or dead links);
 //! * `translate_rule` marks the pair (Ghost, Ghost) as "dead" like a
 //!   removed unknown agent (the flag is unused);
-//! * `set_released_sites` returns the initial set (not the accumulator)
-//!   for a site of the lhs that is missing in the rhs;
 //! * `dot_of_contact_map` drops the errors of its second fold.
 
 use super::cckappa_sig::{
@@ -1528,7 +1526,6 @@ fn set_released_sites(
     ag2: &IntervalAgent,
     s0: AddressSet,
 ) -> (Errors, AddressSet) {
-    let init = s0.clone();
     let agent_name = ag.agent_name;
     let add = |p: &Parameters, error: Errors, site: CSiteName, s: AddressSet, line: i64| {
         let (e2, s) = set::add(
@@ -1546,7 +1543,9 @@ fn set_released_sites(
     map::fold2(
         p,
         error,
-        &mut |p, error, _site, _state, _| w(p, error, 1329, "", init.clone()),
+        // UB-101: keeps the accumulator (upstream returned the set from
+        // before this agent, losing its sites released earlier in the fold)
+        &mut |p, error, _site, _state, s| w(p, error, 1329, "", s),
         &mut |p, error, site, state: &Port<Interval<CState>>, s| {
             if state.site_free == Some(true) {
                 add(p, error, *site, s, 1342)
@@ -1607,7 +1606,7 @@ pub fn clean_question_marks(
                 cc::Agent::Ghost,
             ),
             Some(cc::Agent::DeadAgent(ag, set_, l, l2)) => {
-                let (e2, interface) = ok(map::remove(p, e.clone(), s, &ag.agent_interface));
+                let (e2, interface) = map::remove(p, e.clone(), s, &ag.agent_interface);
                 let e = cp(p, e, e2, 1410);
                 (
                     e,
@@ -1615,7 +1614,7 @@ pub fn clean_question_marks(
                 )
             }
             Some(cc::Agent::Agent(ag)) => {
-                let (e2, interface) = ok(map::remove(p, e.clone(), s, &ag.agent_interface));
+                let (e2, interface) = map::remove(p, e.clone(), s, &ag.agent_interface);
                 let e = cp(p, e, e2, 1423);
                 (e, cc::Agent::Agent(upgrade_interface(&ag, interface)))
             }

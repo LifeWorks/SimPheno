@@ -101,7 +101,7 @@ fn pop_entry(
     if set::mem(&id, s) {
         match list.as_deref() {
             Some([_]) => {
-                let (error, m) = crate::ok(map::remove(parameters, error, &id, m));
+                let (error, m) = map::remove(parameters, error, &id, m);
                 warn(
                     parameters,
                     error,
@@ -135,7 +135,7 @@ fn pop_entry(
     } else {
         match list.as_deref() {
             Some([a]) => {
-                let (error, m) = crate::ok(map::remove(parameters, error, &id, m));
+                let (error, m) = map::remove(parameters, error, &id, m);
                 (error, (Some(a.clone()), m))
             }
             Some([b, a]) => {
@@ -268,7 +268,7 @@ fn collect_binding_label(
     m.iter(&mut |x, l| {
         if l.len() == 1 {
             if let Some((error, (mm, s))) = acc.take() {
-                let (error, mm) = crate::ok(map::remove(parameters, error, x, &mm));
+                let (error, mm) = map::remove(parameters, error, x, &mm);
                 let (error, s) = set::add(parameters, error, *x, &s);
                 acc = Some(warn(
                     parameters,

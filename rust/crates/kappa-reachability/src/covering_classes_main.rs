@@ -18,11 +18,11 @@ use kappa_kasa::ok;
 use kappa_params::exception::{check_point, warn};
 use kappa_params::exception_without_parameter::Errors;
 use kappa_params::exn::Exn;
-use kappa_params::remanent_parameters::update_prefix;
+use kappa_params::remanent_parameters::{get_logger, update_prefix};
 use kappa_params::remanent_parameters_sig::Parameters;
 use kappa_toolset::int_storage::{NearlyInfImperatif as N, QuickNearlyInfImperatif as Q, Storage};
 use kappa_toolset::map_wrapper::{map as wmap, set as wset};
-use ocaml_compat::stdio;
+use kappa_logging::lfprintf;
 
 const FILE: &str = "core/KaSa_rep/reachability_analysis/covering_classes_main.ml";
 
@@ -447,18 +447,20 @@ pub fn clean_classes(
                         nr_guard_parameters,
                     )
                 } else {
-                    // `aux to_visit potential_supersets`: the error is the
-                    // one of the closure (the errors of the previous
-                    // iterations are dropped)
+                    // `aux error to_visit potential_supersets`: the error
+                    // log is threaded through the iterations (UB-115;
+                    // upstream each one restarted from the closure's log,
+                    // dropping the errors of the previous ones)
                     let mut to_visit = tl;
                     let mut potential_supersets = potential_supersets;
+                    let mut error = error;
                     loop {
                         match to_visit.split_first() {
                             None => break (error, remanent),
                             Some((t2, tl2)) => {
-                                let (error, potential_supersets2) = match ok(N::unsafe_get(
+                                let (e, potential_supersets2) = match ok(N::unsafe_get(
                                     parameters,
-                                    error.clone(),
+                                    error,
                                     *t2,
                                     pointer_backward,
                                 )) {
@@ -467,13 +469,13 @@ pub fn clean_classes(
                                 };
                                 let (error2, potential_superset) = wset::inter(
                                     parameters,
-                                    error.clone(),
+                                    e.clone(),
                                     &potential_supersets,
                                     &potential_supersets2,
                                 );
-                                let error = check_point(
+                                error = check_point(
                                     parameters,
-                                    error,
+                                    e,
                                     error2,
                                     (FILE, 417),
                                     "",
@@ -537,25 +539,31 @@ pub fn scan_rule_set_remanent(
             let (error, get_number_cv) =
                 PairDic::last_entry(parameters, error, &store_remanent_dic.store_dic);
             let number_cv = cct::int_of_cv_id(get_number_cv) + 1;
-            if parameters.marshalisable_parameters.dump_site_dependencies {
-                // the errors of the dump are dropped (`let _ = ...`)
+            // UB-115: the errors of the dump are kept and it prints on the
+            // logger (upstream: dropped, and printed on stdout)
+            let error = if parameters.marshalisable_parameters.dump_site_dependencies {
                 let parameters = update_prefix(parameters, "");
+                let logger = get_logger(&parameters);
                 let (error, agent_string) =
-                    handler::string_of_agent(&parameters, error.clone(), handler, agent_type);
-                let _ = PairDic::iter(
+                    handler::string_of_agent(&parameters, error, handler, agent_type);
+                PairDic::iter(
                     &parameters,
                     error,
                     &mut |parameters, error, elt_id, site_type_list, _, _| {
-                        stdio::print_out(
+                        lfprintf!(
+                            logger,
+                            "%s",
                             format!("Potential dependencies between sites:Number of covering classes:{number_cv}\n")
-                                .as_str(),
+                                .as_str()
                         );
-                        stdio::print_out(
+                        lfprintf!(
+                            logger,
+                            "%s",
                             format!(
                                 "Potential dependencies between sites:\nagent_type:{agent_type}:{agent_string}:covering_class_id:{}\n",
                                 cct::int_of_cv_id(elt_id)
                             )
-                            .as_str(),
+                            .as_str()
                         );
                         let mut error = error;
                         for site_type in site_type_list {
@@ -564,19 +572,21 @@ pub fn scan_rule_set_remanent(
                             );
                             error = e;
                             match site_type {
-                                CSiteOrGuardP::Site(s) => stdio::print_out(
-                                    format!("site_type:{s}:{site_string}\n").as_str(),
-                                ),
-                                CSiteOrGuardP::GuardP(g) => stdio::print_out(
-                                    format!("guard_parameter:{g}:{site_string}\n").as_str(),
-                                ),
+                                CSiteOrGuardP::Site(s) => {
+                                    lfprintf!(logger, "%s", format!("site_type:{s}:{site_string}\n").as_str())
+                                }
+                                CSiteOrGuardP::GuardP(g) => {
+                                    lfprintf!(logger, "%s", format!("guard_parameter:{g}:{site_string}\n").as_str())
+                                }
                             }
                         }
                         error
                     },
                     &store_remanent_dic.store_dic,
-                );
-            }
+                )
+            } else {
+                error
+            };
             Q::set(
                 parameters,
                 error,
@@ -638,14 +648,15 @@ pub fn site_covering_classes(
             let cv_dic = &remanent.store_dic;
             Ok(PairDic::fold(
                 &mut |list_of_site_type, _, cv_id, (error, store_result): (Errors, AgentSiteOrGuardMap<Vec<CvId>>)| {
-                    // the inner fold restarts from the error of the
-                    // dictionary fold at each site
-                    let mut acc = (error.clone(), store_result);
+                    // UB-115: the inner fold threads its error log
+                    // (upstream: it restarted from the error of the
+                    // dictionary fold at each site)
+                    let mut acc = (error, store_result);
                     for site_type_cv in list_of_site_type {
-                        let (_error, store_result) = acc;
+                        let (error, store_result) = acc;
                         acc = common_map::add_dependency_pair_sites_cv(
                             parameters,
-                            error.clone(),
+                            error,
                             (agent_type_cv, *site_type_cv),
                             cv_id,
                             &store_result,

@@ -1,0 +1,14 @@
+{
+  "ub": "UB-139",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Int_inf.big_two was 1, so bi_n_n_plus_1_divided_by_2 returned n(n+1) and the counting engine's square (symmetric species) was doubled: the KaSa sanity test's first count was 41 (true count 31). Fixed: big_two = 2. UB-139.patch (int_inf.ml; counting_test.ml Counting1 literal 41 -> 31; sanity_test.expected lines 8, 11; line-neutral). Rust kappa-kasa int_inf.rs, counting_test.rs; tests/sanity_test.rs compares with the repo .expected with the two count lines replaced (41 -> 31). No KaSa command reaches the counting engine: no gate output changes (patched_kasa false; strict).",
+  "oracle_patch": "UB-139.patch",
+  "patched_kasa": false,
+  "patched_oracle": {
+    "tools": [],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

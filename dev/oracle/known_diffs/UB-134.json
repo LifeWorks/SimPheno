@@ -1,0 +1,18 @@
+{
+  "ub": "UB-134",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Views_domain precondition refinements (compute_precondition_enable, maybe_reachable_aux): the recursive aux closed over the refinement's error log, so a navigation that reached a Located agent replaced the current log by that one (the errors logged by compute_pattern_navigation / follow_path_inside_cc before the recursive call were lost). Fixed: aux takes the error log as an argument (aux error dynamic path). Latent (nothing logged on valid models). UB-134.patch (views_domain.ml, line-neutral); Rust kappa-reachability views_domain.rs. Part of the patched KaSa, strict.",
+  "oracle_patch": "UB-134.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_reachability"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

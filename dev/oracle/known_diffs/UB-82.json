@@ -1,0 +1,18 @@
+{
+  "ub": "UB-82",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Print_ckappa.print_counter closed a negative counter delta with the CVAR closing symbol instead of the delta one. Fixed. Invisible with the shipped symbol tables (both symbols are empty). UB-82.patch (print_ckappa.ml, line-neutral); Rust kappa-kasa print_ckappa.rs. Part of the patched KaSa, strict.",
+  "oracle_patch": "UB-82.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_frontend"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

@@ -1,0 +1,34 @@
+{
+  "ub": "UB-46",
+  "status": "fixed",
+  "commit": "",
+  "summary": "SetMap.Map.remove_with_logs raised Failure \"Try to remove an association that is not defined in Map.remove\" (the failwith was evaluated as the warning's argument) instead of logging it. Fixed: the Failure is logged (no stale 'SetMap line 994' prefix) and the map returned. Not latent: the preprocessing (preprocess.ml lines 1410, 1423) removes a missing key on a rule with a site twice in an agent, where KaSa stopped with this Failure (exit 2) and KaSaAgent stopped replying; now logged. UB-46.patch (setMap.ml, map_wrapper.ml, dynamic_contact_map_domain.ml; line-neutral) also holds UB-47..UB-49; Rust kappa-toolset map_wrapper.rs (map::remove no longer returns a Result). Strict against the patched oracle_toolset (oracle_setmap.rs) and KaSa. KaDE (--with-symmetries reaches the KaSa preprocessing; the unfixed OCaml KaDE dies, exit 2): hook UB-46.py (combined patched KaDE, kade_compare / kafuzz KaDE mode).",
+  "oracle_patch": "UB-46.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": [
+    {
+      "gates": [
+        "kade_compare",
+        "kafuzz-kade"
+      ],
+      "artifacts": [
+        "file *",
+        "stdout",
+        "stderr",
+        "exit"
+      ],
+      "expect": {
+        "hook": "UB-46.py"
+      }
+    }
+  ]
+}

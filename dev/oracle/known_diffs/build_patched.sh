@@ -19,6 +19,11 @@
 #                             kappa-cflow oracle_kastor/oracle_blackboard/
 #                             oracle_heuristics/oracle_cflow.rs; unary-rate
 #                             radius, UB-14)
+#   OUT/bin/oracle_toolset    the Layer-2 KaSa/KaStor toolset oracle
+#                             (Int_storage, Map_wrapper/SetMap, Dictionary,
+#                             Misc_sa: kappa-toolset oracle_storage.rs,
+#                             oracle_setmap.rs, oracle_misc.rs; batch b5,
+#                             UB-41..UB-51)
 #   OUT/bin/oracle_infra      the Layer-2 Loggers/Exception/StoryProfiling/
 #                             Graph_json oracle (kappa-params oracle_params.rs,
 #                             kappa-logging oracle_graph.rs; UB-34, UB-38,
@@ -79,8 +84,9 @@ TOOLS="KaSim KaStor KaDE KaSa KaSimAgent KaSaAgent KaMoHa KappaSwitchman"
 # Layer-2 oracles of fixed code (kappa_oracle: ValMap UB-1/UB-9, compiler;
 # oracle_causal: Dag story table UB-61/UB-62; the trace readers: UB-14;
 # the KaSa stage oracles: the patched-KaSa path, KASA_PATCHES below;
-# oracle_infra: profiling, exception and graph texts, UB-34/UB-38/UB-39)
-ORACLES="kappa_oracle oracle_causal oracle_trace oracle_kastor oracle_blackboard oracle_heuristics oracle_cflow1 oracle_infra
+# oracle_infra: profiling, exception and graph texts, UB-34/UB-38/UB-39;
+# oracle_toolset: Int_storage, SetMap, Dictionary, Misc_sa, UB-41..UB-51)
+ORACLES="kappa_oracle oracle_causal oracle_trace oracle_kastor oracle_blackboard oracle_heuristics oracle_cflow1 oracle_infra oracle_toolset
   oracle_kasa_frontend oracle_kasa_influence oracle_kasa_numerical oracle_kasa_mvbdu oracle_kasa_reachability oracle_kasa_symmetries"
 target() {
   case $1 in

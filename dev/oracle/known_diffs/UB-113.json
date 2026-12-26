@@ -1,0 +1,17 @@
+{
+  "ub": "UB-113",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Mvbdu_wrapper.Make.build_reverse_sorted_renaming_list was build_sorted_renaming_list, so a reverse-sorted input gave a reversed renaming list. Fixed: build_reverse_sorted_association_list. Latent (no caller in core/). OCaml change in UB-111.patch; Rust kappa-mvbdu mvbdu_wrapper.rs. Strict against the patched oracle_kasa_mvbdu.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_kasa_mvbdu"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-111"
+  },
+  "rules": []
+}

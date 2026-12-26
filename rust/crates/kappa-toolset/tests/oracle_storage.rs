@@ -206,7 +206,7 @@ fn gen_ops<S: Conv>(g: &mut SplitMix, n: usize) -> Vec<Value> {
             84..=85 => json!(["fold2_common", g.below(versions)]),
             86..=87 => json!(["print"]),
             88 => json!(["free_all"]),
-            // growing, shrinking (one slot short) or negative sizes
+            // growing, shrinking or negative sizes (UB-41)
             89 => json!(["expand_and_copy", S::rand_dim(g)]),
             90..=92 => json!(["goto", g.below(versions)]),
             93 => {
@@ -479,7 +479,7 @@ fn check<S: Conv>(seed: u64, cases: usize, len: usize) {
     if skip_requested() {
         return;
     }
-    let mut o = Oracle::spawn_named("oracle_toolset").unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(oracle_client::patched_or_named("oracle_toolset", "UB-41")).unwrap_or_else(|e| panic!("{e}"));
     let mut g = SplitMix(seed);
     let mut raised = std::collections::BTreeMap::<String, usize>::new();
     for case in 0..cases {

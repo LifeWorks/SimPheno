@@ -2,7 +2,7 @@
 //! (Phase 8d): `interface_to_json` / `interface_of_json`,
 //! `lemmas_list_to_json` / `lemmas_list_of_json`, `to_json` / `of_json`.
 
-use crate::public_data::{AccuracyLevel, AccuracyMap, DeadRules, InfluenceMap, SeparatingTransitions};
+use crate::public_data::{AccuracyLevel, AccuracyMap, DeadRules, InfluenceMap, Scc, SeparatingTransitions};
 use crate::public_data_json::{self as pj, of_option, of_pair, of_triple, to_pair, to_triple, ContactMap};
 use crate::remanent_state::{ConstraintsList, State};
 use crate::site_graphs::site_graphs::{binding_state_of_json, binding_state_to_json, SiteDescr};
@@ -19,7 +19,8 @@ const CONDITIONALLY_DEAD_RULES: &str = "conditionally dead rules";
 const SEPARATING_TRANSITIONS: &str = "separating transitions";
 const ERRORS: &str = "errors";
 const SCC_CONTACT_MAPS: &str = "scc contact maps";
-const SCC_CONTACT_MAP: &str = "scc contact map";
+const ACCURACY_SCC: &str = "accuracy scc";
+const SCC: &str = "scc";
 
 /// `interface_to_json`
 pub fn interface_to_json(intf: &LoggedStringMap<SiteDescr>) -> Json {
@@ -104,8 +105,8 @@ fn add_map<V: Clone>(
     Ok(())
 }
 
-/// `to_json state` (`Err`: the `Type_error` raised when the scc map is not
-/// empty, see `add_scc_map`)
+/// `to_json state` (`Err`: a `Type_error` of `add_map`; since UB-138 the
+/// scc map no longer raises)
 pub fn to_json(state: &State) -> JResult<Json> {
     let mut l: Vec<(String, Json)> = Vec::new();
     // add_errors
@@ -122,27 +123,28 @@ pub fn to_json(state: &State) -> JResult<Json> {
     }
     add_map(&state.influence_map, INFLUENCEMAPS, pj::INFLUENCEMAP, &|x, y: &InfluenceMap| pj::influence_map_to_json(x, y), &mut l)?;
     add_map(&state.contact_map, CONTACTMAPS, CONTACTMAP, &|x, y: &ContactMap| pj::contact_map_to_json(x, y), &mut l)?;
-    // add_scc_map_to_json: the title and the label are swapped in OCaml
-    // (`add_scc_map get scc_contact_map scc_contact_maps ...`): the label
-    // "scc contact maps" never matches the "contact map scc" field written
-    // by `scc_to_json`, so a non-empty map raises (UB-138)
+    // add_scc_map_to_json (UB-138 fixed): under the key "scc contact maps",
+    // one list per contact-map accuracy (ascending) of the triples
+    // {"accuracy": cm_acc, "accuracy scc": scc_acc, "scc": <the body of
+    // `scc_to_json`>} (ascending scc accuracies). Upstream passed the
+    // title and the label swapped, the label never matched the field
+    // "contact map scc" written by `scc_to_json`, so the first scc raised
+    // a `Type_error`; `annotate_map_triple` also wrote the inner accuracy
+    // twice and started its fold from `[ [] ]`.
     if !state.scc_decomposition.is_empty() {
-        let mut first: Option<Json> = None;
-        state.scc_decomposition.iter(&mut |_, m| {
-            m.iter(&mut |x, scc| {
-                if first.is_none() {
-                    first = Some(pj::scc_to_json(*x, *x, scc));
-                }
-            })
+        let mut outer: Vec<Json> = Vec::new();
+        state.scc_decomposition.iter(&mut |cm_acc, inner| {
+            let mut l: Vec<Json> = Vec::new();
+            inner.iter(&mut |scc_acc, scc| {
+                let body = match pj::scc_to_json(*cm_acc, *scc_acc, scc) {
+                    Json::Assoc(mut a) if a.len() == 1 && a[0].0 == pj::CONTACTMAPSCC => a.remove(0).1,
+                    x => x,
+                };
+                l.push(of_triple(pj::ACCURACY_STRING, ACCURACY_SCC, SCC, pj::accuracy_to_json(*cm_acc), pj::accuracy_to_json(*scc_acc), body));
+            });
+            outer.push(Json::List(l));
         });
-        if let Some(x) = first {
-            return Err(type_error(&cant_import(SCC_CONTACT_MAP), &x));
-        }
-        // only empty inner maps (never built): one empty list per contact
-        // map accuracy, plus the initial `[]` of the fold
-        let n = state.scc_decomposition.size() as usize + 1;
-        let _ = SCC_CONTACT_MAPS;
-        l.insert(0, (SCC_CONTACT_MAP.to_string(), Json::List(vec![Json::List(Vec::new()); n])));
+        l.insert(0, (SCC_CONTACT_MAPS.to_string(), Json::List(outer)));
     }
     if let Some(s) = &state.separating_transitions {
         l.insert(0, (SEPARATING_TRANSITIONS.to_string(), pj::separating_transitions_to_json(s)));
@@ -150,7 +152,7 @@ pub fn to_json(state: &State) -> JResult<Json> {
     Ok(Json::Assoc(l))
 }
 
-/// What `of_json` reads back
+/// What `of_json` reads back (the scc decompositions last: UB-138)
 pub type OfJson = (
     Errors,
     AccuracyMap<ContactMap>,
@@ -158,7 +160,27 @@ pub type OfJson = (
     Option<DeadRules>,
     Option<ConstraintsList>,
     Option<SeparatingTransitions>,
+    AccuracyMap<AccuracyMap<Scc>>,
 );
+
+/// the reader of the "scc contact maps" entry of `to_json` (UB-138)
+fn get_scc_map(j: &Json) -> JResult<AccuracyMap<AccuracyMap<Scc>>> {
+    let ll = jr::to_list(j, |x| {
+        jr::to_list(x, |y| {
+            to_triple(y, (pj::ACCURACY_STRING, ACCURACY_SCC, SCC), "scc decomposition", pj::accuracy_of_json, pj::accuracy_of_json, |z| {
+                pj::scc_of_json(&Json::Assoc(vec![(pj::CONTACTMAPSCC.to_string(), z.clone())])).map(|(_, _, scc)| scc)
+            })
+        })
+    })?;
+    let mut map: AccuracyMap<AccuracyMap<Scc>> = AccuracyMap::empty();
+    for l in ll {
+        for (cm_acc, scc_acc, scc) in l {
+            let inner = map.find_option(&cm_acc).cloned().unwrap_or_else(AccuracyMap::empty);
+            map = map.add(cm_acc, inner.add(scc_acc, scc));
+        }
+    }
+    Ok(map)
+}
 
 /// `get_map empty add of_json label json`
 fn get_map<V: Clone>(j: &Json, label: &str, of_json: &dyn Fn(&Json) -> JResult<(AccuracyLevel, V)>) -> JResult<AccuracyMap<V>> {
@@ -203,5 +225,6 @@ pub fn of_json(json: &Json) -> JResult<OfJson> {
     let constraints = or_not_found(find(pj::REFINEMENT_LEMMAS).and_then(lemmas_list_of_json).map(Some), None)?;
     let separating_transitions =
         or_not_found(find(SEPARATING_TRANSITIONS).and_then(pj::separating_transitions_of_json).map(Some), None)?;
-    Ok((errors, contact_maps, influence_maps, dead_rules, constraints, separating_transitions))
+    let scc_decomposition = or_not_found(find(SCC_CONTACT_MAPS).and_then(get_scc_map), AccuracyMap::empty())?;
+    Ok((errors, contact_maps, influence_maps, dead_rules, constraints, separating_transitions, scc_decomposition))
 }

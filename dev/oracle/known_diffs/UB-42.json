@@ -1,0 +1,19 @@
+{
+  "ub": "UB-42",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Int_storage_imperatif.fold2 stopped at the smaller of the two sizes, so the keys of the larger storage beyond it never reached f/g (fold2_common is right to stop there). Fixed: up to the larger size, reading each array with a bound check. Latent. OCaml change in UB-41.patch; Rust kappa-toolset int_storage.rs. Strict against the patched oracle_toolset and KaSa.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-41"
+  },
+  "rules": []
+}

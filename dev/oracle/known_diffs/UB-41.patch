@@ -1,0 +1,74 @@
+--- a/core/KaSa_rep/more_datastructures/int_storage.ml
++++ b/core/KaSa_rep/more_datastructures/int_storage.ml
+@@ -144,10 +144,10 @@
+     let error, dimension = dimension parameters error array in
+     if dimension < size then (
+       let error, array' = create parameters error size in
+-      let _ = Array.blit array.array 0 array'.array 0 dimension in
++      let _ = Array.blit array.array 0 array'.array 0 (dimension + 1) (* UB-41 *) in
+       error, array'
+-    ) else
+-      error, { array = Array.sub array.array 0 size; size }
++    ) else if size < 0 then create parameters error size (* UB-41: logged *)
++    else error, { array = Array.sub array.array 0 (size + 1) (* UB-41 *); size }
+ 
+   let set parameters error key value array =
+     if key > array.size || key < 0 then (
+@@ -335,15 +335,15 @@
+     aux 0 (error, init)
+ 
+   let fold2 parameter error f g h t1 t2 init =
+-    let size = min t1.size t2.size in
+-    let array1 = t1.array in
+-    let array2 = t2.array in
++    let size = max t1.size t2.size (* UB-42 *) in
++    let get t k = if k > t.size then None else t.array.(k) in
++    (* UB-42: the keys of the larger storage too *)
+     let rec aux k remanent =
+       if k > size then
+         remanent
+       else (
+         let error, sol = remanent in
+-        match array1.(k), array2.(k) with
++        match get t1 k, get t2 k with
+         | Some x1, None -> aux (k + 1) (f parameter error k x1 sol)
+         | None, Some x2 -> aux (k + 1) (g parameter error k x2 sol)
+         | Some x1, Some x2 -> aux (k + 1) (h parameter error k x1 x2 sol)
+@@ -647,8 +647,8 @@
+         error, { new_array with basic = new_basic }
+ 
+       let free parameters error key array =
+-        let error, basic = Basic.free parameters error key array.basic in
+-        error, { array with basic }
++        let error, old = Basic.unsafe_get parameters error key array.basic in let error, basic = Basic.free parameters error key array.basic in
++        error, (match old with Some _ -> { basic; keys = List.filter (fun k -> compare k key <> 0) array.keys } (* UB-43 *) | None -> { array with basic })
+ 
+       let get parameters error key array =
+         Basic.get parameters error key array.basic
+@@ -706,7 +706,7 @@
+               else
+                 error, false)
+         in
+-        aux list error
++        aux (List.rev list) error (* UB-45 *)
+ 
+       let free_all parameter error t =
+         let error, t =
+@@ -724,7 +724,7 @@
+           | head :: tail ->
+             let output_opt =
+               try
+-                let error, im = get parameters error head a in
++                let error, im = get parameters (fst output) head a (* UB-44 *) in
+                 let b = snd output in
+                 match im with
+                 | None -> Some (invalid_arg parameters error __POS__ Exit b)
+@@ -735,7 +735,7 @@
+             | None -> output
+             | Some output -> aux tail output)
+         in
+-        aux list (error, b)
++        aux (List.rev list) (error, b) (* UB-45 *)
+ 
+       let fold2_common parameter error f a b c =
+         fold parameter error

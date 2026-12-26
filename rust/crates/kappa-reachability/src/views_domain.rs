@@ -1167,8 +1167,11 @@ fn outside_checked(
     (check_point(parameters, error, error2, pos(line), "", Exn::Exit), new_answer)
 }
 
-/// `aux dynamic path` of the precondition refinements
-type Aux<'a> = &'a dyn Fn(&mut GlobalDynamic, &Path) -> (Errors, StateList);
+/// `aux error dynamic path` of the precondition refinements (UB-134: the
+/// error log is an argument; upstream the closure captured the log of the
+/// refinement, so a recursive navigation dropped the errors logged before
+/// it)
+type Aux<'a> = &'a dyn Fn(Errors, &mut GlobalDynamic, &Path) -> (Errors, StateList);
 
 /// `follow_path_inside_cc` then the `Cannot_exist` / `May_exist` /
 /// `Located` cases (`precondition_inside_pattern`, and the inline copy of
@@ -1195,7 +1198,7 @@ fn inside_pattern(
                 agent_id,
                 relative_address: Vec::new(),
             };
-            aux(dynamic, &next_path)
+            aux(error, dynamic, &next_path)
         }
     }
 }
@@ -1350,8 +1353,8 @@ struct EnableCtx {
     proj_bdu_test_restriction: AgentsCvMap<Mvbdu>,
 }
 
-/// `aux dynamic path` of `compute_precondition_enable` (`error` is the
-/// error captured by the closure: UB-134)
+/// `aux error dynamic path` of `compute_precondition_enable` (UB-134: the
+/// recursive navigation gets the current error log)
 fn enable_aux(
     c: &EnableCtx,
     parameters: &Parameters,
@@ -1362,7 +1365,7 @@ fn enable_aux(
 ) -> (Errors, StateList) {
     match path.relative_address.first() {
         Some(step) => {
-            let aux = |d: &mut GlobalDynamic, p: &Path| enable_aux(c, parameters, error, d, p, former_answer);
+            let aux = |e: Errors, d: &mut GlobalDynamic, p: &Path| enable_aux(c, parameters, &e, d, p, former_answer);
             let (error, new_answer) =
                 pattern_navigation(true, parameters, error.clone(), &aux, dynamic, path, &c.rule.rule_lhs, step, &c.nav);
             let error = scan_bot(false, 1876, parameters, error, &new_answer, " while navigating");
@@ -1560,7 +1563,7 @@ fn precondition_empty_pattern(
     precondition_empty_aux(parameters, error, path, &c.pattern, dynamic, &site_correspondence, &c.nav, &cv_list)
 }
 
-/// `aux dynamic path` of `maybe_reachable_aux`
+/// `aux error dynamic path` of `maybe_reachable_aux` (UB-134)
 fn reach_aux(
     c: &ReachCtx,
     parameters: &Parameters,
@@ -1571,7 +1574,7 @@ fn reach_aux(
 ) -> (Errors, StateList) {
     match path.relative_address.first() {
         Some(step) => {
-            let aux = |d: &mut GlobalDynamic, p: &Path| reach_aux(c, parameters, error, d, p, former_answer);
+            let aux = |e: Errors, d: &mut GlobalDynamic, p: &Path| reach_aux(c, parameters, &e, d, p, former_answer);
             let (error, new_answer) =
                 pattern_navigation(false, parameters, error.clone(), &aux, dynamic, path, &c.pattern, step, &c.nav);
             let error = scan_bot(false, 2547, parameters, error, &new_answer, " whie navigating");
@@ -2062,7 +2065,7 @@ fn smash_map(
 ) -> (Errors, MvbduHandler, Ranges) {
     let nsites = handler::get_nsites(handler_kappa);
     let (error_p, handler, mvbdu_true) = vb::mvbdu_true(parameters, handler, error.clone());
-    let error = check_point(parameters, error, error_p.clone(), pos(2963), "", Exn::Exit);
+    let error = check_point(parameters, error, error_p, pos(2963), "", Exn::Exit);
     let (error, agent_map) = ok(QuickNearlyInfImperatif::create::<LoggedIntMap<Mvbdu>>(parameters, error, 0));
     result.fold((error, handler, agent_map), &mut |&(agent_type, cv_id), bdu, (error, handler, output)| {
         let (error, handler, list) = decomposition(parameters, handler, error, threshold, bdu);
@@ -2070,10 +2073,12 @@ fn smash_map(
         let mut acc = (error, handler, output);
         for bdu in list {
             let (error, handler, output) = acc;
-            let (error, handler, renamed_mvbdu) =
-                rename_bdu_to_original_names(parameters, error, handler, &bdu, &map2, nsites);
-            // UB-133: checked against the stale `error'`
-            let error = check_point(parameters, error, error_p.clone(), pos(2983), "", Exn::Exit);
+            // UB-133: checked against the log taken just before the renaming
+            // (upstream: against the stale `error'` of `mvbdu_true`, which
+            // replaced the real errors by an `Exit` warning per mvbdu)
+            let (error_r, handler, renamed_mvbdu) =
+                rename_bdu_to_original_names(parameters, error.clone(), handler, &bdu, &map2, nsites);
+            let error = check_point(parameters, error, error_r, pos(2983), "", Exn::Exit);
             let (error, handler, hconsed_vars) = vb::variables_list_of_mvbdu(parameters, handler, error, &renamed_mvbdu);
             let (error, cv_map_opt) = ok(QuickNearlyInfImperatif::unsafe_get(parameters, error, agent_type, &output));
             let cv_map = cv_map_opt.unwrap_or_else(Map::empty);

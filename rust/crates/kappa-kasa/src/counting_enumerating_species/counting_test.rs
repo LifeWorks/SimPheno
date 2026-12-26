@@ -78,7 +78,9 @@ pub fn test_counting_procedure(parameters: &Parameters, out: &mut dyn FnMut(&str
     let m = f(parameters, &hh, &init, out);
     vec![
         ("Counting0", int_inf::equal(&n.0, &n.1)),
-        ("Counting1", int_inf::equal(&n.0, &int_inf::bi_of_int(41))),
+        // UB-139: 31 with n(n+1)/2 (41 upstream, where big_two is 1);
+        // the OCaml test with UB-139.patch expects 31 too
+        ("Counting1", int_inf::equal(&n.0, &int_inf::bi_of_int(31))),
         ("Counting2", int_inf::equal(&m.0, &m.1)),
         ("Counting3", int_inf::equal(&m.0, &IntInf::Infinity)),
     ]

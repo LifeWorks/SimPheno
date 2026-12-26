@@ -49,7 +49,10 @@ pub fn trace(parameters: &Parameters, string: impl FnOnce() -> String) {
     }
 }
 
-/// `inter_list compare l1 l2` (sorted lists; result in reverse order)
+/// `inter_list compare l1 l2` (sorted lists; the intersection in the same
+/// order: UB-51, upstream returned it in reverse order, so that chaining
+/// two intersections, as `Usual_domains.glb_list` does in the views
+/// domain, dropped common elements)
 pub fn inter_list<A: Clone, B>(
     compare: &mut dyn FnMut(&A, &B) -> Ordering,
     l1: &[A],
@@ -68,7 +71,6 @@ pub fn inter_list<A: Clone, B>(
             Ordering::Greater => j += 1,
         }
     }
-    rep.reverse();
     rep
 }
 

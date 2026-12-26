@@ -1,0 +1,74 @@
+--- a/core/KaSa_rep/more_datastructures/map_wrapper.ml
++++ b/core/KaSa_rep/more_datastructures/map_wrapper.ml
+@@ -767,7 +767,7 @@
+           MC.find_default_without_logs parameter error identity_elt key_c submap
+         in
+         let error, submap =
+-          MC.add parameter error key_c
++          MC.add_or_overwrite parameter error key_c (* UB-49 *)
+             (merge parameter error find_default data_a)
+             submap
+         in
+@@ -789,7 +789,7 @@
+         let handler, mvbdu_handler, data' =
+           merge parameter handler mvbdu_handler find_default data_a
+         in
+-        let handler, submap = MC.add parameter handler key_c data' submap in
++        let handler, submap = MC.add_or_overwrite parameter handler key_c data' submap (* UB-49 *) in
+         let handler, add =
+           MB.add_or_overwrite parameter handler key_b submap map_b
+         in
+--- a/core/KaSa_rep/reachability_analysis/dynamic_contact_map_domain.ml
++++ b/core/KaSa_rep/reachability_analysis/dynamic_contact_map_domain.ml
+@@ -323,7 +323,7 @@
+     let set_after = get_contact_map_dynamic dynamic in
+     (*------------------------------------------------------*)
+     let error, set_diff =
+-      Ckappa_sig.PairAgentSiteState_map_and_set.Set.diff parameter error
++      Ckappa_sig.PairAgentSiteState_map_and_set.Set.minus parameter error (* UB-47 *)
+         set_after set_before
+     in
+     let error, event_list = collect_events static error set_diff [] in
+@@ -460,7 +460,7 @@
+     (*------------------------------------------------------*)
+     let new_contact_map = get_contact_map_dynamic dynamic in
+     let error', map_diff =
+-      Ckappa_sig.PairAgentSiteState_map_and_set.Set.diff parameters error
++      Ckappa_sig.PairAgentSiteState_map_and_set.Set.minus parameters error (* UB-47 *)
+         new_contact_map contact_map
+     in
+     let error =
+--- a/core/dataStructures/setMap.ml
++++ b/core/dataStructures/setMap.ml
+@@ -945,7 +945,7 @@
+ 
+     let rec diff_with_logs warn parameters error set1 set2 =
+       match set1, set2 with
+-      | Private.Empty, _ -> error, empty
++      | Private.Empty, _ -> error, set2 (* UB-47: symmetric *)
+       | _, Private.Empty -> error, set1
+       | Private.Node (left1, value1, right1, _, _), _ ->
+         let error, triple2 =
+@@ -1477,10 +1477,10 @@
+       else
+         ( warn parameters error "setMap.ml"
+             (Some
+-               ("SetMap line 994"
+-              ^ "Try to remove an association that is not defined in Map.remove"
++               ((* UB-46: no stale line number *)
++               "Try to remove an association that is not defined in Map.remove"
+                ))
+-            (failwith
++            (Failure (* UB-46: logged, not raised *)
+                "Try to remove an association that is not defined in Map.remove"),
+           map )
+ 
+@@ -1922,7 +1922,7 @@
+         let error, data' =
+           match data2 with
+           | None -> f parameters error data1
+-          | Some d2 -> h parameters errors data1 d2
++          | Some d2 -> h parameters error data1 d2 (* UB-48 *)
+         in
+         join_with_logs warn parameters error left' key1 data' right'
+ 

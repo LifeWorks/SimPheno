@@ -1,0 +1,18 @@
+{
+  "ub": "UB-153",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Stochastic_classes.scan_rule_set created each agent's site union-find with the number of sites (Int_storage.init n makes the keys 0..n): a phantom site, printed in the --debugging-mode stochastic-class dump (site_type:[|...|]) and translated with two logged errors per agent (visible since UB-110). Fixed: created with the last site id (nsites - 1). UB-153.patch (stochastic_classes.ml, line-neutral); Rust kappa-kasa stochastic_classes.rs. Part of the patched KaSa (patched_kasa), strict.",
+  "oracle_patch": "UB-153.patch",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "KaSa",
+      "KaSaAgent",
+      "oracle_kasa_influence"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN"
+  },
+  "rules": []
+}

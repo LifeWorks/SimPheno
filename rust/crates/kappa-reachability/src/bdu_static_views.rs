@@ -997,12 +997,15 @@ pub fn collect_proj_bdu_test_restriction_pattern(
                         (error, None) => (error, Vec::new()),
                         (error, Some(l)) => (error, l),
                     };
-                    Ok(get_pair_cv_map_with_restriction_views(
-                        parameters,
-                        error,
-                        &agent,
-                        &triple_list,
-                    ))
+                    let (error, get_pair_list) =
+                        get_pair_cv_map_with_restriction_views(parameters, error, &agent, &triple_list);
+                    // UB-114: added to the accumulator (`List.rev_append
+                    // get_pair_list store_result`; upstream replaced it, so
+                    // only the last agent was kept). The field has no
+                    // reader: nothing observable changes.
+                    let mut out: Vec<_> = get_pair_list.into_iter().rev().collect();
+                    out.extend(store_result);
+                    Ok((error, out))
                 }
             }
         },

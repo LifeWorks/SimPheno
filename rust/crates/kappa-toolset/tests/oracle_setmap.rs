@@ -317,13 +317,12 @@ fn run(ops: &[Value]) -> (Vec<Value>, Value, Vec<usize>) {
                 maps[u(1)] = m;
                 (e, Value::Null)
             }
-            "mremove" => match map::remove(&p, e.clone(), &i(2), &maps[u(1)]) {
-                Ok((e, m)) => {
-                    maps[u(1)] = m;
-                    (e, Value::Null)
-                }
-                Err(x) => (e, json!(x.to_printexc())),
-            },
+            "mremove" => {
+                // UB-46: a missing key is logged (upstream raised Failure)
+                let (e, m) = map::remove(&p, e, &i(2), &maps[u(1)]);
+                maps[u(1)] = m;
+                (e, Value::Null)
+            }
             "mremove_or_not" => {
                 let (e, m) = map::remove_or_not(&p, e, &i(2), &maps[u(1)]);
                 maps[u(1)] = m;
@@ -715,7 +714,7 @@ fn map_wrapper_int_setmap() {
     if skip_requested() {
         return;
     }
-    let mut o = Oracle::spawn_named("oracle_toolset").unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(oracle_client::patched_or_named("oracle_toolset", "UB-46")).unwrap_or_else(|e| panic!("{e}"));
     let mut g = SplitMix(0x5E7_3A9);
     for case in 0..cases(20) {
         let mut ops = gen_ops(&mut g, 1000);

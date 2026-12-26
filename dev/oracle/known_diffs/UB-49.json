@@ -1,0 +1,17 @@
+{
+  "ub": "UB-49",
+  "status": "fixed",
+  "commit": "",
+  "summary": "Map_wrapper.Proj2.proj2 and proj2_monadic used MC.add, which logs 'Attempt to add an association over a former one' when two keys project to the same pair. Fixed: MC.add_or_overwrite (as Proj.proj_map). Latent (the functor has no caller). OCaml change in UB-46.patch; Rust kappa-toolset map_wrapper.rs. Strict against the patched oracle_toolset.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-46"
+  },
+  "rules": []
+}

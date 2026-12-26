@@ -19,14 +19,15 @@
 //!   `merge`, `union`, `update`, `diff`), the `kappa_ds` port is used.
 //! * Warnings are `Exception.wrap parameters error "setMap.ml" (Some msg)
 //!   exn` with setMap.ml's (partly stale) messages.
-//! * Upstream bugs reproduced: `map::remove` of a missing key raises
-//!   `Failure "Try to remove an association that is not defined in
-//!   Map.remove"` (the `failwith` is evaluated before the warning);
-//!   `set::diff` computes `set1 \ set2` (same code as `minus`), not the
-//!   symmetric difference; `map2` (and so `map2z`) drops the errors logged
-//!   while handling the right subtree when the key is in both maps; `Proj2`
-//!   logs "Attempt to add an association over a former one" whenever two
-//!   keys project to the same pair.
+//! * Upstream bugs fixed here (batch b5; the OCaml oracle carries the
+//!   same fixes, dev/oracle/known_diffs/UB-46.patch): `map::remove` of a
+//!   missing key logs `Failure "Try to remove an association that is not
+//!   defined in Map.remove"` (UB-46; upstream raised it, the `failwith`
+//!   being evaluated before the warning); `set::diff` is the symmetric
+//!   difference, as documented (UB-47; upstream computed `set1 \ set2`,
+//!   the code of `minus`); `map2` (and so `map2z`) gives `h` the errors
+//!   logged while handling the right subtree (UB-48); `Proj2` overwrites
+//!   when two keys project to the same pair, without a warning (UB-49).
 
 use kappa_ds::json::Json;
 use kappa_ds::map::Map;
@@ -442,7 +443,25 @@ pub mod set {
         }
     }
 
-    /// `diff_with_logs` and `minus_with_logs` (the same code)
+    /// `diff_with_logs`: the symmetric difference (UB-47: upstream gave
+    /// `empty` for an empty `set1`, i.e. the code of `minus_with_logs`)
+    fn diff_with_logs<T: Ord + Clone>(
+        parameters: &Parameters,
+        error: Errors,
+        s1: &Set<T>,
+        s2: &Set<T>,
+    ) -> (Errors, Set<T>) {
+        match s1.view() {
+            None => (error, s2.clone()),
+            _ if s2.is_empty() => (error, s1.clone()),
+            Some((l1, v1, r1)) => {
+                let (error, t) = split_with_logs(parameters, error, v1, s2);
+                suture_not_with_logs(parameters, error, (l1, v1, r1), t, diff_with_logs)
+            }
+        }
+    }
+
+    /// `minus_with_logs`
     fn minus_with_logs<T: Ord + Clone>(
         parameters: &Parameters,
         error: Errors,
@@ -533,14 +552,14 @@ pub mod set {
         inter_with_logs(parameters, error, s1, s2)
     }
 
-    /// `diff`: upstream, `set1 \ set2` (see the module doc)
+    /// `diff`: the symmetric difference (UB-47; upstream `set1 \ set2`)
     pub fn diff<T: Ord + Clone>(
         parameters: &Parameters,
         error: Errors,
         s1: &Set<T>,
         s2: &Set<T>,
     ) -> (Errors, Set<T>) {
-        minus_with_logs(parameters, error, s1, s2)
+        diff_with_logs(parameters, error, s1, s2)
     }
 
     pub fn minus<T: Ord + Clone>(
@@ -837,8 +856,8 @@ pub mod map {
         }
     }
 
-    /// `map2_with_logs` (errors of the right subtree are dropped when the
-    /// key is in both maps, as in OCaml)
+    /// `map2_with_logs` (UB-48: `h` gets the errors of the right subtree;
+    /// upstream gave it the log from before the right subtree)
     #[allow(clippy::too_many_arguments)]
     fn map2_with_logs<K: Ord + Clone, A: Clone, B: Clone, C: Clone>(
         parameters: &Parameters,
@@ -860,10 +879,10 @@ pub mod map {
             Some((l1, k1, d1, r1)) => {
                 let (l2, d2, r2) = m2.split(k1);
                 let (errors, left) = map2_with_logs(parameters, errors, f, g, h, l1, &l2);
-                let (error, right) = map2_with_logs(parameters, errors.clone(), f, g, h, r1, &r2);
+                let (error, right) = map2_with_logs(parameters, errors, f, g, h, r1, &r2);
                 let (error, data) = match d2 {
                     None => f(parameters, error, d1),
-                    Some(d2) => h(parameters, errors, d1, &d2),
+                    Some(d2) => h(parameters, error, d1, &d2),
                 };
                 (error, Map::join(left, k1.clone(), data, right))
             }
@@ -1020,21 +1039,21 @@ pub mod map {
         (error, m)
     }
 
-    /// `remove`: OCaml raises `Failure "Try to remove an association that
-    /// is not defined in Map.remove"` when the key is not bound
+    /// `remove`: logs `Failure "Try to remove an association that is not
+    /// defined in Map.remove"` when the key is not bound (UB-46; upstream
+    /// raised it)
     pub fn remove<K: Ord + Clone, V: Clone>(
         parameters: &Parameters,
         error: Errors,
         key: &K,
         m: &Map<K, V>,
-    ) -> Result<(Errors, Map<K, V>), Exn> {
+    ) -> (Errors, Map<K, V>) {
+        const MSG: &str = "Try to remove an association that is not defined in Map.remove";
         let (error, b, m) = remove_while_testing_existence(parameters, error, key, m);
         if b {
-            Ok((error, m))
+            (error, m)
         } else {
-            Err(Exn::Failure(
-                "Try to remove an association that is not defined in Map.remove".into(),
-            ))
+            (w(parameters, error, SETMAP, MSG, Exn::Failure(MSG.into())), m)
         }
     }
 
@@ -1645,7 +1664,8 @@ pub mod proj2 {
                     &submap,
                 );
                 let d = merge(parameters, error.clone(), &find_default, data_a);
-                let (error, submap) = map::add(parameters, error, key_c, d, &submap);
+                // UB-49: overwrite (upstream `add` warned on colliding pairs)
+                let (error, submap) = map::add_or_overwrite(parameters, error, key_c, d, &submap);
                 map::add_or_overwrite(parameters, error, key_b, submap, &map_b)
             },
         )
@@ -1690,7 +1710,8 @@ pub mod proj2 {
             );
             let (handler, mvbdu_handler, d) =
                 merge(parameters, handler, mvbdu_handler, &find_default, data_a);
-            let (handler, submap) = map::add(parameters, handler, key_c, d, &submap);
+            // UB-49: overwrite (upstream `add` warned on colliding pairs)
+            let (handler, submap) = map::add_or_overwrite(parameters, handler, key_c, d, &submap);
             let (handler, add) = map::add_or_overwrite(parameters, handler, key_b, submap, &map_b);
             (handler, mvbdu_handler, add)
         })

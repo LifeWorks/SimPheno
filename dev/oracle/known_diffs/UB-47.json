@@ -1,0 +1,19 @@
+{
+  "ub": "UB-47",
+  "status": "fixed",
+  "commit": "",
+  "summary": "SetMap.Set.diff_with_logs computed set1 \\ set2 (the code of minus_with_logs), not the documented symmetric difference. Fixed: symmetric; the two Dynamic_contact_map_domain callers, which want the new bonds (set2 included in set1, where both agree), now call minus. Latent. OCaml change in UB-46.patch; Rust kappa-toolset map_wrapper.rs, kappa-reachability dynamic_contact_map_domain.rs. Strict against the patched oracle_toolset and KaSa.",
+  "oracle_patch": "",
+  "patched_kasa": true,
+  "patched_oracle": {
+    "tools": [
+      "oracle_toolset",
+      "KaSa",
+      "KaSaAgent"
+    ],
+    "mode": "strict",
+    "env": "KNOWN_DIFFS_PATCHED_BIN",
+    "patch_of": "UB-46"
+  },
+  "rules": []
+}

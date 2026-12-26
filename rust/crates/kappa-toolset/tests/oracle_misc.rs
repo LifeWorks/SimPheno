@@ -70,7 +70,7 @@ fn check(
     if skip_requested() {
         return;
     }
-    let mut o = Oracle::spawn_named("oracle_toolset").unwrap_or_else(|e| panic!("{e}"));
+    let mut o = Oracle::spawn_path(oracle_client::patched_or_named("oracle_toolset", "UB-50")).unwrap_or_else(|e| panic!("{e}"));
     let mut g = SplitMix(seed);
     for case in 0..cases(full) {
         let ops = gen(&mut g);

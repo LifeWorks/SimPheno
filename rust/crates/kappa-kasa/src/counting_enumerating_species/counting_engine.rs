@@ -90,10 +90,6 @@ pub struct InductionState<S: Clone> {
     pub species: Map<InterfaceKey, (S, Set<i64>)>,
 }
 
-fn ok<T>(r: Result<T, Exn>) -> T {
-    crate::ok(r)
-}
-
 /// `find_dependence`
 fn find_dependence(parameters: &Parameters, error: Errors, hole: i64, graph: &Map<i64, Vec<InterfaceKey>>) -> (Errors, Vec<InterfaceKey>) {
     lmap::find_default(parameters, error, Vec::new(), &hole, graph)
@@ -144,7 +140,7 @@ impl<E: Enumeration> Count<E> {
                 (InductionState { exceptions_caught_and_uncaught: error, ..state }, (E::nil(), Set::empty()))
             }
             Some(k) => {
-                let (error, species) = ok(lmap::remove(parameters, error, &key, &state.species));
+                let (error, species) = lmap::remove(parameters, error, &key, &state.species);
                 (InductionState { species, exceptions_caught_and_uncaught: error, ..state }, k)
             }
         }
@@ -235,7 +231,7 @@ impl<E: Enumeration> Count<E> {
         let (error, old) = lmap::find_default_without_logs(parameters, error, 0, &x, map);
         let output = old + delta;
         if output == 0 {
-            ok(lmap::remove(parameters, error, &x, map))
+            lmap::remove(parameters, error, &x, map)
         } else {
             lmap::add(parameters, error, x, output, map)
         }

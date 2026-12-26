@@ -570,14 +570,15 @@ pub mod make {
         build_sorted_association_list(parameters, handler, error, a)
     }
 
-    /// upstream: the same as `build_sorted_renaming_list`
+    /// `build_reverse_sorted_association_list` (UB-113; upstream the same
+    /// as `build_sorted_renaming_list`)
     pub fn build_reverse_sorted_renaming_list(
         parameters: &Parameters,
         handler: Handler,
         error: Errors,
         a: &[(i64, i64)],
     ) -> (Errors, Handler, HconsedRenamingList) {
-        build_sorted_renaming_list(parameters, handler, error, a)
+        build_reverse_sorted_association_list(parameters, handler, error, a)
     }
 
     pub fn empty_renaming_list(
