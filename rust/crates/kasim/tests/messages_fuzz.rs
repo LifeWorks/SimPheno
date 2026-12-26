@@ -30,10 +30,14 @@ fn ocaml_bin() -> Option<PathBuf> {
         return None;
     }
     // the patched OCaml oracle when it holds the lexer fix UB-3 (UB-3..UB-6)
-    if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN").map(PathBuf::from) {
+    if let Some(d) = oracle_client::golden::patched_bin() {
         if common::patches_have(&d, "UB-3") && d.join("KaSim").exists() {
             return Some(d);
         }
+    }
+    if oracle_client::golden::replaying() {
+        // golden replay, unpatched flavour: the OCaml runs are recorded
+        return Some(PathBuf::from("/nonexistent-ocaml-golden-replay"));
     }
     let b = common::repo_root().join("_build/install/default/bin");
     if b.join("KaSim").exists() {
@@ -123,6 +127,25 @@ impl Worker {
         std::os::unix::fs::symlink(to, &l).unwrap();
     }
 
+    /// The OCaml run (`None`: more than 20 s), recorded / replayed in
+    /// golden mode (oracle_client::golden; key: the source and arguments)
+    fn run_ocaml(&self, src: &[u8], args: &[&str]) -> Option<(Option<i32>, Vec<u8>, Vec<u8>)> {
+        use oracle_client::golden;
+        let role = if self.ocaml.join("PATCHES").exists() { "patched/KaSim" } else { "KaSim" };
+        let key = serde_json::json!({"run": role, "src": golden::b(src), "args": args, "secs": 20});
+        let v = golden::call(&key, || {
+            self.link(&self.ocaml);
+            match run(&self.dir, args, 20) {
+                None => serde_json::Value::Null,
+                Some((st, o, e)) => serde_json::json!([st, golden::work_out(&o, &self.dir), golden::work_out(&e, &self.dir)]),
+            }
+        });
+        if v.is_null() {
+            return None;
+        }
+        Some((v[0].as_i64().map(|c| c as i32), golden::work_in(&v[1], &self.dir), golden::work_in(&v[2], &self.dir)))
+    }
+
     /// `Err(description)` on a mismatch, `Ok(false)` if skipped
     fn check(&self, src: &[u8], syntax3: bool) -> Result<bool, String> {
         std::fs::write(self.dir.join("case.ka"), src).unwrap();
@@ -130,8 +153,7 @@ impl Worker {
         if syntax3 {
             args.extend(["-syntax", "3"]);
         }
-        self.link(&self.ocaml);
-        let Some(o) = run(&self.dir, &args, 20) else { return Ok(false) };
+        let Some(o) = self.run_ocaml(src, &args) else { return Ok(false) };
         self.link(&self.rust);
         let Some(r) = run(&self.dir, &args, 120) else { return Err("Rust timed out".into()) };
         let what = if o.0 != r.0 {
@@ -178,13 +200,20 @@ impl Worker {
 fn kasim_messages_match_ocaml() {
     let Some(ocaml) = ocaml_bin() else { return };
     let root = common::repo_root();
-    let base = std::env::temp_dir().join(format!("kasim-msgfuzz-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("kasim-msgfuzz-{}", oracle_client::golden::run_id()));
     let _ = std::fs::remove_dir_all(&base);
     let rust_bin = base.join("rust-bin");
     std::fs::create_dir_all(&rust_bin).unwrap();
-    for e in std::fs::read_dir(&ocaml).unwrap().flatten() {
-        if e.file_name() != "KaSim" {
-            std::os::unix::fs::symlink(e.path(), rust_bin.join(e.file_name())).unwrap();
+    // the other tools: OCaml's (golden replay: ours)
+    let tools = if oracle_client::golden::replaying() {
+        PathBuf::from(env!("CARGO_BIN_EXE_KaSim")).parent().unwrap().to_path_buf()
+    } else {
+        ocaml.clone()
+    };
+    for e in std::fs::read_dir(&tools).unwrap().flatten() {
+        let f = e.file_name();
+        if f != "KaSim" && e.path().is_file() {
+            std::os::unix::fs::symlink(e.path(), rust_bin.join(f)).unwrap();
         }
     }
     std::fs::copy(env!("CARGO_BIN_EXE_KaSim"), rust_bin.join("KaSim")).unwrap();

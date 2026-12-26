@@ -272,7 +272,7 @@ fn printers_match_ocaml_on_fuzz() {
             .into_iter()
             .filter(|f| std::fs::metadata(f).map(|m| m.len() < 20_000).unwrap_or(false))
             .collect();
-        let tmp = std::env::temp_dir().join(format!("kappa-printfuzz-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("kappa-printfuzz-{}", oracle_client::golden::run_id()));
         std::fs::create_dir_all(&tmp).unwrap();
         let mut c = Checker::new();
         let mut g = gcommon::SplitMix(0x9E1);

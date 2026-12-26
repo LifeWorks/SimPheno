@@ -118,7 +118,7 @@ fn fuzz_test(syntax: u8) {
     let root = common::repo_root();
     std::env::set_current_dir(&root).unwrap();
     let files = common::corpus();
-    let tmp = std::env::temp_dir().join(format!("kappa-lexfuzz{syntax}-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("kappa-lexfuzz{syntax}-{}", oracle_client::golden::run_id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let mut o = Oracle::spawn_path(common::oracle_bin().0).unwrap_or_else(|e| panic!("{e}"));
     let mut g = common::SplitMix(0x1E8 + u64::from(syntax));

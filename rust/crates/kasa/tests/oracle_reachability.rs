@@ -24,15 +24,22 @@ fn reachability_vs_oracle_kasa_reachability() {
     // the patched oracle of $KNOWN_DIFFS_PATCHED_BIN when its KASA_PATCHES
     // lists a fix (docs/rust-rewrite/KNOWN_DIFFS.md, "Patched KaSa oracle")
     let default = repo.join("_build/default/dev/oracle/oracle_kasa_reachability.exe");
-    let chosen = std::process::Command::new(repo.join("dev/oracle/known_diffs/patched_bin.sh"))
-        .args(["--kasa", "oracle_kasa_reachability"])
-        .arg(&default)
-        .output()
-        .expect("patched_bin.sh");
-    assert!(chosen.status.success(), "patched_bin.sh --kasa failed");
-    let ocaml = PathBuf::from(String::from_utf8(chosen.stdout).unwrap().trim_end());
+    // golden mode (KAPPA_GOLDEN / KAPPA_GOLDEN_RECORD, dev/oracle/golden.py):
+    // kasa_compare.py records / replays the OCaml runs in this test's harness
+    let replay = std::env::var_os("KAPPA_GOLDEN").is_some_and(|v| !v.is_empty());
+    let ocaml = if replay {
+        PathBuf::from("/nonexistent-ocaml-golden-replay")
+    } else {
+        let chosen = std::process::Command::new(repo.join("dev/oracle/known_diffs/patched_bin.sh"))
+            .args(["--kasa", "oracle_kasa_reachability"])
+            .arg(&default)
+            .output()
+            .expect("patched_bin.sh");
+        assert!(chosen.status.success(), "patched_bin.sh --kasa failed");
+        PathBuf::from(String::from_utf8(chosen.stdout).unwrap().trim_end())
+    };
     eprintln!("OCaml oracle: {}", ocaml.display());
-    if !ocaml.exists() {
+    if !replay && !ocaml.exists() {
         eprintln!("skipped: {} is not built", ocaml.display());
         return;
     }
@@ -47,6 +54,7 @@ fn reachability_vs_oracle_kasa_reachability() {
         .env("OCAML_BIN", &ocaml)
         .env("SOURCES", std::env::var("KASA_REACH_SOURCES").unwrap_or_else(|_| "integration".into()))
         .env("EXTRA", std::env::var("KASA_REACH_EXTRA").unwrap_or_default())
+        .env("KASA_COMPARE_GOLDEN", "l2_oracle_reachability")
         .status()
         .expect("kasa_reachability_oracle.sh");
     assert!(status.success(), "differences: see {}", out.display());

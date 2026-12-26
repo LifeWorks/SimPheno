@@ -360,7 +360,7 @@ fn compile_fuzz_matches_ocaml() {
         std::env::set_current_dir(&root).unwrap();
         let files: Vec<String> =
             common::corpus().into_iter().filter(|f| std::fs::metadata(f).map(|m| m.len() < 20_000).unwrap_or(false)).collect();
-        let tmp = std::env::temp_dir().join(format!("kappa-compilefuzz-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("kappa-compilefuzz-{}", oracle_client::golden::run_id()));
         std::fs::create_dir_all(&tmp).unwrap();
         let mut c = Checker::new();
         let mut g = common::SplitMix(0xC0F1);
@@ -445,7 +445,7 @@ fn compile_matches_ocaml_on_eval_cases() {
     big_stack(|| {
         let root = common::repo_root();
         std::env::set_current_dir(&root).unwrap();
-        let tmp = std::env::temp_dir().join(format!("kappa-evalcases-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("kappa-evalcases-{}", oracle_client::golden::run_id()));
         std::fs::create_dir_all(&tmp).unwrap();
         let mut c = Checker::new();
         for (i, src) in EVAL_CASES.iter().enumerate() {

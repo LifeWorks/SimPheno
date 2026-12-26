@@ -10,7 +10,22 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+pub mod golden;
+
+/// A running oracle, or (golden replay, `KAPPA_GOLDEN`) its recorded
+/// answers ([`golden`]): the same requests get the same answers, and no
+/// OCaml process is started.
 pub struct Oracle {
+    live: Option<Live>,
+    /// golden record/replay: the store and the oracle's role (`dev/NAME`,
+    /// `patched/NAME`)
+    golden: Option<(&'static golden::Store, String)>,
+    /// replay: the recorded session answered "closed its output" (the
+    /// process died); later requests fail as writes to a dead process do
+    dead: bool,
+}
+
+struct Live {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
@@ -75,7 +90,7 @@ pub fn named_oracle_path(name: &str) -> PathBuf {
 /// dev/oracle/known_diffs/build_patched.sh) when it exists, `KNOWN_DIFFS` is
 /// not `0` and its `PATCHES` file lists the fix `ub`.
 pub fn patched_oracle_path(name: &str, ub: &str) -> Option<PathBuf> {
-    let d = PathBuf::from(std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")?);
+    let d = golden::patched_bin()?;
     let p = d.join(name);
     let ok = p.exists()
         && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0")
@@ -95,7 +110,7 @@ pub fn patched_or_named(name: &str, ub: &str) -> PathBuf {
 /// (the KaSa oracle tests then keep the unpatched oracles, as
 /// dev/oracle/known_diffs/patched_bin.sh does for the KaSa gates).
 pub fn patched_kasa_dir() -> Option<PathBuf> {
-    let d = PathBuf::from(std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")?);
+    let d = golden::patched_bin()?;
     let ok = !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0")
         && std::fs::read_to_string(d.join("KASA_PATCHES")).is_ok_and(|l| l.lines().any(|l| !l.trim().is_empty()));
     ok.then_some(d)
@@ -184,6 +199,10 @@ impl Oracle {
     }
 
     fn spawn_at(path: PathBuf) -> Result<Oracle, OracleError> {
+        let golden = golden::store().map(|st| (st, role_of(&path)));
+        if golden::replaying() {
+            return Ok(Oracle { live: None, golden, dead: false });
+        }
         if !path.exists() {
             return Err(OracleError::NotFound(path));
         }
@@ -199,11 +218,7 @@ impl Oracle {
             .stdout
             .take()
             .ok_or_else(|| OracleError::Protocol("no stdout".into()))?;
-        Ok(Oracle {
-            child,
-            stdin,
-            stdout: BufReader::new(stdout),
-        })
+        Ok(Oracle { live: Some(Live { child, stdin, stdout: BufReader::new(stdout) }), golden, dead: false })
     }
 
     /// Send one request, get the raw response line (without the newline),
@@ -211,16 +226,12 @@ impl Oracle {
     /// per byte, see `ocaml_compat::ostr`). No
     /// `"error"` check.
     pub fn call_raw(&mut self, req: &Value) -> Result<String, OracleError> {
-        writeln!(self.stdin, "{req}")?;
-        self.stdin.flush()?;
-        self.read_answer()
+        self.exchange(req)
     }
 
     /// Send one request, get one response. An `{"error": ...}` answer is an Err.
     pub fn call(&mut self, req: &Value) -> Result<Value, OracleError> {
-        writeln!(self.stdin, "{req}")?;
-        self.stdin.flush()?;
-        let line = self.read_answer()?;
+        let line = self.exchange(req)?;
         let v: Value = serde_json::from_str(&line)
             .map_err(|e| OracleError::Protocol(format!("bad json {e}: {line}")))?;
         if let Some(err) = v.get("error") {
@@ -228,9 +239,114 @@ impl Oracle {
         }
         Ok(v)
     }
+
+    /// One request and its answer line: live, live and recorded, or the
+    /// record. The record's key is the oracle's role, the request text and
+    /// the content hashes of the files the request names, all with the
+    /// golden, repository and temporary directories normalized; its value
+    /// is the answer line (normalized), or `{"closed": true}` when the
+    /// oracle closed its output (died) instead of answering.
+    fn exchange(&mut self, req: &Value) -> Result<String, OracleError> {
+        let Some((st, role)) = self.golden.clone() else { return self.live_exchange(req) };
+        if self.dead {
+            return Err(OracleError::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe)));
+        }
+        let k = st.request_key(&role, req, &[]);
+        let closed = || serde_json::json!({"closed": true});
+        match st.mode {
+            golden::Mode::Replay => {
+                let v = st.call(&k, || Value::Null);
+                if let Some(line) = v.as_str() {
+                    return Ok(st.denorm(line));
+                }
+                if let Some(line) = v.get("answer").and_then(Value::as_str) {
+                    // the files the oracle wrote (e.g. a compiled model the test reads)
+                    if let Some(w) = v.get("wrote").and_then(Value::as_object) {
+                        for (path, bytes) in w {
+                            let p = std::path::PathBuf::from(st.denorm(path));
+                            if let Some(d) = p.parent() {
+                                let _ = std::fs::create_dir_all(d);
+                            }
+                            std::fs::write(&p, golden::unb(bytes))?;
+                        }
+                    }
+                    return Ok(st.denorm(line));
+                }
+                self.dead = true;
+                Err(OracleError::Protocol("oracle closed its output".into()))
+            }
+            _ => {
+                let mut before = st.named_files(req);
+                before.extend(st.dir_files(req));
+                let before_m: Vec<_> = before.iter().map(|(p, _, _)| (p.clone(), mtime(p))).collect();
+                match self.live_exchange(req) {
+                    Ok(line) => {
+                        // files the request names, or that are in a directory
+                        // it names as `dir`, that the oracle created or wrote
+                        // (also with the same content: a file a stale run left
+                        // must not stand for one the oracle writes)
+                        let mut wrote = serde_json::Map::new();
+                        let mut after = st.named_files(req);
+                        after.extend(st.dir_files(req));
+                        for (path, norm, h) in after {
+                            let same = before.iter().any(|(p, _, h0)| *p == path && *h0 == h)
+                                && before_m.iter().any(|(p, m)| *p == path && *m == mtime(&path));
+                            if !same {
+                                if let Ok(bytes) = std::fs::read(&path) {
+                                    wrote.insert(norm, golden::b(&bytes));
+                                }
+                            }
+                        }
+                        let answer = Value::String(st.norm(&line));
+                        let v = if wrote.is_empty() {
+                            answer
+                        } else {
+                            serde_json::json!({"answer": answer, "wrote": Value::Object(wrote)})
+                        };
+                        st.put(&k, &v, None);
+                        Ok(line)
+                    }
+                    Err(OracleError::Protocol(m)) if m == "oracle closed its output" => {
+                        st.put(&k, &closed(), None);
+                        Err(OracleError::Protocol(m))
+                    }
+                    // a write to a dead process: not recorded (replay answers
+                    // it from `dead`)
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+
+    fn live_exchange(&mut self, req: &Value) -> Result<String, OracleError> {
+        let live = self.live.as_mut().ok_or_else(|| OracleError::Protocol("no oracle process".into()))?;
+        writeln!(live.stdin, "{req}")?;
+        live.stdin.flush()?;
+        live.read_answer()
+    }
 }
 
-impl Oracle {
+/// a file's modification time (seconds, nanoseconds), if it exists
+fn mtime(path: &str) -> Option<(i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.mtime(), m.mtime_nsec()))
+}
+
+/// The role of an oracle executable in golden records: `patched/REL` for
+/// one of the patched oracle directory ([`golden::patched_bin`]),
+/// `dev/NAME` otherwise (the dune build of `dev/oracle`, `KAPPA_ORACLE`,
+/// `KAPPA_ORACLE_DIR`).
+pub fn role_of(path: &std::path::Path) -> String {
+    if let Some(d) = golden::patched_bin() {
+        if let Ok(rel) = path.strip_prefix(&d) {
+            return format!("patched/{}", rel.to_string_lossy());
+        }
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    format!("dev/{}", name.trim_end_matches(".exe"))
+}
+
+impl Live {
     /// One answer line. OCaml strings are bytes and the oracle's JSON writer
     /// echoes them raw, so the line need not be UTF-8: it is decoded as an
     /// OCaml string, one char per byte (`ocaml_compat::ostr`), the
@@ -248,7 +364,7 @@ impl Oracle {
     }
 }
 
-impl Drop for Oracle {
+impl Drop for Live {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();

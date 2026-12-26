@@ -88,15 +88,22 @@ fn traces() -> Vec<PathBuf> {
     for (name, m, l) in [("abc", "abc/abc.ka", 300), ("side1", "side-effects1/side-effects.ka", 200), ("create", "create/create.ka", 200)] {
         let model = repo().join("tests/integration/cflows").join(m);
         let d = out_dir(&format!("traces/{name}"));
-        let st = std::process::Command::new(&kasim)
-            .arg(&model)
-            .args(["-mode", "batch", "-seed", "3", "-l", &l.to_string(), "-u", "event", "-trace", "t.json", "-d"])
-            .arg(&d)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if st.is_ok() && d.join("t.json").exists() {
+        // golden mode (oracle_client::golden): the OCaml trace is recorded
+        let key = serde_json::json!({"run": "KaSim", "trace": name, "model": oracle_client::golden::file_key(&model), "seed": 3, "l": l});
+        let ok = oracle_client::golden::ocaml_file(&key, &d.join("t.json"), || {
+            let _ = std::process::Command::new(&kasim)
+                .arg(&model)
+                .args(["-mode", "batch", "-seed", "3", "-l", &l.to_string(), "-u", "event", "-trace", "t.json", "-d"])
+                .arg(&d)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
+        if ok {
             v.push(d.join("t.json"));
+        } else {
+            // as live: a model OCaml makes no trace of is left out (golden: the absence is recorded)
+            eprintln!("no OCaml trace for {name} (OCaml KaSim {})", kasim.display());
         }
     }
     v

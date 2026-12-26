@@ -20,7 +20,6 @@ use kappa_grammar::pipeline::{compile, Options};
 use kappa_terms::model::Model;
 use oracle_client::{fbits, skip_requested, Oracle};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 fn rand_nbr(g: &mut SplitMix) -> Value {
     match g.below(4) {
@@ -216,8 +215,7 @@ fn matching_instances_expr_match_ocaml_on_corpus() {
     // whose counter signature is inferred (no %agent line) are skipped: the
     // unpatched OCaml crashes on some that Rust compiles (KaSim's own
     // snapshots of counter models)
-    let ub11 = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
-        .map(PathBuf::from)
+    let ub11 = oracle_client::golden::patched_bin()
         .filter(|d| {
             d.join("kappa_oracle").exists()
                 && std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-11"))

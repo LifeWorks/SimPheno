@@ -220,7 +220,7 @@ fn lkappa_compiler_fuzz_matches_ocaml() {
         let root = common::repo_root();
         std::env::set_current_dir(&root).unwrap();
         let files = common::corpus();
-        let tmp = std::env::temp_dir().join(format!("kappa-lkcfuzz-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("kappa-lkcfuzz-{}", oracle_client::golden::run_id()));
         std::fs::create_dir_all(&tmp).unwrap();
         let mut c = Checker::new();
         let mut g = common::SplitMix(0x1CA9);

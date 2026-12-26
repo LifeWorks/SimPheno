@@ -450,19 +450,20 @@ them), and regenerating them now would break it. They are replaced when
 the golden files are frozen (PLAN.md, Phase 11), from the final patched
 oracle or the Rust tools.
 
-## 6. Golden files (Phase 11a)
+## 6. Golden files (Phase 11)
 
 The golden files are the recorded outputs of the OCaml oracle. With them,
 a comparison harness reads the OCaml side instead of running it, so the
 gates can run on a machine without the opam switch and without any OCaml
 binary (PLAN.md §12, Phase 11). Status: step 11a, the CLI-level
-harnesses (11a, 77dc6bcfe); step 11b (the Layer-2 `oracle_*` tests) is
-not done yet.
+harnesses (11a, 77dc6bcfe); step 11b, the Rust tests (the Layer-2
+`oracle_*` tests and every other test that runs OCaml) (11b, uncommitted).
 
 ### The switch
 
-One set of environment variables drives every harness (and is meant for
-the Rust tests of 11b too). `dev/oracle/golden.py` implements it.
+One set of environment variables drives every harness and the Rust tests.
+`dev/oracle/golden.py` implements it for the harnesses, the Rust module
+`oracle_client::golden` (crate `oracle-client`) for the Rust tests.
 
 | Variable | Meaning |
 |---|---|
@@ -638,27 +639,189 @@ A golden set belongs to one oracle state. Re-record it (a new `<id>`)
 whenever the patched oracle changes (a new upstream fix) or a harness
 changes its inputs, while OCaml still exists.
 
-### Design note for 11b (the Layer-2 `oracle_*` tests)
+### Step 11b: the Rust tests (11b, uncommitted)
 
-The `oracle_*` Rust tests talk to OCaml stage oracles
-(`dev/oracle/*.exe`, the patched ones of `KNOWN_DIFFS_PATCHED_BIN`)
-through `oracle-client` with request/response pairs. 11b should reuse the
-same switch and layout:
+Every Rust test that runs OCaml has a golden mode: the Layer-2 `oracle_*`
+tests (through `oracle-client`), and the tests that run OCaml binaries
+themselves (`kasim`: `fuzz_regressions`, `lockstep_tier_a`,
+`messages_fuzz`, `non_utf8`, `integration_tier_a`; `kasa`:
+`oracle_reachability`; `kastor`: `compare_ocaml`). With
+`KAPPA_GOLDEN=SET`, `cargo test --workspace` runs without any OCaml
+binary, opam switch or `_build`.
 
-- the same variables (`KAPPA_GOLDEN`, `KAPPA_GOLDEN_RECORD`,
-  `KAPPA_GOLDEN_FLAVOUR`), one archive per oracle executable
-  (`<flavour>/oracle_<name>.tar.xz`), the same manifest;
-- the interception point is `oracle-client`'s process wrapper: record
-  mode tees each request and its response; replay mode answers from the
-  records without starting the executable. The key is the request bytes
-  plus the oracle's name and arguments, the same canonical JSON and
-  sha256 as `golden.py` (bytes as base64), so the Python tooling can pack,
-  verify and inspect the records;
-- extraction can call `python3 -I dev/oracle/golden.py dir HARNESS` once
-  per test binary (as `compare_ocaml.rs` does), or a small Rust reader of
-  `tar.xz` if Python must go too;
-- the tests that generate their inputs with OCaml (corpus traces, models
-  written by KaSim) need those inputs frozen in `files/`, as
-  `compare_ocaml.rs` freezes its traces;
-- the tests that compare with the unpatched oracle and map the patched
-  differences back need the unpatched flavour recorded too.
+**The interception.** `oracle_client::Oracle` is a live process or, in
+replay mode, its recorded answers (no process is started; the oracle's
+path need not exist). In record mode it tees each request and answer.
+The record's key is `{"oracle": ROLE, "req": REQUEST, "files": {PATH:
+SHA256}}`: `ROLE` is `patched/NAME` for an executable of the patched
+oracle directory, `dev/NAME` otherwise (the dune build, `KAPPA_ORACLE`,
+`KAPPA_ORACLE_DIR`), so a test that compares with the unpatched oracle
+while the patched one is set (a fix its `PATCHES` lacks) records under
+`dev/`; `REQUEST` is the request line; `files` holds the content hash of
+every file a string of the request names (a model, a trace), so an input
+file that changed has no record. The value is the answer line, or
+`{"answer": LINE, "wrote": {PATH: BYTES}}` when the oracle created or
+changed files the request names or files under a directory it names as
+`dir` (the oracles' output directories; KaSa's `profiling.html`, which
+holds timings, is left out), which replay writes back, or `{"closed":
+true}` when the oracle died instead of answering (replay then fails the
+session's later requests as writes to a dead process do). The
+repository, the temporary directory and the harness directory are written
+`@REPO@`, `@TMP@`, `@GOLDEN@` in keys and values. The tests that run
+OCaml binaries call `oracle_client::golden::call(KEY, LIVE)` (or
+`ocaml_file` for a run whose result is one file, e.g. a trace of the
+OCaml KaSim) with keys of their own: the role, the arguments, the input
+files' bytes or hashes, the limits; their values are the exit status,
+stdout, stderr and the files written, with the work directory written
+`@WORK@`.
+
+**One harness per test binary**, `l2_<test binary name>` (e.g.
+`l2_oracle_kastor`, from the executable name without cargo's hash;
+`KAPPA_GOLDEN_HARNESS` overrides it), one archive per flavour
+(`<flavour>/l2_<name>.tar.xz`) in the same set and manifest as the 11a
+harnesses. The design note proposed one archive per oracle executable;
+per test binary keeps each test's records and frozen inputs together and
+lets a test be re-recorded alone. `kasa`'s `oracle_reachability` runs
+`kasa_compare.py`, which records with golden.py into the same harness
+(`KASA_COMPARE_GOLDEN=l2_oracle_reachability`); `integration_tier_a` and
+`compare_ocaml` replay the 11a harnesses `integration` and `kastor_cli`.
+
+**Records in shards.** The Rust tests make far more records than the CLI
+harnesses (one per oracle request: up to hundreds of thousands per
+binary), so record mode appends them, one JSON line each (`{"k": SHA,
+"key", "value"}`), to `recs-stage/<pid>.jsonl`, and `golden.py pack`
+sorts them into 256 shards `recs/<hh>.jsonl` (one line per key, merged
+over processes; the key of every line is recomputed in Python and must
+equal the Rust one; two different values for one key stop the pack: a
+nondeterministic or stateful answer). Replay (Rust and golden.py's
+`Store.get`) reads `rec/<hh>/<sha>.json` files and the shards. A
+replayed input without a record panics in the test that asked for it
+(`golden l2_...: no record SHA for KEY`): it fails, it is never skipped.
+
+**Generated inputs.** Inputs made by OCaml are recorded as values: the
+traces the OCaml KaSim writes for `oracle_cflow`, `oracle_causal`,
+`oracle_kastor` and `oracle_trace` (and their absence when KaSim makes
+none, as live), the outputs of the OCaml KaSim/KaSa runs. The traces
+`oracle_blackboard` and `oracle_heuristics` read from outside the
+repository (`runs/7/blackboard/traces`) are frozen in `files/traces/`.
+The seeded Rust fuzzers (`SplitMix`, `Rng`) regenerate their cases; every
+case is part of its record's key (the request text, the source of a
+mutant), so a replay checks that it sends exactly the recorded inputs.
+Scratch paths a test sends to the oracle use `golden::run_id()` (the pid
+live, `golden` in record and replay), and `KAPPA_KASA_SHARD` keeps a
+model set's index in the full list, so a sharded recording serves the
+full run. `INFRA_ORACLE_DIR` now defaults to `$CARGO_TARGET_TMPDIR/infra`
+(was a path of this cluster).
+
+**The patched oracle in replay.** `oracle_client::golden::patched_bin()`
+replaces every read of `KNOWN_DIFFS_PATCHED_BIN` in the tests: live and
+record it is that variable; replay (patched flavour) it is a directory of
+stub executables made from the recorded metadata (`patched/meta.tar.xz`:
+`PATCHES`, `KASA_PATCHES`, the names), so a test chooses the same oracle
+and the same skips as when it was recorded.
+
+**Reading the archives in Rust.** Decision: Rust reads the `tar.xz`
+archives itself (`oracle_client::golden::extracted`: `lzma-rs` for xz, a
+small streaming tar reader for ustar/PAX, its own sha256 for the manifest
+check, `File::lock` for the cache), in the same cache layout as
+golden.py. It costs one dependency (`lzma-rs`, pure Rust, with `crc` and
+`byteorder`), and no Rust test needs Python to replay: `compare_ocaml.rs`
+no longer calls `golden.py dir`. Python is still needed by the tests that
+run Python harnesses (`integration_tier_a`: `integration_compare.sh`;
+`oracle_reachability`: `kasa_compare.py`; `oracle_frontend`,
+`oracle_influence`: `kasa_models.py`; `kade`'s and `kasa`'s `ub140`:
+`kafuzz` model generator), and by `golden.py pack` when recording.
+
+**The set.** Decision: the Layer-2 archives are added to `b6-v1` (same
+oracle state: patched-b6 and the unpatched switch build; the manifest is
+updated, the 11a archives are unchanged), not a new set id. The manifest's
+top-level `provenance` (empty in 11a) now holds, per flavour, the oracle
+state every archive of the flavour agrees on and the commits each was
+recorded at (`golden.py` `top_provenance`, written by every `pack`).
+
+Recording (`runs/11/p11b/rec.sh A|B|ONE FLAVOUR`: the test binaries run
+live with `KAPPA_GOLDEN_RECORD`; `B` is `oracle_influence` in three
+shards at once), then `runs/11/p11b/pack.sh WHAT...`. Replay
+(`runs/11/p11b/greplay.sh A|B`) under `runs/11/p11a/hide.sh SET`, with a
+fresh `rust/target/tmp` (so no scratch file of a live run can stand in
+for a recorded one).
+
+Two pitfalls found while recording, both fixed: the request of
+`oracle_influence` depended on the model sets run before it in the same
+thread (the node count of `protein2x5.ka` is 22 in a fresh thread, 23
+after any other set; the test now counts in a thread of its own, so the
+three shards of a recording serve the full run; the Rust frontend leaks
+some thread-local state from one model to the next, which no single-model
+CLI run can see), and a file an earlier run left with the same content
+hid a file the oracle writes (`oracle_trace` `models_roundtrip`, recorded
+right after another flavour): a named file now counts as written when its
+modification time changed too.
+
+**Results** (2026-12-26, tree c61f876ea plus the 11b changes; PBS jobs:
+live gate build 374509, testsA 374525, testsB 374499, rest1 374474, rest2
+374475; recording 374397, 374463, 374498 patched, 374511, 374470, 374506
+unpatched; replay under `hide.sh` 374523, 374514 patched, 374515, 374520
+unpatched; the 11a replay rerun with the 11b code 374500, 374505, 374501:
+the same counts as 11a).
+
+| | live | golden replay (OCaml hidden) |
+|---|---|---|
+| patched: the 118 test binaries but `oracle_influence` | 320 passed, 0 failed | 320 passed, 0 failed; `fuzz_regressions` x20 under load 20/20 |
+| patched: `oracle_influence` (one process) | 1 passed (50 min) | 1 passed (12 min) |
+| unpatched (`KAPPA_GOLDEN_FLAVOUR=unpatched`): the 118 | 280 passed, 40 failed (19 binaries) | 280 passed, 40 failed, the same per binary and per test |
+| unpatched: `oracle_influence` | 3 shards: 1890 runs, 1 set skipped, 1024 failures | full run: 1890 runs, 1 set skipped, 1024 failures |
+
+(320 = the 316 of the 11a gate + the 4 unit tests of
+`oracle_client::golden`.) Per test binary that runs OCaml, passed/failed,
+live = replay in both flavours:
+
+| binaries | patched | unpatched |
+|---|---|---|
+| `oracle_ast_json`, `oracle_compiled_json`, `oracle_edges`, `oracle_hashtbl`, `oracle_heuristics`, `oracle_matching`, `oracle_printf`, `oracle_random`, `oracle_random_tree`, `oracle_set`, `oracle_signature`, `oracle_symmetries`, `lockstep_tier_a`, `non_utf8` | 1/0 each | 1/0 each |
+| `oracle_counter_sets`, `oracle_engine`, `oracle_format`, `oracle_graph`, `oracle_loggers`, `oracle_map`, `oracle_nbr`, `oracle_stdio` | 2/0 each | 2/0 each |
+| `oracle_collections`, `oracle_lkappa_compiler`, `oracle_parse` / `oracle_lexer` / `oracle_params` | 3/0 / 4/0 / 6/0 | the same |
+| `fuzz_regressions`, `messages_fuzz`, `oracle_blackboard`, `oracle_frontend`, `oracle_kastor`, `oracle_reachability`, `oracle_setmap`, `integration_tier_a` | 1/0 each | 0/1 each |
+| `oracle_causal` / `oracle_cflow` / `oracle_mvbdu` / `oracle_numerical` | 2/0 / 4/0 / 3/0 / 2/0 | 1/1 / 2/2 / 2/1 / 1/1 |
+| `oracle_compile` / `oracle_pattern` / `oracle_printers` / `compare_ocaml` | 5/0 / 2/0 / 2/0 / 5/0 | 0/5 / 0/2 / 0/2 / 0/5 |
+| `oracle_misc` / `oracle_storage` / `oracle_trace` | 7/0 / 7/0 / 4/0 | 3/4 / 1/6 / 1/3 |
+
+The set: 90 Layer-2 archives (45 per flavour) added to `b6-v1`, 324 MiB
+compressed (23.5 GB uncompressed, 133 351 records; the largest:
+`l2_oracle_influence` 47 MiB per flavour, `l2_oracle_collections` 29
+MiB); `b6-v1` is now 121 archives, 679 MiB. The live `oracle_influence`
+takes 50 min of the 58 min a PBS job may use; record it in shards
+(`rec.sh B`).
+
+**What still needs OCaml, opam or Python without the switch** (input
+for Phase 12; checked on the tree of 11b):
+
+- `cargo build` needs no OCaml tool: the three `build.rs` (`kasim`,
+  `kappa-params`, `kastor`) only run `git describe` (version string; no
+  git, no failure). `kasim` embeds `gui/js_lib/viz/common.js` and
+  `gui/js_lib/flux.js` from the repository (`include_bytes!`, plain
+  files, no OCaml).
+- The parser tables are generated, checked-in Rust:
+  `kappa-grammar/src/tables3.rs`, `tables4.rs` (`dev/rust-gen/gen_tables.py`
+  from the ocamlyacc output `kappaParser.ml` / `kparser4.ml` and their
+  `ocamlyacc -v` listings) and `tokens3.rs`, `tokens4.rs`
+  (`dev/rust-gen/gen_tokens.py` from `core/grammar/*.mly`). Building
+  needs nothing; changing the grammar needs `ocamlyacc` (or a Rust LALR
+  generator reproducing its tables: Phase 12).
+- `cargo test --workspace`: with `KAPPA_GOLDEN=SET` no OCaml, opam or
+  `_build`. Without it (live mode) the Layer-2 tests need the dune build
+  (`dev/oracle/*.exe`, `_build/install/default/bin/KaSim`) and
+  `KNOWN_DIFFS_PATCHED_BIN` (patched-b6). Python 3 (standard library
+  only) is still needed in both modes by `integration_tier_a`
+  (`dev/oracle/integration_compare.sh`), `oracle_reachability`
+  (`kasa_compare.py`), `oracle_frontend` and `oracle_influence`
+  (`kasa_models.py`, the model list) and `kade`/`kasa` `ub140`
+  (`dev/oracle/dv4_ladder.py`, a model generator), and by every 11a
+  harness (`dev/oracle/*.py`, `golden.py`).
+- Data read from the repository outside `rust/` (plain files): the
+  models under `tests/` and `examples/`, `dev/oracle/` inputs (e.g.
+  `kasa_cli_models/`), `core/KaSa_rep/sanity_test/sanity_test.expected`
+  (`kappa-kasa` `sanity_test`). The OCaml sources themselves are not read
+  (some Rust error messages quote OCaml file names as strings).
+- Live-mode inputs outside the repository are frozen only in the golden
+  set: the traces of `runs/7/blackboard/traces` (`oracle_blackboard`,
+  `oracle_heuristics`).

@@ -72,17 +72,53 @@ fn spawn(name: &str) -> Option<Oracle> {
 }
 
 fn traces() -> Vec<String> {
-    let list = std::env::var("KAPPA_HEUR_TRACES")
-        .unwrap_or_else(|_| "/data/fengs/kappa-hpc/runs/7/blackboard/traces/list.txt".to_string());
     let limit = env_num("KAPPA_HEUR_LIMIT", 4);
     let skip = env_num("KAPPA_HEUR_SKIP", 0);
-    match std::fs::read_to_string(&list) {
-        Ok(s) => s.lines().filter(|l| !l.is_empty()).skip(skip).take(limit).map(String::from).collect(),
-        Err(_) => {
-            eprintln!("no trace list {list}");
-            Vec::new()
-        }
+    // golden replay (oracle_client::golden): the traces frozen at recording
+    if let Some(v) = frozen_traces(skip, limit) {
+        return v;
     }
+    let list = std::env::var("KAPPA_HEUR_TRACES")
+        .unwrap_or_else(|_| "/data/fengs/kappa-hpc/runs/7/blackboard/traces/list.txt".to_string());
+    let v: Vec<String> = match std::fs::read_to_string(&list) {
+        Ok(s) => s.lines().filter(|l| !l.is_empty()).skip(skip).take(limit).map(String::from).collect(),
+        Err(_) => panic!("no trace list {list}"),
+    };
+    freeze_traces(skip, v)
+}
+
+/// Golden record mode: copy the traces (made by the OCaml KaSim, outside
+/// the repository) to `files/traces/<index>/t.json` and use the copies;
+/// live: the traces as they are
+fn freeze_traces(skip: usize, v: Vec<String>) -> Vec<String> {
+    let Some(dir) = oracle_client::golden::files("traces") else { return v };
+    v.iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let d = dir.join((skip + i).to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::copy(t, d.join("t.json")).unwrap();
+            d.join("t.json").to_string_lossy().to_string()
+        })
+        .collect()
+}
+
+/// Golden replay: the frozen traces `skip..skip+limit` (all must exist)
+fn frozen_traces(skip: usize, limit: usize) -> Option<Vec<String>> {
+    if !oracle_client::golden::replaying() {
+        return None;
+    }
+    let dir = oracle_client::golden::files("traces")?;
+    let n = std::fs::read_dir(&dir).map(|r| r.count()).unwrap_or(0);
+    let v: Vec<String> = (skip..(skip + limit).min(n))
+        .map(|i| {
+            let t = dir.join(i.to_string()).join("t.json");
+            assert!(t.exists(), "golden: no frozen trace {}", t.display());
+            t.to_string_lossy().to_string()
+        })
+        .collect();
+    assert!(!v.is_empty(), "golden: no frozen traces in {}", dir.display());
+    Some(v)
 }
 
 fn out_dir(sub: &str) -> String {

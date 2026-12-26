@@ -351,16 +351,30 @@ fn ocaml_trace(ka: &Path, seed: u32, events: usize, dir: &Path) -> Option<PathBu
     let d = dir.join(&tag);
     std::fs::create_dir_all(&d).ok()?;
     let t = d.join("trace.json");
+    // golden mode (oracle_client::golden): the OCaml trace (or its absence)
+    // is recorded
+    if oracle_client::golden::store().is_some() {
+        let key = json!({"run": "KaSim", "trace": tag, "model": oracle_client::golden::file_key(ka), "events": events, "seed": seed, "syntax": syntax_of(ka)});
+        let ok = oracle_client::golden::ocaml_file(&key, &t, || {
+            let _ = std::fs::remove_file(&t);
+            let _ = ocaml_trace_live(&kasim, ka, seed, events, &d);
+        });
+        return ok.then_some(t);
+    }
     if t.exists() {
         return Some(t);
     }
+    ocaml_trace_live(&kasim, ka, seed, events, &d)
+}
+
+fn ocaml_trace_live(kasim: &Path, ka: &Path, seed: u32, events: usize, d: &Path) -> Option<PathBuf> {
     let ok = run_with_timeout(
-        std::process::Command::new(&kasim)
+        std::process::Command::new(kasim)
             .arg("-i")
             .arg(ka)
             .args(["-mode", "batch", "-u", "event", "-l", &events.to_string(), "-seed", &seed.to_string()])
             .args(["-syntax", syntax_of(ka), "-d"])
-            .arg(&d)
+            .arg(d)
             .args(["-trace", "trace.json"])
             .current_dir(ka.parent().unwrap()),
         Duration::from_secs(60),

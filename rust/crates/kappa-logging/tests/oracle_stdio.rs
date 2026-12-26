@@ -117,9 +117,9 @@ fn stdio_vs_oracle() {
         return;
     }
     let exe = oracle_client::named_oracle_path("oracle_infra");
-    assert!(exe.exists(), "oracle missing: {}", exe.display());
-    let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| "/data/fengs/kappa-hpc/runs/7/infra/tmp".into());
-    let dir = format!("{base}/stdio_{}", std::process::id());
+    assert!(oracle_client::golden::replaying() || exe.exists(), "oracle missing: {}", exe.display());
+    let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| concat!(env!("CARGO_TARGET_TMPDIR"), "/infra").into());
+    let dir = format!("{base}/stdio_{}", oracle_client::golden::run_id());
     std::fs::create_dir_all(&dir).unwrap();
     let rounds = std::env::var("INFRA_STDIO_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(10usize);
     let me = std::env::current_exe().unwrap();
@@ -128,9 +128,15 @@ fn stdio_vs_oracle() {
         let script = gen_script(&mut r, 40);
         let sp = format!("{dir}/script.json");
         std::fs::write(&sp, serde_json::to_vec(&script).unwrap()).unwrap();
-        let mut c = Command::new(&exe);
-        c.arg("stdio").arg(&sp);
-        let (oc, ob) = run_with_shared_output(c, &format!("{dir}/o.out"));
+        // golden mode: the OCaml run (exit code, output) recorded / replayed by script
+        let key = serde_json::json!({"run": "dev/oracle_infra stdio", "script": oracle_client::golden::b(&std::fs::read(&sp).unwrap())});
+        let ov = oracle_client::golden::call(&key, || {
+            let mut c = Command::new(&exe);
+            c.arg("stdio").arg(&sp);
+            let (oc, ob) = run_with_shared_output(c, &format!("{dir}/o.out"));
+            serde_json::json!([oc, oracle_client::golden::b(&ob)])
+        });
+        let (oc, ob) = (ov[0].as_i64().unwrap() as i32, oracle_client::golden::unb(&ov[1]));
         let mut c = Command::new(&me);
         c.args(["--exact", "stdio_child", "--nocapture", "--test-threads=1", "-q"]).env("INFRA_STDIO_SCRIPT", &sp);
         let (rc, rb) = run_with_shared_output(c, &format!("{dir}/r.out"));

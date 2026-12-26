@@ -6,7 +6,8 @@ golden files, the OCaml side is read from a recorded set instead of being
 run, so the harnesses work without OCaml (docs/rust-rewrite/TESTING.md,
 "Golden files").
 
-Environment (one switch for every harness, and for the Rust tests of 11b):
+Environment (one switch for every harness, and for the Rust tests: the
+Rust module oracle_client::golden reads the same variables and sets):
 
     KAPPA_GOLDEN=DIR         replay mode: read the OCaml outputs from the
                              golden set DIR (DIR/<flavour>/<harness>.tar.xz,
@@ -35,6 +36,11 @@ Two kinds of content, both under <flavour>/<harness>/:
   files     anything else a harness keeps as a tree: files/... (the OCaml
             output directories of integration_compare.sh, frozen generated
             corpora, lockstep traces).
+  shards    the same records, many per file: recs/<hh>.jsonl, one JSON line
+            {"k": SHA, "key", "value"[, "name"]} per record, sorted by SHA.
+            The Rust tests (harnesses l2_<test binary>, 11b) append their
+            records to recs-stage/<pid>.jsonl; `pack` merges them into the
+            shards (checking each SHA and that no key has two values).
 
 Python use:
 
@@ -61,7 +67,7 @@ Shell use:
                                    (WHAT: HARNESS, FLAVOUR/HARNESS or FLAVOUR/*;
                                    default everything)
     golden.py verify [SET]         check every archive against the manifest
-    golden.py get HARNESS SHA      print a record (debugging)
+    golden.py get HARNESS SHA      print a record (debugging; rec/ or recs/ shards)
 """
 import base64
 import fcntl
@@ -279,10 +285,29 @@ class Store(object):
     def has(self, keyobj):
         return os.path.isfile(self._path(key(keyobj)))
 
+    def _shard(self, hh):
+        """the records of recs/<hh>.jsonl (the sharded form the Rust tests
+        record, 11b): {sha: line}"""
+        if not hasattr(self, "_shards"):
+            self._shards = {}
+        if hh not in self._shards:
+            idx = {}
+            p = os.path.join(self.root, "recs", hh + ".jsonl")
+            if os.path.isfile(p):
+                with open(p) as fh:
+                    for line in fh:
+                        if line.startswith('{"k":"'):
+                            idx[line[6:70]] = line
+            self._shards[hh] = idx
+        return self._shards[hh]
+
     def get(self, keyobj):
         k = key(keyobj)
         p = self._path(k)
         if not os.path.isfile(p):
+            line = self._shard(k[:2]).get(k)
+            if line is not None:
+                return dec(json.loads(line)["value"])
             self.missing += 1
             raise Missing("golden %s: no record %s for %s" % (self.harness, k, canon(keyobj)[:300]))
         with open(p) as fh:
@@ -465,8 +490,75 @@ def _tar_filter(ti):
     return ti
 
 
+def shard_stage(src):
+    """recs-stage/*.jsonl (the records the Rust tests append, one line
+    each: {"k": SHA, "key", "value"[, "name"]}) -> recs/<hh>.jsonl, sorted
+    by key, one line per key (merged with an existing recs/). Two different
+    values for one key are a conflict: GoldenError. Returns the number of
+    records."""
+    st = os.path.join(src, "recs-stage")
+    if not os.path.isdir(st):
+        return None
+    out = os.path.join(src, "recs")
+    os.makedirs(out, exist_ok=True)
+    # pass 1: distribute the lines by key prefix (bounded memory)
+    tmpd = os.path.join(src, "recs-tmp")
+    os.makedirs(tmpd, exist_ok=True)
+    parts = {}
+    try:
+        srcs = [os.path.join(st, f) for f in sorted(os.listdir(st))]
+        srcs += [os.path.join(out, f) for f in sorted(os.listdir(out))]
+        for f in srcs:
+            with open(f) as fh:
+                for line in fh:
+                    if not line.startswith('{"k":"'):
+                        if line.strip():
+                            raise GoldenError("%s: not a record line: %r" % (f, line[:80]))
+                        continue
+                    hh = line[6:8]
+                    if hh not in parts:
+                        parts[hh] = open(os.path.join(tmpd, hh), "w")
+                    parts[hh].write(line if line.endswith("\n") else line + "\n")
+        for fh in parts.values():
+            fh.close()
+        # pass 2: per prefix, one line per key, sorted
+        n = 0
+        conflicts = []
+        for hh in sorted(parts):
+            recs = {}
+            with open(os.path.join(tmpd, hh)) as fh:
+                for line in fh:
+                    k = line[6:70]
+                    if k not in recs:
+                        # the Rust key (oracle_client::golden::key) must be
+                        # golden.py's key of the same input
+                        kk = key(dec(json.loads(line)["key"]))
+                        if kk != k:
+                            raise GoldenError("%s: record named %s but its key hashes to %s" % (src, k, kk))
+                    if k in recs and recs[k] != line:
+                        a, b = json.loads(recs[k]), json.loads(line)
+                        if a["value"] != b["value"]:
+                            conflicts.append("%s %s" % (k, canon(dec(a["key"]))[:200]))
+                        continue
+                    recs[k] = line
+            with open(os.path.join(out, hh + ".jsonl"), "w") as fh:
+                for k in sorted(recs):
+                    fh.write(recs[k])
+            n += len(recs)
+        if conflicts:
+            raise GoldenError("%s: %d keys recorded with different values: %s"
+                              % (src, len(conflicts), "; ".join(conflicts[:5])))
+        return n
+    finally:
+        for fh in parts.values():
+            fh.close()
+        subprocess.run(["rm", "-rf", tmpd])
+
+
 def pack_one(src, arc, name):
-    """deterministic tar.xz of src (members under name/)"""
+    """deterministic tar.xz of src (members under name/; recs-stage/ is
+    sharded into recs/ first and not archived)"""
+    shard_stage(src)
     tmp = arc + ".part"
     nfiles = 0
     nrec = 0
@@ -486,6 +578,8 @@ def pack_one(src, arc, name):
             with tarfile.open(fileobj=xz, mode="w|", format=tarfile.PAX_FORMAT) as t:
                 entries = []
                 for dp, dn, fn in os.walk(src):
+                    if dp == src:
+                        dn[:] = [x for x in dn if x not in ("recs-stage", "recs-tmp")]
                     dn.sort()
                     for x in dn:
                         entries.append(os.path.join(dp, x))
@@ -500,6 +594,9 @@ def pack_one(src, arc, name):
                         raw += ti.size
                         if rel.startswith("rec" + os.sep):
                             nrec += 1
+                        elif rel.startswith("recs" + os.sep) and rel.endswith(".jsonl"):
+                            with open(q, "rb") as fh:
+                                nrec += sum(1 for _ in fh)
                         with open(q, "rb") as fh:
                             t.addfile(ti, fh)
                     else:
@@ -537,6 +634,9 @@ def pack(stage, setdir, sid, only=None):
             rel = "%s/%s.tar.xz" % (fl, h)
             ent = pack_one(src, os.path.join(setdir, rel), h)
             pv = os.path.join(src, "provenance.json")
+            if not os.path.isfile(pv):
+                # the Layer-2 test harnesses (11b): one provenance per flavour
+                pv = os.path.join(fd, "provenance.json")
             if os.path.isfile(pv):
                 with open(pv) as fh:
                     ent["provenance"] = json.load(fh)
@@ -544,13 +644,39 @@ def pack(stage, setdir, sid, only=None):
             sys.stderr.write("golden pack: %s %d files %d records %d -> %d bytes\n"
                              % (rel, ent["files"], ent["records"], ent["raw_bytes"], ent["bytes"]))
     m["total_bytes"] = sum(e["bytes"] for e in m["archives"].values())
+    m["provenance"] = top_provenance(m["archives"])
     text = json.dumps(m, indent=1, sort_keys=True) + "\n"
-    with open(mp, "w") as fh:
-        fh.write(text)
     os.makedirs(MANIFEST_DIR, exist_ok=True)
-    with open(manifest_path(sid), "w") as fh:
-        fh.write(text)
+    for path in (mp, manifest_path(sid)):  # atomically: a replay may be reading it
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        with open(tmp, "w") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
     return m
+
+
+def top_provenance(archives):
+    """the set's provenance: per flavour, the oracle state its archives were
+    recorded from (the fields every archive of the flavour agrees on; the
+    git heads and the archives of each)"""
+    top = {}
+    for fl in FLAVOURS:
+        ents = {rel: e["provenance"] for rel, e in sorted(archives.items())
+                if rel.startswith(fl + "/") and e.get("provenance")}
+        if not ents:
+            continue
+        keys = set.intersection(*(set(p) for p in ents.values()))
+        common = {}
+        for k in sorted(keys):
+            vals = [json.dumps(p[k], sort_keys=True) for p in ents.values()]
+            if len(set(vals)) == 1 and k not in ("git_dirty_files",):
+                common[k] = next(iter(ents.values()))[k]
+        heads = {}
+        for rel, p in ents.items():
+            heads.setdefault(p.get("git_head") or "?", []).append(rel.split("/", 1)[1][:-len(".tar.xz")])
+        common["recorded_at"] = {h: sorted(v) for h, v in sorted(heads.items())}
+        top[fl] = common
+    return top
 
 
 def verify(setdir):
@@ -599,8 +725,12 @@ def main(argv):
             return verify(os.path.abspath(argv[1] if len(argv) > 1 else set_dir()))
         elif cmd == "get" and len(argv) == 3:
             p = os.path.join(harness_dir(argv[1]), "rec", argv[2][:2], argv[2] + ".json")
-            with open(p) as fh:
-                sys.stdout.write(json.dumps(json.load(fh), indent=1)[:200000] + "\n")
+            if os.path.isfile(p):
+                with open(p) as fh:
+                    rec = json.load(fh)
+            else:
+                rec = json.loads(Store(argv[1])._shard(argv[2][:2])[argv[2]])
+            sys.stdout.write(json.dumps(rec, indent=1)[:200000] + "\n")
         elif cmd == "selftest":
             return _selftest()
         else:
@@ -629,6 +759,11 @@ def _selftest():
         os.makedirs(st.files(), exist_ok=True)
         with open(st.files("f.txt"), "w") as fh:
             fh.write("hello\n")
+        # a record in the Rust tests' form (recs-stage, sharded by pack)
+        os.makedirs(os.path.join(st.root, "recs-stage"), exist_ok=True)
+        with open(os.path.join(st.root, "recs-stage", "1.jsonl"), "w") as fh:
+            line = '{"k":"%s","key":%s,"value":"sharded"}\n' % (key({"rust": 1}), json.dumps({"rust": 1}))
+            fh.write(line + line)
         sid = "selftest-%d" % os.getpid()
         pack(os.path.join(d, "stage"), os.path.join(d, sid), sid)
         del os.environ["KAPPA_GOLDEN_RECORD"]
@@ -644,6 +779,7 @@ def _selftest():
             pass
         with open(st.files("f.txt")) as fh:
             assert fh.read() == "hello\n"
+        assert st.get({"rust": 1}) == "sharded"
         assert verify(os.path.join(d, sid)) == 0
         print("golden selftest: OK")
         return 0

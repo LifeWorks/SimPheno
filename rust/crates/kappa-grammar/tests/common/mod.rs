@@ -102,7 +102,19 @@ pub fn mutate(g: &mut SplitMix, src: &[u8]) -> Vec<u8> {
 
 /// Run the OCaml oracle on one request in a fresh process with a timeout.
 /// `None` means it did not answer in time (OCaml hangs).
+/// Golden mode (oracle_client::golden): the answer is recorded / replayed.
 pub fn oracle_with_timeout(req: &serde_json::Value, secs: u64) -> Option<serde_json::Value> {
+    let Some(st) = oracle_client::golden::store() else { return oracle_with_timeout_live(req, secs) };
+    let role = format!("timeout/{}", oracle_client::role_of(&oracle_bin().0));
+    let k = st.request_key(&role, req, &[("secs", serde_json::json!(secs))]);
+    let v = st.call(&k, || match oracle_with_timeout_live(req, secs) {
+        Some(a) => serde_json::Value::String(st.norm(&a.to_string())),
+        None => serde_json::Value::Null,
+    });
+    v.as_str().map(|a| serde_json::from_str(&st.denorm(a)).unwrap())
+}
+
+fn oracle_with_timeout_live(req: &serde_json::Value, secs: u64) -> Option<serde_json::Value> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut child = Command::new(oracle_bin().0)
@@ -158,8 +170,7 @@ pub fn patches_have(dir: &std::path::Path, ub: &str) -> bool {
 /// holds UB-3; whether it also holds a later parser fix (UB-7) is
 /// [`oracle_has`].
 pub fn oracle_bin() -> (PathBuf, bool) {
-    if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN") {
-        let d = PathBuf::from(d);
+    if let Some(d) = oracle_client::golden::patched_bin() {
         if patches_have(&d, "UB-3") && d.join("kappa_oracle").exists() {
             return (d.join("kappa_oracle"), true);
         }

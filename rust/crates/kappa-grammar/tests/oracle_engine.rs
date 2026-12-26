@@ -158,6 +158,20 @@ fn ocaml_trace(file: &str) -> Vec<String> {
 }
 
 fn ocaml_trace_s(syntax: u8, file: &str) -> Vec<String> {
+    let req = json!({"cmd":"parse_trace","syntax":syntax,"file":file});
+    let stderr = match oracle_client::golden::store() {
+        None => ocaml_trace_live(&req),
+        Some(st) => {
+            let k = st.request_key("stderr/dev/kappa_oracle", &req, &[]);
+            let v = st.call(&k, || serde_json::Value::String(st.norm(&ocaml_trace_live(&req))));
+            st.denorm(v.as_str().unwrap())
+        }
+    };
+    normalize(&stderr)
+}
+
+/// The OCaml oracle's stderr on one `parse_trace` request
+fn ocaml_trace_live(req: &serde_json::Value) -> String {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut child = Command::new(oracle_client::oracle_path())
@@ -166,9 +180,9 @@ fn ocaml_trace_s(syntax: u8, file: &str) -> Vec<String> {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    writeln!(child.stdin.take().unwrap(), "{}", json!({"cmd":"parse_trace","syntax":syntax,"file":file})).unwrap();
+    writeln!(child.stdin.take().unwrap(), "{req}").unwrap();
     let out = child.wait_with_output().unwrap();
-    normalize(&String::from_utf8_lossy(&out.stderr))
+    String::from_utf8_lossy(&out.stderr).to_string()
 }
 
 #[test]

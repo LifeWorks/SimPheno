@@ -83,7 +83,7 @@ fn model_sets() -> Vec<(String, Vec<String>)> {
             })
             .collect()
     };
-    let mut v = match std::env::var("KAPPA_KASA_MODELS") {
+    match std::env::var("KAPPA_KASA_MODELS") {
         Ok(f) => parse(&std::fs::read_to_string(f).unwrap()),
         Err(_) => {
             let mut v = Vec::new();
@@ -98,18 +98,7 @@ fn model_sets() -> Vec<(String, Vec<String>)> {
             }
             v
         }
-    };
-    if let Ok(sh) = std::env::var("KAPPA_KASA_SHARD") {
-        let (i, n) = sh.split_once('/').unwrap();
-        let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
-        v = v
-            .into_iter()
-            .enumerate()
-            .filter(|(j, _)| j % n == i)
-            .map(|(_, p)| p)
-            .collect();
     }
-    v
 }
 
 fn flush_std() {
@@ -553,7 +542,17 @@ fn run_all() {
     }
     let (mut n, mut skipped) = (0, 0);
     let mut failures = Vec::new();
+    // KAPPA_KASA_SHARD=i/n: every n-th model set from the i-th; the work
+    // directories keep the set's index in the full list (golden records of
+    // a sharded recording serve the full run)
+    let shard: Option<(usize, usize)> = std::env::var("KAPPA_KASA_SHARD").ok().map(|sh| {
+        let (i, n) = sh.split_once('/').unwrap();
+        (i.parse().unwrap(), n.parse().unwrap())
+    });
     for (mi, (syntax, files)) in model_sets().into_iter().enumerate() {
+        if shard.is_some_and(|(i, n)| mi % n != i) {
+            continue;
+        }
         let syntax = if parses(&syntax, &files) {
             syntax
         } else if syntax == "4" && parses("3", &files) {
@@ -562,7 +561,20 @@ fn run_all() {
             skipped += 1;
             continue;
         };
-        let local = local_requests(n_nodes(&syntax, &files));
+        // n_nodes in a thread of its own: the count of a model set depends
+        // on the thread-local state an earlier model set left (one more
+        // node after any earlier set, e.g. protein2x5.ka: 22 alone, 23 after
+        // dimer.ka), and a request must not depend on which sets ran before
+        // it (golden records of a sharded recording serve the full run)
+        let nodes = std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(s, || n_nodes(&syntax, &files))
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+        let local = local_requests(nodes);
         let local_json: Vec<Value> = local
             .iter()
             .map(|&(a, b, c, d)| json!([a, b, c, d]))

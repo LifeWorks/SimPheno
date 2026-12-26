@@ -74,6 +74,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import known_diffs  # noqa: E402
+import golden  # noqa: E402
 
 KD = known_diffs.load()
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -282,6 +283,45 @@ def produced(root):
     return out
 
 
+def _golden():
+    """the golden store (dev/oracle/golden.py; harness KASA_COMPARE_GOLDEN,
+    default "kasa_compare"), None live"""
+    return golden.store(os.environ.get("KASA_COMPARE_GOLDEN") or "kasa_compare")
+
+
+def _input_key(cwd, args):
+    """the files an OCaml run reads: [name, bytes] of every argument naming
+    a file (relative to cwd or absolute)"""
+    out = []
+    for a in args:
+        p = os.path.join(cwd, a)
+        if os.path.isfile(p):
+            out.append(golden.file_key(p, cwd if not os.path.isabs(a) else None))
+    return out
+
+
+def run_ocaml(cfg, case, root, cwd, args):
+    """the OCaml run of a case: live, or recorded / replayed in golden mode
+    (key: the case id, argv, the input files; value: exit, stdout, stderr,
+    timeout and the files produced under root)"""
+    G = _golden()
+    if G is None:
+        return run_one(cfg["ocaml"], cwd, args, cfg["timeout"])
+    key = {"run": "KaSa", "case": case["id"], "args": args, "inputs": _input_key(cwd, args)}
+
+    def live():
+        code, out, err, to = run_one(cfg["ocaml"], cwd, args, cfg["timeout"])
+        return {"code": code, "out": out, "err": err, "to": to, "files": produced(root)}
+    v = golden.call(G, key, live, name=case["id"])
+    if G.mode == "replay":
+        for rel, b in v["files"].items():
+            p = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as fh:
+                fh.write(b)
+    return v["code"], v["out"], v["err"], v["to"]
+
+
 def compare_case(job):
     case, cfg = job
     base = tempfile.mkdtemp(prefix=case["id"][:40] + ".", dir=cfg["work"])
@@ -291,7 +331,10 @@ def compare_case(job):
         root = os.path.join(base, side)
         cwd = setup_cwd(root, case)
         args = known_diffs.ocaml_argv(case["args"]) if side == "ocaml" else case["args"]
-        code, out, err, to = run_one(cfg[side], cwd, args, cfg["timeout"])
+        if side == "ocaml":
+            code, out, err, to = run_ocaml(cfg, case, root, cwd, args)
+        else:
+            code, out, err, to = run_one(cfg[side], cwd, args, cfg["timeout"])
         sides[side] = (root, cwd, code, out, err, to)
         if side == "ocaml" and to:
             res["verdict"] = "SKIP"
@@ -367,7 +410,15 @@ def compare_case(job):
 
 def ocaml_parses(binary, files, syn, work):
     """Does OCaml KaSa parse the files in syntax syn (exit 3 = syntax
-    error)?"""
+    error)? (golden mode: recorded / replayed)"""
+    G = _golden()
+    if G is None:
+        return ocaml_parses_live(binary, files, syn, work)
+    key = {"run": "KaSa parses", "syntax": syn, "inputs": [golden.file_key(f, REPO) for f in files]}
+    return golden.call(G, key, lambda: ocaml_parses_live(binary, files, syn, work))
+
+
+def ocaml_parses_live(binary, files, syn, work):
     d = tempfile.mkdtemp(dir=work)
     try:
         p = subprocess.run([binary, "--reset-all", "--compute-contact-map", "-syntax", syn] + files, cwd=d,

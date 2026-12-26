@@ -414,7 +414,7 @@ fn loggers_vs_oracle() {
     }
     let (mut oracle, patched) = infra_oracle();
     let mut skipped = 0;
-    let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| "/data/fengs/kappa-hpc/runs/7/infra/tmp".into());
+    let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| concat!(env!("CARGO_TARGET_TMPDIR"), "/infra").into());
     let rounds = env_usize("INFRA_ORACLE_ROUNDS", 20);
     let nops = env_usize("INFRA_ORACLE_OPS", 500);
     let seed0 = env_usize("INFRA_ORACLE_SEED", 1) as u64;
@@ -424,7 +424,7 @@ fn loggers_vs_oracle() {
         let seed = seed0.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(round as u64 + 1) | 1;
         let mut r = Rng(seed);
         let ops = gen_ops(&mut r, nops);
-        let dir = format!("{base}/loggers_{}_{seed:x}", std::process::id());
+        let dir = format!("{base}/loggers_{}_{seed:x}", oracle_client::golden::run_id());
         std::fs::create_dir_all(&dir).unwrap();
         let o = oracle.call(&json!({"cmd": "loggers", "dir": dir, "ops": ops})).unwrap();
         let rr = run_rust(&dir, &ops);
@@ -464,7 +464,7 @@ fn loggers_matrix_vs_oracle() {
         eprintln!("loggers_matrix_vs_oracle: skipped (KNOWN(UB-35): the unpatched oracle_infra iterates a cleaned circular buffer)");
         return;
     }
-    let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| "/data/fengs/kappa-hpc/runs/7/infra/tmp".into());
+    let base = std::env::var("INFRA_ORACLE_DIR").unwrap_or_else(|_| concat!(env!("CARGO_TARGET_TMPDIR"), "/infra").into());
     let mut modes: Vec<Value> = MODES.iter().map(|m| json!(m)).collect();
     modes.push(Value::Null);
     let mut ops = vec![json!(["buf"]), json!(["buf"]), json!(["chan"])];
@@ -512,7 +512,7 @@ fn loggers_matrix_vs_oracle() {
             ops.extend(seq);
         }
     }
-    let dir = format!("{base}/matrix_{}", std::process::id());
+    let dir = format!("{base}/matrix_{}", oracle_client::golden::run_id());
     std::fs::create_dir_all(&dir).unwrap();
     let o = oracle.call(&json!({"cmd": "loggers", "dir": dir, "ops": ops})).unwrap();
     let rr = run_rust(&dir, &ops);

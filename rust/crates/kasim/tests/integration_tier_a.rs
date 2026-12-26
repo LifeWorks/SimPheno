@@ -40,7 +40,9 @@ fn integration_subset_matches_ocaml() {
     }
     let root = repo_root();
     let ocaml = root.join("_build/install/default/bin");
-    if !ocaml.join("KaSim").exists() {
+    // golden replay (KAPPA_GOLDEN): integration_compare.sh reads the OCaml
+    // outputs from the set (harness `integration`, TESTING.md §6)
+    if !oracle_client::golden::replaying() && !ocaml.join("KaSim").exists() {
         eprintln!("no OCaml build at {}: skipped", ocaml.display());
         return;
     }

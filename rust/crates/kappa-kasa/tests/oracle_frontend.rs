@@ -72,7 +72,7 @@ fn model_sets() -> Vec<(String, Vec<String>)> {
             })
             .collect()
     };
-    let mut v = match std::env::var("KAPPA_KASA_MODELS") {
+    match std::env::var("KAPPA_KASA_MODELS") {
         Ok(f) => parse(&std::fs::read_to_string(f).unwrap()),
         Err(_) => {
             let mut v = Vec::new();
@@ -87,18 +87,7 @@ fn model_sets() -> Vec<(String, Vec<String>)> {
             }
             v
         }
-    };
-    if let Ok(sh) = std::env::var("KAPPA_KASA_SHARD") {
-        let (i, n) = sh.split_once('/').unwrap();
-        let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
-        v = v
-            .into_iter()
-            .enumerate()
-            .filter(|(j, _)| j % n == i)
-            .map(|(_, p)| p)
-            .collect();
     }
-    v
 }
 
 fn flush_std() {
@@ -432,7 +421,17 @@ fn run_all() {
         .collect();
     let (mut n, mut skipped) = (0, 0);
     let mut failures = Vec::new();
+    // KAPPA_KASA_SHARD=i/n: every n-th model set from the i-th; the work
+    // directories keep the set's index in the full list (golden records of
+    // a sharded recording serve the full run)
+    let shard: Option<(usize, usize)> = std::env::var("KAPPA_KASA_SHARD").ok().map(|sh| {
+        let (i, n) = sh.split_once('/').unwrap();
+        (i.parse().unwrap(), n.parse().unwrap())
+    });
     for (mi, (syntax, files)) in model_sets().into_iter().enumerate() {
+        if shard.is_some_and(|(i, n)| mi % n != i) {
+            continue;
+        }
         let syntax = if parses(&syntax, &files) {
             syntax
         } else if syntax == "4" && parses("3", &files) {

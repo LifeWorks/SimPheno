@@ -135,13 +135,58 @@ fn run(w: &Path, bin: &Path, side: &str, args: &[String], timeout: Option<f64>, 
     }
 }
 
+/// The OCaml run of a case, recorded / replayed in golden mode
+/// (oracle_client::golden; key: the case's model, arguments and limits)
+fn run_ocaml(w: &Path, bin: &Path, patched: bool, name: &str, args: &[String], timeout: Option<f64>, nofile: Option<u64>) -> Run {
+    use oracle_client::golden;
+    use serde_json::json;
+    let key = json!({
+        "run": if patched { "patched/KaSim" } else { "KaSim" },
+        "case": name,
+        "model": golden::b(&std::fs::read(w.join("model.ka")).unwrap()),
+        "args": args,
+        "timeout": timeout.map(|t| t.to_string()),
+        "nofile": nofile,
+    });
+    let v = golden::call(&key, || {
+        let o = run(w, bin, "ocaml", args, timeout, nofile);
+        json!({
+            "status": o.status,
+            "timed_out": o.timed_out,
+            "stdout": golden::work_out(&o.stdout, w),
+            "stderr": golden::work_out(&o.stderr, w),
+            "trace": golden::work_out(o.trace.as_bytes(), w),
+            "files": golden::snapshot_dir(&w.join("ocaml")),
+        })
+    });
+    if golden::replaying() {
+        let cwd = w.join("ocaml");
+        let _ = std::fs::remove_dir_all(&cwd);
+        std::fs::create_dir_all(&cwd).unwrap();
+        golden::restore_dir(&cwd, &v["files"]);
+    }
+    Run {
+        status: v["status"].as_i64().map(|c| c as i32),
+        timed_out: v["timed_out"].as_bool().unwrap(),
+        stdout: golden::work_in(&v["stdout"], w),
+        stderr: golden::work_in(&v["stderr"], w),
+        trace: String::from_utf8(golden::work_in(&v["trace"], w)).unwrap(),
+    }
+}
+
 #[test]
 fn fuzz_regressions_identical() {
     if std::env::var_os("KAPPA_SKIP_ORACLE").is_some() {
         return;
     }
     let root = repo_root();
-    let ocaml_bin = root.join("_build/install/default/bin");
+    let replay = oracle_client::golden::replaying();
+    // golden replay: the OCaml runs are recorded, the other tools are ours
+    let ocaml_bin = if replay {
+        PathBuf::from(env!("CARGO_BIN_EXE_KaSim")).parent().unwrap().to_path_buf()
+    } else {
+        root.join("_build/install/default/bin")
+    };
     if !ocaml_bin.join("KaSim").exists() {
         eprintln!("skipped: no OCaml build in {}", ocaml_bin.display());
         return;
@@ -149,8 +194,7 @@ fn fuzz_regressions_identical() {
     let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fuzz_regressions");
     let _ = std::fs::remove_dir_all(&work);
     // patched oracle: the OCaml tools with KaSim and KaStor from there
-    let patched = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
-        .map(PathBuf::from)
+    let patched = oracle_client::golden::patched_bin()
         .filter(|p| p.join("KaSim").exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"));
     let patches = patched
         .as_ref()
@@ -158,6 +202,7 @@ fn fuzz_regressions_identical() {
         .unwrap_or_default();
     let ocaml_bin = match &patched {
         None => ocaml_bin,
+        Some(_) if replay => ocaml_bin,
         Some(p) => {
             let d = work.join("ocaml-bin");
             std::fs::create_dir_all(&d).unwrap();
@@ -174,7 +219,7 @@ fn fuzz_regressions_identical() {
     let mixed = work.join("rust-bin");
     std::fs::create_dir_all(&mixed).unwrap();
     for e in std::fs::read_dir(&ocaml_bin).unwrap().flatten() {
-        if e.file_name() != "KaSim" {
+        if e.file_name() != "KaSim" && e.path().is_file() {
             std::os::unix::fs::symlink(e.path(), mixed.join(e.file_name())).unwrap();
         }
     }
@@ -202,7 +247,7 @@ fn fuzz_regressions_identical() {
         std::fs::copy(case.join("model.ka"), w.join("model.ka")).unwrap();
         let timeout = cmd["timeout"].as_f64();
         let nofile = cmd["nofile"].as_u64();
-        let o = run(&w, &ocaml_bin, "ocaml", &args, timeout, nofile);
+        let o = run_ocaml(&w, &ocaml_bin, patched.is_some(), &name, &args, timeout, nofile);
         let r = run(&w, &mixed, "rust", &args, timeout, nofile);
         let mut bad = Vec::new();
         if timeout.is_some() && !o.timed_out {

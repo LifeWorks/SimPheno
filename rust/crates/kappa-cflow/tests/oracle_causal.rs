@@ -60,8 +60,8 @@ fn repo() -> PathBuf {
 /// table has UB-61 and UB-62 fixed, so the bucket table is compared with
 /// the patched OCaml `Dag`.
 fn patched_oracle() -> Option<PathBuf> {
-    std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
-        .map(|p| PathBuf::from(p).join("oracle_causal"))
+    oracle_client::golden::patched_bin()
+        .map(|p| p.join("oracle_causal"))
         .filter(|p| p.exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"))
 }
 
@@ -133,17 +133,24 @@ fn traces() -> Vec<PathBuf> {
         }
         let d = out_dir(&format!("traces/{name}"));
         let t = d.join("t.json");
-        if !t.exists() {
-            let _ = std::process::Command::new(&kasim)
-                .arg(&model)
-                .args(["-mode", "batch", "-seed", "7", "-l", &l.to_string(), "-u", "event", "-trace", "t.json", "-d"])
-                .arg(&d)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-        if t.exists() {
+        // golden mode (oracle_client::golden): the OCaml trace is recorded
+        let key = serde_json::json!({"run": "KaSim", "trace": name, "model": oracle_client::golden::file_key(&model), "seed": 7, "l": l});
+        let ok = oracle_client::golden::ocaml_file(&key, &t, || {
+            if !t.exists() {
+                let _ = std::process::Command::new(&kasim)
+                    .arg(&model)
+                    .args(["-mode", "batch", "-seed", "7", "-l", &l.to_string(), "-u", "event", "-trace", "t.json", "-d"])
+                    .arg(&d)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        });
+        if ok {
             v.push(t);
+        } else {
+            // as live: a model OCaml makes no trace of is left out (golden: the absence is recorded)
+            eprintln!("no OCaml trace for {name} (OCaml KaSim {})", kasim.display());
         }
     }
     v

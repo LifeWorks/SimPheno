@@ -18,7 +18,6 @@ use ocaml_compat::random::State;
 use oracle_client::{skip_requested, Oracle};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 struct SplitMix(u64);
 impl SplitMix {
@@ -44,8 +43,8 @@ fn valmap_matches_ocaml() {
         return;
     }
     // the patched oracle (UB-1, UB-9), when there is one
-    let patched = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
-        .map(|p| PathBuf::from(p).join("kappa_oracle"))
+    let patched = oracle_client::golden::patched_bin()
+        .map(|p| p.join("kappa_oracle"))
         .filter(|p| p.exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"));
     let mut o = match &patched {
         Some(p) => Some(Oracle::spawn_path(p.clone()).unwrap_or_else(|e| panic!("{e}"))),

@@ -53,7 +53,7 @@ fn diff(what: &str, ocaml: &str, rust: &str) -> String {
 /// The patched `kappa_oracle` of `$KNOWN_DIFFS_PATCHED_BIN` when its
 /// `PATCHES` lists UB-15 (and `KNOWN_DIFFS` is not `0`).
 fn patched_oracle() -> Option<PathBuf> {
-    let d = PathBuf::from(std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")?);
+    let d = oracle_client::golden::patched_bin()?;
     let ok = d.join("kappa_oracle").exists()
         && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0")
         && std::fs::read_to_string(d.join("PATCHES")).is_ok_and(|p| p.lines().any(|l| l.trim() == "UB-15"));

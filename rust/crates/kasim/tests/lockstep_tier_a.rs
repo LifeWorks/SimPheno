@@ -102,13 +102,20 @@ fn tier_a_subset_traces_identical() {
         return;
     }
     let root = repo_root();
+    let replay = oracle_client::golden::replaying();
     let ocaml_bin = root.join("_build/install/default/bin");
-    if !ocaml_bin.join("KaSim").exists() {
+    if !replay && !ocaml_bin.join("KaSim").exists() {
         eprintln!("skipped: no OCaml build in {}", ocaml_bin.display());
         return;
     }
     let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lockstep_tier_a");
     let _ = std::fs::remove_dir_all(&work);
+    if replay {
+        // golden replay: the OCaml traces are recorded, every tool is ours
+        let rust = PathBuf::from(env!("CARGO_BIN_EXE_KaSim")).parent().unwrap().to_path_buf();
+        let role = if oracle_client::golden::patched_bin().is_some() { "patched/KaSim" } else { "KaSim" };
+        return compare(&root, &work, None, &rust, role);
+    }
     // patched OCaml oracle (KNOWN_DIFFS_PATCHED_BIN): its simulating tools
     let o = Command::new("bash")
         .arg(root.join("dev/oracle/known_diffs/patched_bin.sh"))
@@ -127,10 +134,50 @@ fn tier_a_subset_traces_identical() {
         }
     }
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_KaSim"), mixed.join("KaSim")).unwrap();
+    let role = if ocaml_bin.starts_with(root.join("_build")) { "KaSim" } else { "patched/KaSim" };
+    compare(&root, &work, Some(&ocaml_bin), &mixed, role);
+}
+
+/// The test directory's files as `[relative path, sha256]` (part of the
+/// golden key of its OCaml trace)
+fn tree_key(dir: &Path) -> Vec<serde_json::Value> {
+    fn walk(d: &Path, root: &Path, out: &mut Vec<serde_json::Value>) {
+        let mut es: Vec<PathBuf> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()).collect();
+        es.sort();
+        for p in es {
+            let rel = p.strip_prefix(root).unwrap().to_string_lossy().to_string();
+            // outputs of earlier runs are not inputs (the run copies the
+            // directory and empties output/ but for the `.ref` files)
+            if rel == "error" || (rel.starts_with("output/") && !rel.ends_with(".ref")) {
+                continue;
+            }
+            if p.is_dir() {
+                walk(&p, root, out);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().to_string();
+                let h: String = oracle_client::golden::sha256(&std::fs::read(&p).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
+                out.push(serde_json::json!([rel, h]));
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(dir, dir, &mut v);
+    v
+}
+
+/// OCaml (live, or recorded in golden mode: oracle_client::golden) against
+/// the Rust KaSim on every test of `TESTS`
+fn compare(root: &Path, work: &Path, ocaml_bin: Option<&Path>, mixed: &Path, role: &str) {
     let mut failures = Vec::new();
     for t in TESTS {
-        let (ocaml, _) = run(&root, &work, &ocaml_bin, t, "ocaml", false);
-        let (rust, log) = run(&root, &work, &mixed, t, "rust", true);
+        let key = serde_json::json!({"run": role, "lockstep": t, "files": tree_key(&root.join("tests/integration").join(t))});
+        let tdir = work.join("ocaml").join(t.rsplit('/').next().unwrap());
+        let v = oracle_client::golden::call(&key, || {
+            let (trace, _) = run(root, work, ocaml_bin.unwrap(), t, "ocaml", false);
+            oracle_client::golden::work_out(trace.as_bytes(), &tdir)
+        });
+        let ocaml = String::from_utf8(oracle_client::golden::work_in(&v, &tdir)).unwrap();
+        let (rust, log) = run(root, work, mixed, t, "rust", true);
         assert!(ocaml.lines().count() > 1, "{t}: the OCaml run simulated nothing");
         match trace_diff::compare(&ocaml, &rust) {
             trace_diff::Outcome::Identical { lines } => eprintln!("{t}: identical ({lines} lines)"),

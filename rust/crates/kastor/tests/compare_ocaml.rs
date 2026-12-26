@@ -57,8 +57,8 @@ fn ocaml() -> Option<PathBuf> {
     if golden() == Golden::Replay {
         return Some(PathBuf::from("/nonexistent-ocaml-golden-mode"));
     }
-    let patched = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN")
-        .map(|p| PathBuf::from(p).join("KaStor"))
+    let patched = oracle_client::golden::patched_bin()
+        .map(|p| p.join("KaStor"))
         .filter(|p| p.exists() && !std::env::var("KNOWN_DIFFS").is_ok_and(|v| v == "0"));
     let p = patched.unwrap_or_else(|| repo().join("_build/install/default/bin/KaStor"));
     if p.exists() {
@@ -117,21 +117,11 @@ fn golden() -> Golden {
 }
 
 /// `files/` of the harness `kastor_cli` (replay: extracted and checked by
-/// golden.py; record: the staging directory)
+/// oracle_client::golden, the Rust reader of the golden sets; record: the
+/// staging directory)
 fn golden_files() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let o = Command::new("python3")
-            .args(["-I"])
-            .arg(repo().join("dev/oracle/golden.py"))
-            .args(["dir", "kastor_cli"])
-            .stderr(Stdio::inherit())
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "golden.py dir kastor_cli failed");
-        PathBuf::from(String::from_utf8(o.stdout).unwrap().trim()).join("files")
-    })
-    .clone()
+    DIR.get_or_init(|| oracle_client::golden::harness_dir("kastor_cli").expect("golden mode").join("files")).clone()
 }
 
 fn replace_all(b: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {

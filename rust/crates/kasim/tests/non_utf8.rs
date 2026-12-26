@@ -31,10 +31,14 @@ fn ocaml_bin() -> Option<PathBuf> {
         eprintln!("KAPPA_SKIP_ORACLE set: skipped");
         return None;
     }
-    if let Some(d) = std::env::var_os("KNOWN_DIFFS_PATCHED_BIN").map(PathBuf::from) {
+    if let Some(d) = oracle_client::golden::patched_bin() {
         if common::patches_have(&d, "UB-78") && d.join("KaSim").exists() {
             return Some(d);
         }
+    }
+    if oracle_client::golden::replaying() {
+        // golden replay, unpatched flavour: the OCaml runs are recorded
+        return Some(PathBuf::from("/nonexistent-ocaml-golden-replay"));
     }
     let b = common::repo_root().join("_build/install/default/bin");
     if b.join("KaSim").exists() {
@@ -121,6 +125,24 @@ struct Case {
 }
 
 type Outcome = (Option<i32>, Vec<u8>, Vec<u8>, BTreeMap<Vec<u8>, Vec<u8>>);
+
+/// The OCaml run of `c`, recorded / replayed in golden mode
+/// (oracle_client::golden; key: the model files and arguments)
+fn run_ocaml(dir: &Path, bin: &Path, c: &Case) -> Outcome {
+    use oracle_client::golden;
+    use serde_json::{json, Value};
+    let role = if bin.join("PATCHES").exists() { "patched/KaSim" } else { "KaSim" };
+    let model: Vec<Value> = c.model.iter().map(|(n, s)| json!([golden::b(n), golden::b(s)])).collect();
+    let args: Vec<Value> = c.args.iter().map(|a| golden::b(a)).collect();
+    let key = json!({"run": role, "model": model, "args": args});
+    let v = golden::call(&key, || {
+        let (st, o, e, fs) = run(dir, bin, c);
+        let fs: Vec<Value> = fs.iter().map(|(n, b)| json!([golden::b(n), golden::work_out(b, dir)])).collect();
+        json!([st, golden::work_out(&o, dir), golden::work_out(&e, dir), fs])
+    });
+    let fs = v[3].as_array().unwrap().iter().map(|p| (golden::unb(&p[0]), golden::work_in(&p[1], dir))).collect();
+    (v[0].as_i64().map(|x| x as i32), golden::work_in(&v[1], dir), golden::work_in(&v[2], dir), fs)
+}
 
 fn run(dir: &Path, bin: &Path, c: &Case) -> Outcome {
     let _ = std::fs::remove_dir_all(dir);
@@ -278,12 +300,18 @@ fn replace_bytes(s: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 fn non_utf8_names_match_ocaml() {
     let Some(ocaml) = ocaml_bin() else { return };
     let patched = common::patches_have(&ocaml, "UB-78");
-    let base = std::env::temp_dir().join(format!("kasim-nonutf8-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("kasim-nonutf8-{}", oracle_client::golden::run_id()));
     let _ = std::fs::remove_dir_all(&base);
     let rust_bin = base.join("rust-bin");
     std::fs::create_dir_all(&rust_bin).unwrap();
-    for e in std::fs::read_dir(&ocaml).unwrap().flatten() {
-        if e.file_name() != "KaSim" {
+    // the other tools: OCaml's (golden replay: ours)
+    let tools = if oracle_client::golden::replaying() {
+        PathBuf::from(env!("CARGO_BIN_EXE_KaSim")).parent().unwrap().to_path_buf()
+    } else {
+        ocaml.clone()
+    };
+    for e in std::fs::read_dir(&tools).unwrap().flatten() {
+        if e.file_name() != "KaSim" && e.path().is_file() {
             std::os::unix::fs::symlink(e.path(), rust_bin.join(e.file_name())).unwrap();
         }
     }
@@ -292,7 +320,7 @@ fn non_utf8_names_match_ocaml() {
     let mut fails = Vec::new();
     let cs = cases();
     for c in &cs {
-        let o = run(&dir, &ocaml, c);
+        let o = run_ocaml(&dir, &ocaml, c);
         let mut r = run(&dir, &rust_bin, c);
         if !patched {
             // UB-78 (fixed): the unpatched OCaml prints the old help text
