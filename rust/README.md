@@ -15,7 +15,7 @@ commit `7f8fd869c`. The port has two goals:
   on all but two small cases, where it uses 2% and 5% more (see
   "Performance and memory").
 
-Status (2026-12-25, (wrap, uncommitted)): the port is complete. Every tool is ported, 133
+Status (2026-12-25, (wrap, d6796303b)): the port is complete. Every tool is ported, 133
 of the 140 recorded upstream bugs are fixed (3 needed no change, 4 are
 open), and the full
 gate suite is green against the patched OCaml oracle. Next is replacing
@@ -235,7 +235,7 @@ reproduce them, as OCaml does; tests pin the first three.
 | UB-104 | Low | KaSa influence map | `Quark.scan_rule` drops the left-hand side's dead-agent tests, so some `site_test_bound` entries are lost. The proposed fix adds malformed influence-map arcs on six corpus models; it was withdrawn (b5). GitHub #89. |
 | UB-130 | Low | KaSa reachability, pairs of bonds | `Parallel_bonds.apply_gen` reads both other-site pre-states from one agent. The proposed fix makes the analysis unsound (UB-154); withdrawn (b4). GitHub #115. |
 | UB-154 | Medium (latent) | KaSa reachability, pairs of bonds | `apply_gen` can derive "always parallel" for a pair whose second bond a rule creates without knowing the first partner. Masked by UB-130 today. GitHub #139. |
-| UB-155 | Medium | KaStor story compression | Two stories of different depths can be merged into one class (seen at `--none`), so a `cflow_*` file counts causal flows that are not isomorphic. Found at the end of the rewrite by the `ListTable` cross-check; cause not analysed (suspected: `Dag.canonicalize`). (wrap, uncommitted) |
+| UB-155 | Medium | KaStor story compression | Two stories of different depths can be merged into one class (seen at `--none`), so a `cflow_*` file counts causal flows that are not isomorphic. Found at the end of the rewrite by the `ListTable` cross-check; cause not analysed (suspected: `Dag.canonicalize`). (wrap, d6796303b) |
 
 [`docs/rust-rewrite/KNOWN_DIFFS.md`](../docs/rust-rewrite/KNOWN_DIFFS.md)
 explains how the test gates still check the fixed tools strictly. The
@@ -303,7 +303,7 @@ events and every float are unchanged.
   KaDE and KaMoHa use more memory than OCaml on large models. The
   redesign removes whole-model deep copies, streams the AST JSON output,
   and shrinks `Port`, `Site`, `Loc` and `Rule`.
-- **Final measurement** (S4, 2026-12-25, (wrap, uncommitted)). Every tool, Rust at
+- **Final measurement** (S4, 2026-12-25, (wrap, d6796303b)). Every tool, Rust at
   c21767c1c against the unpatched OCaml tools, on one idle node taken
   whole (n085, 64 cores), serially, sides interleaved, 3–5 runs per side;
   median wall time and median peak RSS. Script, raw data and notes:

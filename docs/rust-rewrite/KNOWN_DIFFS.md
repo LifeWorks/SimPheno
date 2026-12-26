@@ -166,7 +166,7 @@ masked bytes.
 | `kamoha_compare.py` | yes | session result `KNOWN(UB-n,...)` (interactive and batch both checked) |
 | `switchman_compare.py` | yes | session result `KNOWN(UB-n,...)` (`--left` is the OCaml side) |
 | `agents_cli_compare.py` | yes | line `KNOWN(UB-n) BINARY ARGS`; final line `, k known diffs` |
-| `integration_compare.sh` | yes | lines `KNOWN(UB-n) DIFF/RAWDIFF/STATUS/MISSING ...`; test line `KNOWN    KIND/TEST`; the REFFAIL check is skipped for a known file; final line `, KNOWN: k`. No KaDE hook rerun here: the OCaml KaDE is the combined patched one, so the KaDE fixes are compared strictly (`INTEGRATION_KADE_PATCHED=0`: unpatched; TESTING.md, "Harness gaps"; (wrap, uncommitted)) |
+| `integration_compare.sh` | yes | lines `KNOWN(UB-n) DIFF/RAWDIFF/STATUS/MISSING ...`; test line `KNOWN    KIND/TEST`; the REFFAIL check is skipped for a known file; final line `, KNOWN: k`. No KaDE hook rerun here: the OCaml KaDE is the combined patched one, so the KaDE fixes are compared strictly (`INTEGRATION_KADE_PATCHED=0`: unpatched; TESTING.md, "Harness gaps"; (wrap, d6796303b)) |
 | `kasa_cli_compare.sh` | yes | line `KNOWN(UB-n,...) NAME: UB-n:artifact ...`; final line `, KNOWN: k` |
 | `dev/fuzz/kafuzz.py` (KaSim, kasa, kade) | yes | run verdict `known` (with `known`), `runs:` line gets `, k known (fixed UBs)`; not a divergence; KaDE mode hooks get `rerun(binary)` (the run's options on ../model.ka in a fresh `RUNDIR/rerunN`, kade_compare's masks) |
 | `agent_compare.sh` (agent/diff.py, diff_sw.py, malformed.py, astfuzz.py) | no | per-request diffs live in five helper scripts; wire with `seq_items` when a KaSimAgent-visible UB needs rules (UB-25 and UB-26 need none: strict against the patched KaSimAgent, "Patched KaSimAgent fixes") |

@@ -157,7 +157,7 @@ file.
 
 ### Last green run
 
-The final gate of the rewrite ((wrap, uncommitted)): tree c21767c1c plus the wrap-up changes,
+The final gate of the rewrite ((wrap, d6796303b)): tree c21767c1c plus the wrap-up changes,
 scripts and outputs in `/data/fengs/kappa-hpc/runs/11/wrap/`
 (`KNOWN_DIFFS_PATCHED_BIN` = runs/11/patched-b6/bin), every part under
 1 h:
@@ -396,7 +396,7 @@ These are known, as of the end of the rewrite (2026-12-25):
   mean running the whole README again with another KaDE, inside a bash
   comparison loop that calls `known_diffs.py check` once per file.
   Instead, the script now takes the combined patched KaDE on the OCaml
-  side (it adds KaDE to `patched_bin.sh`'s `PATCHED_SIM_TOOLS`; (wrap, uncommitted)), so
+  side (it adds KaDE to `patched_bin.sh`'s `PATCHED_SIM_TOOLS`; (wrap, d6796303b)), so
   the KaDE fixes are compared strictly there, as the KaSim fixes are. A
   KaDE-fix difference in an integration test is then a plain match (no
   `KNOWN(UB-n)` label), and any other difference fails.
@@ -409,7 +409,7 @@ These are known, as of the end of the rewrite (2026-12-25):
 - `interactive_compare.sh` takes its OCaml directory through
   `patched_bin.sh` (closed in batch b2, 21b04e4a2).
 - The UB-61 fix is cross-checked against `ListTable` (closed;
-  (wrap, uncommitted)): `kappa-cflow/tests/ub61_story_table.rs`
+  (wrap, d6796303b)): `kappa-cflow/tests/ub61_story_table.rs`
   `bucket_table_equals_list_table` adds random story sequences (400
   rounds, 2553 stories, 1543 merges of an isomorphic story) to both
   tables and requires the same classes; it fails on the unfixed bucket
