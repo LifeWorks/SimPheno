@@ -457,7 +457,7 @@ a comparison harness reads the OCaml side instead of running it, so the
 gates can run on a machine without the opam switch and without any OCaml
 binary (PLAN.md §12, Phase 11). Status: step 11a, the CLI-level
 harnesses (11a, 77dc6bcfe); step 11b, the Rust tests (the Layer-2
-`oracle_*` tests and every other test that runs OCaml) (11b, uncommitted).
+`oracle_*` tests and every other test that runs OCaml) (11b, 679588bcd).
 
 ### The switch
 
@@ -639,7 +639,7 @@ A golden set belongs to one oracle state. Re-record it (a new `<id>`)
 whenever the patched oracle changes (a new upstream fix) or a harness
 changes its inputs, while OCaml still exists.
 
-### Step 11b: the Rust tests (11b, uncommitted)
+### Step 11b: the Rust tests (11b, 679588bcd)
 
 Every Rust test that runs OCaml has a golden mode: the Layer-2 `oracle_*`
 tests (through `oracle-client`), and the tests that run OCaml binaries

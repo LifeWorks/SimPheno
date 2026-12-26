@@ -1879,7 +1879,7 @@ set `b6-v1` (354 MiB) recorded from patched-b6 and the unpatched oracle;
 with the OCaml oracle hidden (no opam, no `_build`, no patched bin), every
 in-scope harness replays green with the live gate's counts, and the
 unpatched replay gives the unpatched live counts (TESTING.md §6).
-Step 11b (11b, uncommitted): a golden mode in the Rust tests (the Layer-2
+Step 11b (11b, 679588bcd): a golden mode in the Rust tests (the Layer-2
 `oracle_*` tests through `oracle-client`, and the tests that run OCaml
 binaries themselves), in the same format and set (`b6-v1`, now with one
 `l2_<test binary>` archive per test binary and flavour; Rust reads the
