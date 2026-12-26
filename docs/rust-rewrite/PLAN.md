@@ -1957,6 +1957,38 @@ binaries:
 - `tests/kappy` runs against the bundled Rust agents (it already passes
   with them through the gates).
 
+Status (14, uncommitted): `pyproject.toml` (hatchling backend + build
+hook `hatch_build.py`) replaces `setup.py`, `MANIFEST.in` and
+`kappy/dummy.c` (also removed: `dev/build_wheel.sh` and `dev/Dockerfile`,
+the OCaml manylinux build). Binary-in-wheel layout, not maturin: cargo
+builds `KappaSwitchman`, `KaMoHa`, `KaSimAgent`, `KaSaAgent` (`dist`
+profile), the hook puts them into `kappy/bin/` when `KAPPY_BIN_DIR` is set
+and tags the wheel `py3-none-PLAT`; without it the wheel is pure
+(`py3-none-any`, the Python part, which works without binaries;
+`KappaStd()` then raises `KappaError`). Reasons: four crates, maturin
+`bin` takes one; the release workflow reuses the archive binaries; no
+scripts on `PATH`. `dev/kappy/build-wheel.sh` (cargo + pip wheel +
+auditwheel; `--glibc 2.17` builds with cargo-zigbuild for
+`manylinux2014`) and `dev/kappy/test-wheel.sh` (fresh venv, checks the
+bin directory kappy picks, tests/kappy with pytest). kappy looks in:
+`kappa_bin_path`; `$KAPPY_DIR/...` if set; the bundled `kappy/bin`; the
+source checkout (`KASIM_DIR`: `bin`, `_build/...`, `rust/target/release`);
+`PATH`. Version: `KAPPY_VERSION`, else `KAPPA_VERSION` (the release tag
+without `v`, the same variable as the binaries' `--version`), else `git
+describe` of a `v*` tag, else `4.1.2+g<sha>`. Windows wheels have no
+switchman (KappaStd needs Linux or macOS). CI: `kappy.yml` (wheel build
+and test on Linux, macOS, Windows when kappy changes) and wheels in
+`rust-release.yml` (tags only; attached to the GitHub release, not
+PyPI). Linux x86_64 wheel built and tested on PBS with nothing else
+visible: `manylinux_2_34` native, `manylinux2014` with zig, tests/kappy
+10 passed from both. Also fixed in this batch: the first CI run of
+`rust.yml` (clippy of a newer stable: `items_after_test_module` in
+`kappa-terms/src/alg_expr.rs`; test module moved to the end, and the
+workflows pinned to Rust 1.100.0, the gates' toolchain; the CI commands
+pass on PBS, job 374740; cross-target clippy `-D warnings` clean, job
+374788). Live gate green with the Phase 13 counts (374732, 374736-374739).
+TESTING.md §9; rust/README.md, "kappy".
+
 ### Phase 15: GUI in Rust (Tauri 2 + Leptos)
 The OCaml/js_of_ocaml web UI (`gui/`, `js/`, the JS workers) was out of
 scope for the rewrite. Replace it, without Electron:

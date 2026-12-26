@@ -7,6 +7,15 @@
 # release profile without debug information) and report the tag as their
 # version (KAPPA_VERSION, DV-2). KappaSwitchman is Unix only and is not in
 # the Windows archive (rust/README.md, "Platforms").
+#
+# kappy (Phase 14): each build job also packs the same binaries into a kappy
+# platform wheel (dev/kappy/build-wheel.sh; on Linux the agents are rebuilt
+# against glibc 2.17 with cargo-zigbuild and auditwheel gives the wheel the
+# manylinux2014 tag; the Windows wheel has no KappaSwitchman, so KappaStd needs Linux or
+# macOS) and tests it where the runner can run it (tests/kappy against the
+# installed wheel); the pure wheel (Python only) is built once. The wheels
+# (version = the tag without its v) are attached to the GitHub release and
+# are not uploaded to PyPI.
 name: rust-release
 
 on:
@@ -18,6 +27,10 @@ permissions:
   contents: read
 
 env:
+  # the compiler and clippy of the PBS gates (rust/README.md, "Continuous
+  # integration and releases"): a new stable release cannot break CI with
+  # new lints; raise it together with the gates
+  RUST_TOOLCHAIN: "1.100.0"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
@@ -52,8 +65,8 @@ jobs:
 
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --target "$TARGET"
-          rustup default stable
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target "$TARGET"
+          rustup default "$RUST_TOOLCHAIN"
 
       - name: Build
         working-directory: rust
@@ -82,6 +95,32 @@ jobs:
           # smoke test, where the runner can run the target (not x86_64 macOS on an arm64 runner)
           case "$TARGET" in x86_64-apple-darwin) ;; *) "./$name/KaSim$ext" --version ;; esac
 
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: kappy wheel
+        run: |
+          case "$TARGET" in
+            *linux*)
+              # rebuilt against glibc 2.17 with cargo-zigbuild (the archive
+              # above is packed already): a manylinux2014 wheel that installs
+              # on older distributions than the manylinux_2_34 tag of a native
+              # build on this runner
+              python -m pip install auditwheel patchelf ziglang cargo-zigbuild
+              whl=$(dev/kappy/build-wheel.sh --target "$TARGET" --glibc 2.17 --out dist | tail -1) ;;
+            *)
+              whl=$(dev/kappy/build-wheel.sh --target "$TARGET" --bin-dir "rust/target/$TARGET/dist" --out dist | tail -1) ;;
+          esac
+          echo "WHEEL=$whl" >> "$GITHUB_ENV"
+          python -m zipfile -l "$whl"
+
+      - name: kappy wheel test
+        # not x86_64 macOS on an arm64 runner (its Python cannot install the wheel)
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: dev/kappy/test-wheel.sh "$WHEEL" "$RUNNER_TEMP/venv"
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
@@ -90,10 +129,40 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.sha256
+            dist/*.whl
+          if-no-files-found: error
+
+  pure-wheel:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      KAPPA_VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: kappy pure wheel
+        run: |
+          whl=$(dev/kappy/build-wheel.sh --pure --out dist | tail -1)
+          python -m zipfile -l "$whl"
+          dev/kappy/test-wheel.sh "$whl" "$RUNNER_TEMP/venv"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: kappy-pure-wheel
+          path: dist/*.whl
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [build, pure-wheel]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -108,7 +177,7 @@ jobs:
         working-directory: dist
         run: |
           ls -l
-          sha256sum -- *.tar.gz *.zip > SHA256SUMS
+          sha256sum -- *.tar.gz *.zip *.whl > SHA256SUMS
           cat SHA256SUMS
 
       - name: Release
@@ -118,4 +187,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Kappa tools (Rust) $GITHUB_REF_NAME" --generate-notes \
-            ./*.tar.gz ./*.zip ./*.sha256 SHA256SUMS
+            ./*.tar.gz ./*.zip ./*.sha256 ./*.whl SHA256SUMS

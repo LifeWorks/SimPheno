@@ -23,7 +23,9 @@ OCaml in the repository (PLAN.md §12, phases 11–16). Phases 11–12 froze
 the oracle into golden files and removed every OCaml tool from the build;
 Phase 13 (13, a2cbf9958) adds `cargo install`, the `dist` profile,
 builds without git, the `KAPPA_ORACLE=none` test mode, Linux aarch64,
-macOS and Windows support, and the CI and release workflows.
+macOS and Windows support, and the CI and release workflows; Phase 14
+(14, uncommitted) packages kappy as wheels that bundle the Rust agents
+(see "kappy").
 
 The plan, the test strategy and the full progress log are in
 [`docs/rust-rewrite/PLAN.md`](../docs/rust-rewrite/PLAN.md).
@@ -172,8 +174,9 @@ a failed `exec` through a close-on-exec pipe, which has no Windows
 counterpart without a new process and I/O model. On Windows its binary
 only prints that it is not available and exits with code 2 (the
 `switchman` library is `#[cfg(unix)]`), and the release archive leaves it
-out; kappy's `KappaStd` therefore needs Linux or macOS (the agents
-themselves can be driven directly). Other differences on Windows
+out, as does the Windows kappy wheel (see "kappy"); kappy's `KappaStd`
+therefore needs Linux or macOS (the agents themselves can be driven
+directly). Other differences on Windows
 (`ocaml_compat::sys`):
 
 - file and directory permission bits are not set (`0o640` logs, `0o775`
@@ -244,6 +247,29 @@ Status (13, a2cbf9958).
   (`.zip` on Windows) with a `.sha256` file; and creates a GitHub release
   named after the tag with the archives, their checksums and
   `SHA256SUMS`.
+- `.github/workflows/kappy.yml` (14, uncommitted) runs on pushes and pull
+  requests that touch kappy (`kappy/`, `tests/kappy/`, `pyproject.toml`,
+  `hatch_build.py`, `dev/kappy/`, the workflow): it builds a platform
+  wheel with `dev/kappy/build-wheel.sh` (the `dist` profile without its
+  fat LTO, to be quick), installs it into a new virtual environment and
+  runs `dev/kappy/test-wheel.sh` (tests/kappy against the installed
+  wheel), on Linux x86_64, macOS arm64 and Windows x86_64, plus the pure
+  wheel on Linux. The wheels stay workflow artifacts for 7 days. The
+  release workflow also builds a kappy wheel per target from the same
+  binaries (on Linux rebuilt against glibc 2.17 with cargo-zigbuild, for
+  a `manylinux2014` wheel), tests it where the runner can run it (not
+  x86_64 macOS on the arm64 runner), builds the pure wheel, and attaches
+  the wheels to the GitHub release. Nothing is uploaded to PyPI.
+- **Toolchain pin** (14, uncommitted). The three workflows install Rust
+  1.100.0 (`RUST_TOOLCHAIN` in each workflow's `env`), the compiler and
+  clippy of the PBS gates, not `stable`: the first CI run of `rust.yml`
+  took a newer stable whose clippy has a lint that 1.100.0 does not
+  report (`items_after_test_module` for a `use` after the test module of
+  `kappa-terms/src/alg_expr.rs`; the module is now at the end of the
+  file, and the clippy of the newest stable, 1.101.0, is clean on Linux
+  too, job 374788). Raise the pin together with the toolchain of the gates, after
+  `cargo clippy --workspace --all-targets -- -D warnings` is clean with
+  the new version.
 - Neither workflow needs OCaml or the golden set. The differential gates
   (TESTING.md) stay on the cluster: the golden set (`b6-v1`, 679 MB) is
   not published.
@@ -386,13 +412,110 @@ reproduce them, as OCaml does; tests pin the first three.
 explains how the test gates still check the fixed tools strictly. The
 current state of every bug is in UPSTREAM_BUGS.md.
 
-## Using the Rust tools with kappy and the agents
+## kappy
 
-The Python client `kappy` (`KappaStd`, in `kappy/kappa_std.py`) starts
-`KappaSwitchman` from a bin directory. The switchman starts `KaMoHa`,
-`KaSimAgent` and `KaSaAgent` from the directory of its own executable
-(`/proc/self/exe` on Linux; Linux and macOS only, see "Platforms"). `rust/target/release/` contains all four, so you can
-pass it directly:
+Status (14, uncommitted). The Python client `kappy` (`kappy/` at the top
+of the repository; `KappaStd` in `kappy/kappa_std.py`) starts
+`KappaSwitchman`, which starts `KaMoHa`, `KaSimAgent` and `KaSaAgent`
+from the directory of its own executable (`/proc/self/exe` on Linux;
+Linux and macOS only, see "Platforms"). kappy launches nothing else (the
+switchman never starts `KaStor`, as upstream).
+
+### Install from a wheel
+
+A platform wheel, `kappy-V-py3-none-PLAT.whl`, holds kappy and those four
+agents in `kappy/bin/`; nothing else is needed (no OCaml, no Rust, no
+binary on `PATH`):
+
+```sh
+python3 -m venv venv
+venv/bin/pip install kappy-4.1.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+venv/bin/python -c 'import kappy; c = kappy.KappaStd()
+c.add_model_string("%agent: A(x)\n%init: 10 A()\n"); c.project_parse()
+print(kappy.__version__, c.analyses_contact_map())'
+```
+
+The wheels have no Python dependency and work with any Python 3.8 or
+later (`py3-none`: the binaries do not link to Python). The release
+workflow builds one per target (see "Continuous integration and
+releases"): Linux x86_64 and aarch64 (`manylinux2014`, glibc 2.17 or
+later), macOS arm64 (11.0 or later) and x86_64 (10.12 or later), and
+Windows x86_64. **The Windows wheel has no `KappaSwitchman`** (it does
+not exist on Windows), only `KaMoHa`, `KaSimAgent` and `KaSaAgent`:
+`KappaStd` needs Linux or macOS and raises `KappaError` on Windows;
+`kappy`'s Python part (`KappaComplex`, `KappaSnapshot`, ...) works
+everywhere. The pure wheel `kappy-V-py3-none-any.whl` (also what
+`pip install .` or an sdist builds) is the Python code only, for other
+platforms or one's own binaries.
+
+Where `KappaStd` finds the binaries (`kappy/kappa_std.py`,
+`candidate_bin_dirs()`), first match wins:
+
+1. `KappaStd(kappa_bin_path=DIR)`: DIR, no search;
+2. `KAPPY_DIR` (if set): `$KAPPY_DIR/bin`,
+   `$KAPPY_DIR/_build/install/default/bin`, `$KAPPY_DIR/_build/default/bin`;
+3. `kappy/bin`, the binaries bundled in the wheel;
+4. a source checkout, below `KASIM_DIR` (default: the directory above the
+   `kappy` package; `$KASIM_DIR` if set): `bin`,
+   `_build/install/default/bin`, `_build/default/bin`, `rust/target/release`;
+5. the directory of a `KappaSwitchman` on `PATH`.
+
+A directory counts if it holds `KappaSwitchman`. With none, `KappaStd()`
+raises `KappaError` and lists where it looked (before Phase 14 it tried
+to run a missing `bin/KappaSwitchman`). `kappy.__version__` is the wheel
+version.
+
+### Build a wheel locally
+
+```sh
+python3 -m venv /tmp/wenv && /tmp/wenv/bin/pip install auditwheel patchelf
+PYTHON=/tmp/wenv/bin/python dev/kappy/build-wheel.sh          # -> build/wheels/kappy-...whl
+PYTHON=/tmp/wenv/bin/python dev/kappy/test-wheel.sh build/wheels/kappy-*-manylinux*.whl /tmp/kenv
+```
+
+`dev/kappy/build-wheel.sh` builds the four agents with the `dist` profile
+(`cargo build --profile dist --target T --bin ...`), then the wheel with
+pip (`pip wheel`, build backend hatchling, fetched by pip), with
+`KAPPY_BIN_DIR` pointing at the binaries; on Linux, `auditwheel repair`
+then gives it the most compatible manylinux tag the binaries allow (it
+only retags: the agents need only libc, libm and libgcc_s). Options:
+`--target T` (a Rust target triple; sets the platform tag), `--bin-dir
+DIR` (binaries built elsewhere, e.g. `rust/target/T/dist`), `--glibc 2.17`
+(Linux: build with `cargo zigbuild` against glibc 2.17, `pip install
+ziglang cargo-zigbuild`; gives `manylinux2014`), `--plat TAG`,
+`--no-repair`, `--pure`, `--out DIR` (default `build/wheels`, ignored by
+git). A native build on a glibc 2.34+ system (RHEL 9, Ubuntu 22.04) is
+`manylinux_2_34`. `dev/kappy/test-wheel.sh WHEEL VENV [DATA]` installs a
+wheel into a new virtual environment and runs tests/kappy against it
+(docs/rust-rewrite/TESTING.md §9).
+
+**Packaging choices.** `pyproject.toml` with the hatchling backend and a
+build hook (`hatch_build.py`) replaces `setup.py` and `MANIFEST.in`
+(removed with `kappy/dummy.c`, the empty C extension that made setuptools
+write a platform wheel, and `dev/build_wheel.sh`/`dev/Dockerfile`, the
+OCaml manylinux build). The binaries are built by cargo first and put
+into the wheel by the hook (`force_include`, platform tag `py3-none-PLAT`,
+`Root-Is-Purelib: false`), rather than by maturin with `bindings = "bin"`:
+maturin builds the binaries of one crate, and the four agents come from
+four crates (`switchman`, `kamoha`, `kasim`, `kasa`), it would install
+them as scripts on `PATH` (the switchman then has to be found there), and
+it would build the tools a second time in the release workflow instead
+of reusing the binaries of the release archives. The cost is the
+two-step build, which `build-wheel.sh` hides.
+
+**Version.** Computed by `hatch_build.py`, first match wins:
+`KAPPY_VERSION`; `KAPPA_VERSION` without its leading `v` (the release
+workflow sets it to the tag, so the wheel of `v4.1.3` is `4.1.3`, and the
+bundled binaries' `--version` says `v4.1.3`, DV-2); `git describe --tags
+--match 'v[0-9]*'` of the checkout (`v4.1.3` → `4.1.3`, 5 commits later
+`4.1.3.post5+g<sha>`, `.dirty` with local changes); the version an sdist
+recorded; else `fallback-version` of `pyproject.toml` (4.1.2, the version
+of the last `setup.py`) `+g<sha>`. The crate version (0.1.0) is not used.
+
+### Using the agents of a build directory
+
+`rust/target/release/` contains all four agents, so you can pass it
+directly:
 
 ```python
 from kappy import KappaStd

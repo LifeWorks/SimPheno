@@ -1079,3 +1079,89 @@ KaStor CLI 5/5 and interactive 124 (374614). `KAPPA_ORACLE=none` under
 not a gate, left in the working directory were removed: `KaDE
 n_phos_sites_10.ka -syntax 3 -d DIR` writes `./output/profiling.html`
 whatever `-d` says, and the OCaml KaDE does the same, job 374659).
+
+## 9. Phase 14: kappy wheels (14, uncommitted)
+
+**The wheel test.** `dev/kappy/test-wheel.sh WHEEL VENV [DATA]` creates a
+virtual environment, installs the wheel and pytest into it, and from a
+scratch directory (not the repository root, whose `kappy/` must not be
+imported) runs `dev/kappy/check_wheel.py` with the environment's Python
+(`-I`): the version is set (`kappy/_version.py`), kappy is imported from
+the environment; for a platform wheel with `KappaSwitchman`, every
+bundled binary is executable, `BIN_DIR` is the bundled `kappy/bin` (with
+`KASIM_DIR` set to the test data, so the source-checkout candidates come
+after it), `KappaStd()` starts the bundled switchman, a model parses, and
+the switchman's three children (Linux: `/proc/*/stat` and `/proc/*/exe`)
+are exactly `KaMoHa`, `KaSimAgent` and `KaSaAgent` from `kappy/bin`; the
+same through `kappa_bin_path` and `KAPPY_DIR` with a copy of the bin
+directory elsewhere. Then pytest runs `tests/kappy` (`test_std.py`,
+`test_snapshots.py`; `-k "not _KappaClientTest"`: the abstract base
+class that nose skipped by its name, pytest would collect it, 6
+deselected). A wheel without `KappaSwitchman` (pure, or Windows) runs
+`test_snapshots.py` only and checks that `KappaStd()` raises
+`KappaError`. CI (`kappy.yml`, and the release workflow) runs the same
+script.
+
+**PBS run** (scripts in `runs/11/p14`): `wheel.sh` builds both wheels
+with `dev/kappy/build-wheel.sh` (job 374727): the platform wheel
+`kappy-4.1.2+g09fedd474.dirty-py3-none-manylinux_2_34_x86_64.whl`, 5.4 MB
+(13.9 MB unpacked: KaSaAgent 7.3 MB, KaSimAgent 3.5 MB, KaMoHa 1.7 MB,
+KappaSwitchman 1.3 MB, the `dist` profile), `Root-Is-Purelib: false`,
+bundled binaries byte-identical to `rust/target/x86_64-unknown-linux-gnu/dist`;
+`auditwheel show`: consistent with `manylinux_2_34_x86_64` only (the
+newest symbol version is `GLIBC_2.34`, from linking against the node's
+glibc 2.34; only libc, libm and libgcc_s); the pure wheel
+`kappy-...-py3-none-any.whl`, 21 kB. `test.sh` (job 374729) runs
+`test-wheel.sh` with nothing else visible: `env -i`,
+`PATH=/usr/bin:/bin`, tmpfs over `_build` (the OCaml binaries),
+`rust/target` (the Rust binaries), `~/.opam`, `~/.cargo` and
+`runs/11/patched*`, and the test data copied to `runs/11/p14/data`
+(examples, `tests/kappy`, `file_order`: `KASIM_DIR` without a bin
+directory). Platform wheel (Python 3.9, fresh venv): bundled `kappy/bin`
+picked, agents from `kappy/bin`, `kappa_bin_path` and `KAPPY_DIR` OK,
+tests/kappy 10 passed, 6 deselected; pure wheel: `KappaError` without
+binaries, `test_snapshots.py` 3 passed. **manylinux2014**: `zig.sh` (job
+374730) builds the four agents with `cargo zigbuild --target
+x86_64-unknown-linux-gnu.2.17` (cargo-zigbuild 0.25.1, ziglang 0.17.1,
+from PyPI into the build venv) — newest symbol `GLIBC_2.17`, 15 % to 18 %
+smaller — and auditwheel tags that wheel
+`manylinux2014_x86_64.manylinux_2_17_x86_64` (5.1 MB); the same hidden
+test passes with it (job 374733), and so does `build-wheel.sh --glibc
+2.17` end to end (job 374794). The zig-built agents behave as the native
+ones: `switchman_compare.py` native against zig SAME 1499/1499 (the
+recorded kappy sessions of the gate + random + mutants) and
+`kamoha_compare.py` SAME 3844/3844 (job 375012). The release workflow
+builds the Linux wheels that way. The final wheels (job 374793, the final
+`build-wheel.sh`) pass the hidden test with Python 3.9 and 3.11.
+Versions (job 374795): `KAPPA_VERSION=v4.1.3` gives `kappy-4.1.3`,
+`v4.2.0-rc1` gives `4.2.0rc1`, `KAPPY_VERSION` wins over it, `vbogus` is
+an error, no variable and no `v*` tag gives `4.1.2+g<sha>.dirty`; an
+sdist built with `v4.1.3` and rebuilt into a wheel outside git keeps
+`4.1.3` (its `kappy/_version.py`).
+
+**CI reproduction** (the first `rust.yml` run failed in clippy):
+`ci.sh` runs the workflow's commands with the pinned toolchain 1.100.0
+under `hide13.sh` (OCaml, Python, golden sets hidden, `KAPPA_ORACLE=none`)
+in its own target directory: release build, `cargo clippy --workspace
+--all-targets --locked -- -D warnings` (debug profile) 0 errors, `cargo
+test --release --workspace` (CI profile overrides) 327 passed, 0 failed,
+2 ignored, 90 SKIP lines (job 374740). Cross-target clippy with the same
+flags (`xcheck.sh`): aarch64 Linux, x86_64 and arm64 macOS, x86_64
+Windows MSVC, 0 errors 0 warnings; the newest stable (1.101.0, installed
+into a separate `RUSTUP_HOME`) is clippy-clean on Linux with the moved
+test module (job 374788). Workflows: PyYAML, actionlint 1.7.7 and
+shellcheck 0.10.0 clean, also on `dev/kappy/*.sh` (job 374792).
+
+**Phase 14 gates** (14, uncommitted) (scripts in `runs/11/p14`, copies of
+`runs/11/p13`'s; the whole set, `rust/` changed): build and clippy (0
+warnings, 124 test executables, job 374732); live: `testsA` 123
+binaries, 325 passed, 0 failed, `fuzz_regressions` 20/20 under load
+(374736); `testsB` (`oracle_influence`) 2 passed in 2345 s (374737);
+`rest1` integration 159 and 264, kasa cli 140, kade compare OK
+(integration SAME 67, cli SAME 123 + KNOWN 8, fuzz SAME 2368 + KNOWN 93,
+DIFF 0), unpatched `.ref` check 0 (374738); `rest2` kasa agent SAME 2010,
+lockstep 57, kamoha 3841 + 3 UB-151, agents cli 81/82 + 1 UB-152, agent
+stack (direct 453, switchman 39, tests/kappy OK with the changed
+`kappy/kappa_std.py` through `KAPPY_DIR`, malformed 540, AST 2000 × 2),
+switchman 1499 (374739): the counts of Phase 13. No stray files (the
+stray check lists only the new untracked Phase 14 files).

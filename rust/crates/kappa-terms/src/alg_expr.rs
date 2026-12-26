@@ -542,48 +542,6 @@ pub fn try_print_bool<M, I>(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kappa_ds::json_read::{to_int, to_string};
-
-    type E = AlgExpr<i64, String>;
-
-    fn roundtrip(e: &Annoted<E>) {
-        let files: Vec<String> = vec![String::new(), "f.ka".into()];
-        let rc: Vec<Rc<str>> = files.iter().map(|s| Rc::from(s.as_str())).collect();
-        let fm = |m: &i64| Json::Int(*m);
-        let fi = |s: &String| Json::str(s.as_str());
-        let j = annoted_e_to_yojson(&files, &fm, &fi, e);
-        let back = annoted_e_of_yojson(&rc, &to_int, &to_string, &j).unwrap();
-        assert_eq!(&back, e);
-    }
-
-    #[test]
-    fn json_roundtrip() {
-        let v = |s: &str| Box::new((E::AlgVar(s.into()), Loc::dummy()));
-        let cond = BoolExpr::BinBoolOp(
-            BinBoolOp::Or,
-            Box::new((BoolExpr::CompareOp(CompareOp::Greater, v("a"), Box::new(int(3))), Loc::dummy())),
-            Box::new((BoolExpr::UnBoolOp(UnBoolOp::Not, Box::new((BoolExpr::True, Loc::dummy()))), Loc::dummy())),
-        );
-        let e = E::If(
-            Box::new((cond, Loc::dummy())),
-            Box::new((E::BinAlgOp(BinAlgOp::Sum, v("x"), Box::new(float(2.5))), Loc::dummy())),
-            Box::new((
-                E::UnAlgOp(UnAlgOp::UMinus, Box::new((E::DiffToken(v("y"), "t".into()), Loc::dummy()))),
-                Loc::dummy(),
-            )),
-        );
-        roundtrip(&(e, Loc::dummy()));
-        roundtrip(&(E::StateAlgOp(StateAlgOp::TimeVar), Loc::dummy()));
-        roundtrip(&(E::Const(Nbr::I64(5)), Loc::dummy()));
-        roundtrip(&(E::Const(Nbr::F(f64::INFINITY)), Loc::dummy()));
-        roundtrip(&(E::KappaInstance(4), Loc::dummy()));
-        roundtrip(&(E::DiffKappaInstance(v("z"), 7), Loc::dummy()));
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Dependencies, constant propagation (compile time)
 // ---------------------------------------------------------------------------
@@ -920,5 +878,47 @@ impl<M: Clone> Propagate<'_, '_, M> {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kappa_ds::json_read::{to_int, to_string};
+
+    type E = AlgExpr<i64, String>;
+
+    fn roundtrip(e: &Annoted<E>) {
+        let files: Vec<String> = vec![String::new(), "f.ka".into()];
+        let rc: Vec<Rc<str>> = files.iter().map(|s| Rc::from(s.as_str())).collect();
+        let fm = |m: &i64| Json::Int(*m);
+        let fi = |s: &String| Json::str(s.as_str());
+        let j = annoted_e_to_yojson(&files, &fm, &fi, e);
+        let back = annoted_e_of_yojson(&rc, &to_int, &to_string, &j).unwrap();
+        assert_eq!(&back, e);
+    }
+
+    #[test]
+    fn json_roundtrip() {
+        let v = |s: &str| Box::new((E::AlgVar(s.into()), Loc::dummy()));
+        let cond = BoolExpr::BinBoolOp(
+            BinBoolOp::Or,
+            Box::new((BoolExpr::CompareOp(CompareOp::Greater, v("a"), Box::new(int(3))), Loc::dummy())),
+            Box::new((BoolExpr::UnBoolOp(UnBoolOp::Not, Box::new((BoolExpr::True, Loc::dummy()))), Loc::dummy())),
+        );
+        let e = E::If(
+            Box::new((cond, Loc::dummy())),
+            Box::new((E::BinAlgOp(BinAlgOp::Sum, v("x"), Box::new(float(2.5))), Loc::dummy())),
+            Box::new((
+                E::UnAlgOp(UnAlgOp::UMinus, Box::new((E::DiffToken(v("y"), "t".into()), Loc::dummy()))),
+                Loc::dummy(),
+            )),
+        );
+        roundtrip(&(e, Loc::dummy()));
+        roundtrip(&(E::StateAlgOp(StateAlgOp::TimeVar), Loc::dummy()));
+        roundtrip(&(E::Const(Nbr::I64(5)), Loc::dummy()));
+        roundtrip(&(E::Const(Nbr::F(f64::INFINITY)), Loc::dummy()));
+        roundtrip(&(E::KappaInstance(4), Loc::dummy()));
+        roundtrip(&(E::DiffKappaInstance(v("z"), 7), Loc::dummy()));
     }
 }

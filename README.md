@@ -114,15 +114,17 @@ you'll be only a `make all` away from getting Kappa binaries...
 
 You should be able to `pip install kappy`.
 
-- Under MacOS and linux (and if you're not using a python version so
-  cutting edge that we haven't notice its release yet), _wheels_ that
-  contain the core binaries should be available.
-- For other platforms/python versions, you need to get kappa agents by
-  yourself thanks to the *opam* package manager by `opam install
-  kappa-binaries kappa-agents` (or use an externaly hosted REST API)
-- In order to develop in kappy and run all its tests, you need to
-  follow the "get your own build section" above as well as install
-  _requests_ (and _future_).
+- The platform _wheels_ bundle the agents kappy needs (the Rust port's
+  `KappaSwitchman`, `KaMoHa`, `KaSimAgent` and `KaSaAgent`): Linux
+  (x86_64, aarch64; glibc 2.17 or later), macOS (arm64, x86_64) and
+  Windows. `KappaStd` needs Linux or macOS: there is no `KappaSwitchman`
+  on Windows, where only kappy's Python part works.
+- On other platforms the pure wheel installs the Python code only: point
+  `KappaStd(kappa_bin_path=...)` (or `KAPPY_DIR`) at a directory with the
+  agents, e.g. `rust/target/release` of a `cargo build --release`.
+- Building and testing a wheel, and where kappy looks for the agents:
+  [rust/README.md](rust/README.md), "kappy". kappy has no Python
+  dependency; its tests need _pytest_.
 
 ## Usage
 

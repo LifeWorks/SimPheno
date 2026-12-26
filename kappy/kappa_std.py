@@ -9,6 +9,7 @@ import threading
 import json
 
 import os
+import shutil
 from io import DEFAULT_BUFFER_SIZE
 
 from .kappa_common import KappaError, PlotLimit, FileMetadata, File, \
@@ -17,21 +18,43 @@ from .kappa_common import KappaError, PlotLimit, FileMetadata, File, \
 from .kappa_graph import KappaSnapshot
 
 
+SWITCHMAN = 'KappaSwitchman.exe' if os.name == 'nt' else 'KappaSwitchman'
+
+# where a platform wheel puts the Rust agents (pyproject.toml, hatch_build.py)
+BUNDLED_BIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               'bin')
+
+
+def candidate_bin_dirs():
+    """The directories find_agent_bin() tries, in order:
+    1. $KAPPY_DIR/bin, $KAPPY_DIR/_build/install/default/bin and
+       $KAPPY_DIR/_build/default/bin, when KAPPY_DIR is set;
+    2. kappy/bin, the agents bundled in a platform wheel;
+    3. below KASIM_DIR (a source checkout: the parent of the kappy package
+       or $KASIM_DIR): bin, _build/install/default/bin,
+       _build/default/bin, then rust/target/release;
+    4. the directory of a KappaSwitchman found on PATH.
+    (kappa_bin_path, the argument of KappaStd, bypasses the search.)"""
+    dune_dirs = ['', '_build/install/default', '_build/default']
+    dirs = []
+    if 'KAPPY_DIR' in os.environ:
+        dirs += [os.path.join(KAPPY_DIR, d, 'bin') for d in dune_dirs]
+    dirs.append(BUNDLED_BIN_DIR)
+    dirs += [os.path.join(KASIM_DIR, d, 'bin') for d in dune_dirs]
+    dirs.append(os.path.join(KASIM_DIR, 'rust', 'target', 'release'))
+    on_path = shutil.which(SWITCHMAN)
+    if on_path:
+        dirs.append(os.path.dirname(os.path.realpath(on_path)))
+    return dirs
+
+
 def find_agent_bin():
-    potential_dirs = []
-    for base_dir in [KAPPY_DIR, KASIM_DIR]:
-        for dune_build_dir in ['', '_build/install/default', '_build/default']:
-            potential_dirs.append(os.path.join(base_dir, dune_build_dir))
-    agent_names = ['KappaSwitchman']
-    bin_dir = None
-    for potential_dir in potential_dirs:
-        bin_dir = os.path.join(potential_dir, 'bin')
-        if not os.path.exists(bin_dir):
-            continue
-        contents = os.listdir(bin_dir)
-        if all([agent in contents for agent in agent_names]):
-            break
-    return bin_dir
+    """The first directory of candidate_bin_dirs() that holds
+    KappaSwitchman, or None."""
+    for bin_dir in candidate_bin_dirs():
+        if os.path.isfile(os.path.join(bin_dir, SWITCHMAN)):
+            return bin_dir
+    return None
 
 
 BIN_DIR = find_agent_bin()
@@ -57,7 +80,14 @@ class KappaStd(KappaApi):
             if BIN_DIR is None:
                 # binaries must either exist in kappy directory or
                 # their location must be passed to this class
-                raise KappaError("Kappa binaries not found.")
+                if os.name == 'nt':
+                    raise KappaError(
+                        "Kappa binaries not found: KappaStd needs "
+                        "KappaSwitchman, which runs on Linux and macOS "
+                        "only.")
+                raise KappaError(
+                    "Kappa binaries not found (looked in: %s)." %
+                    ", ".join(candidate_bin_dirs()))
             kappa_bin_path = BIN_DIR
         switch_args = [os.path.join(kappa_bin_path, "KappaSwitchman"),
                        "--delimiter",

@@ -1,0 +1,67 @@
+# kappy, the Python client of the Kappa tools (Phase 14 of
+# docs/rust-rewrite/PLAN.md; replaces setup.py and MANIFEST.in).
+#
+# Two kinds of wheel come out of this file (rust/README.md, "kappy"):
+#
+# - a platform wheel, kappy-V-py3-none-PLAT.whl, that bundles the Rust
+#   agents (KappaSwitchman, KaMoHa, KaSimAgent, KaSaAgent) in kappy/bin/.
+#   The binaries are built by cargo beforehand and put in by
+#   hatch_build.py when KAPPY_BIN_DIR names their directory;
+#   dev/kappy/build-wheel.sh does both steps.
+# - without KAPPY_BIN_DIR (plain `pip install .`, the sdist), a pure wheel
+#   kappy-V-py3-none-any.whl: the Python code only. KappaGraph and the
+#   snapshot classes work as they are; KappaStd then needs a bin directory
+#   (kappa_bin_path or KAPPY_DIR).
+#
+# The version is computed by hatch_build.py: KAPPY_VERSION, else
+# KAPPA_VERSION (the release tag, v stripped; the variable that also sets
+# the binaries' --version), else `git describe --tags --match 'v[0-9]*'`,
+# else the version recorded in an sdist, else the fallback below with
+# +g<commit>.
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kappy"
+dynamic = ["version"]
+description = "Wrapper to interact with the Kappa tool suite"
+readme = "README.md"
+license = "LGPL-3.0-only"
+license-files = ["LGPL-LICENSE"]
+authors = [{ name = "Kappa-Dev", email = "kappa-dev@listes.sc.univ-paris-diderot.fr" }]
+requires-python = ">=3.8"
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.urls]
+Homepage = "https://kappalanguage.org"
+Source = "https://github.com/Kappa-Dev/KappaTools"
+
+[tool.hatch.metadata.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["kappy"]
+exclude = ["kappy/bin", "__pycache__", "*.pyc"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["kappy", "hatch_build.py", "README.md", "LGPL-LICENSE"]
+exclude = ["kappy/bin", "__pycache__", "*.pyc"]
+
+[tool.kappy]
+# used only when neither the environment nor git gives a version (see above)
+fallback-version = "4.1.2"

@@ -35,7 +35,7 @@ index 7b4e7fe2f..098cc735a 100644
  (flags (:standard -w @a
 
 ## Generate kappy wheels
-$ cd dev
-$ docker build -t manylinux_opam_2010_x_6_64 .
-$ mkdir bidule && chmod 777 bidule
-$ docker run -v $PWD/bidule:/io/wheelhouse manylinux_opam_2010_x_6_64 ./build_wheel.sh the_tag_to_build
+The wheels bundle the Rust agents now (pyproject.toml, hatch_build.py):
+$ dev/kappy/build-wheel.sh
+See rust/README.md, "kappy". (The OCaml manylinux docker build, dev/Dockerfile and
+dev/build_wheel.sh, which used setup.py, are gone.)

@@ -26,6 +26,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # the compiler and clippy of the PBS gates (rust/README.md, "Continuous
+  # integration and releases"): a new stable release cannot break CI with
+  # new lints; raise it together with the gates
+  RUST_TOOLCHAIN: "1.100.0"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   KAPPA_ORACLE: none
@@ -72,8 +76,8 @@ jobs:
 
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+          rustup default "$RUST_TOOLCHAIN"
           rustc --version
           cargo --version
 
