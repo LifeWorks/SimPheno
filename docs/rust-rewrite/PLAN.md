@@ -43,7 +43,7 @@ Remaining wrap-up items:
   oracle runs/11/patched-b4 (KaSa patches; UB-106 shares UB-105's patch).
   UB-130 not fixed: its proposed fix makes the pairs-of-bonds analysis
   unsound (UB-154, filed). UB-153 filed (stochastic classes: phantom site).
-  Batch b5 (b5, uncommitted): UB-41..UB-52, UB-80, UB-81, UB-82, UB-90,
+  Batch b5 (b5, 6aa0f8d19): UB-41..UB-52, UB-80, UB-81, UB-82, UB-90,
   UB-101, UB-103, UB-111..UB-115, UB-132, UB-133, UB-134, UB-138, UB-139,
   UB-153 fixed in Rust (toolset storages and maps, mvbdu helpers, KaSa
   latent bugs and error logs, the counting engine, the stochastic classes'

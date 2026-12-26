@@ -30,9 +30,9 @@ UB-110, UB-118, UB-123, UB-125, UB-127, UB-129, UB-149; KaSa (b4,
 KaSa fixes of batch b4" below).
 Batch b5 (UB-41..UB-50, UB-51, UB-82, UB-101, UB-103, UB-111..UB-113,
 UB-115, UB-133, UB-134, UB-139, UB-153; toolset storages, KaSa latent
-bugs, mvbdu helpers, the counting engine (b5, uncommitted)): strict
+bugs, mvbdu helpers, the counting engine (b5, 6aa0f8d19)): strict
 comparison against the patched OCaml ("Patched fixes of batch b5" below).
-Current combined patched oracle: runs/11/patched-b5/bin (b5, uncommitted).
+Current combined patched oracle: runs/11/patched-b5/bin (b5, 6aa0f8d19).
 Before: runs/11/patched-b4/bin (b4, 18b3c5336).
 
 ## Problem
@@ -1120,7 +1120,7 @@ UPSTREAM_BUGS.md, "Batch b4 checks".
 
 ### Patched fixes of batch b5 (UB-41..UB-51, UB-82, UB-101, UB-103, UB-111..UB-113, UB-115, UB-133, UB-134, UB-139, UB-153)
 
-**Status: Fixed in Rust (b5, uncommitted).** Every entry has `"rules": []`
+**Status: Fixed in Rust (b5, 6aa0f8d19).** Every entry has `"rules": []`
 and compares **strictly** against `$KNOWN_DIFFS_PATCHED_BIN`; all patches
 are line-neutral. With `"patched_kasa": true` (KaSa, KaSaAgent and the
 `oracle_kasa_*` stage tests use the patched KaSa):
