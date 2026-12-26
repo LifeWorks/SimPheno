@@ -1,18 +1,20 @@
 # Upstream KappaTools bugs found during the Rust rewrite
 
-Status: **all open; triaged 2026-12-22 (severity, affected outputs, Rust location, complete fix, fix order). Fix phase next.**
+Status (end of the rewrite, 2026-12-25): **140 entries; 133 fixed in Rust, 4 open, 3 with nothing to fix.** Fixed: every entry whose row below says "fixed in Rust" (commits from 7c8b2aa5a to 08ed64bb9, listed in PLAN.md §11, "After Phase 10"). Nothing to fix: UB-30 (not a bug any more: its cause was UB-18), UB-37 (Rust already equivalent to the fix) and UB-69 (not a bug). Open, with no sound fix designed: UB-104 (Low; the proposed fix adds malformed influence-map arcs), UB-130 (Low; its proposed fix makes the pairs-of-bonds analysis unsound, which is UB-154) and UB-154 (Medium, latent; masked by UB-130); UB-155 (Medium; KaStor merges stories of different depths; found during the wrap-up, cause not analysed, (wrap, uncommitted)). The GitHub issues of UB-104, UB-130 and UB-154 (#89, #115, #139) stay open, UB-155 has none yet; every other issue is closed. Triaged 2026-12-22 (severity, affected outputs, Rust location, complete fix, fix order).
 
-The rewrite reproduces OCaml KaSim bit for bit (PLAN.md, decision 2), so the
-Rust port currently reproduces every bug below *on purpose*, and a
-differential or unit test pins each one. Do not fix them piecemeal during
-the rewrite: a fix changes results versus the OCaml oracle and breaks the
-lockstep/golden comparisons that tell us the port is correct.
+The rewrite first reproduced OCaml bit for bit (PLAN.md, decision 2), so
+the Rust port reproduced every bug below *on purpose*, and a differential
+or unit test pinned each one. After the port, the bugs were fixed in
+Rust, one group per commit, each with the same fix as an OCaml patch for
+the gates' patched oracle or a known-diff rule (KNOWN_DIFFS.md); the
+pinning tests became regression tests of the correct behaviour. The three
+open entries are still reproduced, and pinned, as before.
 
 ## GitHub issues
 
 Every entry below has a GitHub issue in LifeWorks/SimPheno (label `upstream-bug` plus a severity label), created 2026-12-19 with the cause and a detailed fix plan; the mapping from UB id to issue is in `UPSTREAM_ISSUES.tsv`. The triage of 2026-12-22 merged the issues' corrections into the entries below (current line numbers, complete fixes, severities); where an entry and its issue disagree, the entry is newer (the issues listed as needing a text update have not been edited yet). Read both before fixing a bug. Close the issue in the commit that fixes it.
 
-## How to fix (after the rewrite)
+## How a bug was fixed (the workflow; TESTING.md section 5 has the current details)
 
 For each bug, in its own commit:
 
@@ -43,7 +45,7 @@ behaviour decision.
 
 ## Triage table
 
-Counts: High 8, Medium 22, Low 102, Cosmetic 6, None 1 (UB-120 and UB-121 raised to High on 2026-12-24; UB-116 and UB-131 raised to High, UB-137 raised to Medium and UB-149, UB-150, UB-151, UB-152 added on 2026-12-25; UB-58 raised to Medium after measurement (b3, 8773dd929); UB-153 (Low) and UB-154 (Medium) added (b4, 18b3c5336); UB-51 verified as latent, UB-46 and UB-104 found not latent, all still Low (b5, 6aa0f8d19)). Columns: severity; tools and outputs affected; Rust location (crate/file and function; details and pinning test in the entry); fix size; related entries (fix together or in order).
+Counts: High 8, Medium 23, Low 102, Cosmetic 6, None 1 (UB-120 and UB-121 raised to High on 2026-12-24; UB-116 and UB-131 raised to High, UB-137 raised to Medium and UB-149, UB-150, UB-151, UB-152 added on 2026-12-25; UB-58 raised to Medium after measurement (b3, 8773dd929); UB-153 (Low) and UB-154 (Medium) added (b4, 18b3c5336); UB-51 verified as latent, UB-46 and UB-104 found not latent, all still Low (b5, 6aa0f8d19); UB-155 (Medium) added (wrap, uncommitted)). Columns: severity; tools and outputs affected; Rust location (crate/file and function; details and pinning test in the entry); fix size; related entries (fix together or in order).
 
 | ID | Severity | Affects | Rust location | Size | Depends on / group |
 |---|---|---|---|---|---|
@@ -186,6 +188,7 @@ Counts: High 8, Medium 22, Low 102, Cosmetic 6, None 1 (UB-120 and UB-121 raised
 | UB-152 | Low | KappaSwitchman with a missing agent binary (racy answers, SIGPIPE death or hang) | `switchman/lib.rs Child::spawn` | S | formerly DV-5 item 2; fixed in Rust (OCaml unchanged) |
 | UB-153 | Low | KaSa `--compute-stochastic-flow-of-information --debugging-mode` (stochastic-class dump and, since UB-110, the error log) | `kappa-kasa/reachability_analysis/stochastic_classes.rs get_nsites / scan_rule_set` | S | UB-110; found in batch b4 (b4, 18b3c5336); fixed in Rust (b5, 6aa0f8d19) |
 | UB-154 | Medium (latent: masked by UB-130 on the `Snd` side) | KaSa reachability, "Properties of pairs of bonds" (unsound "always parallel" property) | `kappa-reachability/parallel_bonds.rs ParallelBondsDomain::apply_gen` (compatible-states branch) | M | UB-130 (blocks its fix); parallel_bonds(130-132); found in batch b4 (b4, 18b3c5336); still open (b5, 6aa0f8d19) |
+| UB-155 | Medium (wrong story counts; found at the end of the rewrite, cause not analysed) | KaStor and KaSim's story compression, at least `--none` (`cflow_*` files, `*_Summary.dat`: one class holds stories of different depths) | `kappa-cflow/dag.rs canonicalize` (suspected) | ? | UB-61/UB-62 (same story tables; the class membership does not depend on them); found by the ListTable cross-check (wrap, uncommitted) |
 
 ## Proposed fix order
 
@@ -1950,6 +1953,18 @@ known diff).
 - **Status:** open (found in batch b4, 18b3c5336); filed for the maintainers.
 - **Status (b5):** open (b5, 6aa0f8d19): not fixed with UB-130 (see UB-130's b5 status for the analysis and the candidate fix).
 - **Fix size:** M. **Depends on / group:** UB-130 (its fix exposes this), Parallel_bonds group UB-130/UB-131/UB-132.
+
+## UB-155: stories of different depths are merged into one isomorphism class (Medium; cause not analysed)
+
+- **Severity:** Medium — wrong output on valid models: KaStor reports two causal flows that are not isomorphic as one story (one `cflow_*` file, the summed count in its header and in `*_Summary.dat`), and the story it prints for the class depends on which member the table keeps.
+- **Affects:** KaStor (and KaSim `$TRACK` runs, which start it), seen at `--none`; `--weak`/`--strong` classes come from the same canonical forms and are probably affected too, but no case was seen there (the two tables kept the same member).
+- **Found by:** the UB-61 cross-check against `ListTable` (wrap, uncommitted; `/data/fengs/kappa-hpc/runs/11/wrap/listtable/`, PBS 370750). KaStor built with the bucket table (default, `BUCKET_SORT = true`) and with the list table (`BUCKET_SORT = false`), on 623 corpus traces × `--none`/`--weak`/`--strong`, `--time-independent`: after normalising the story order (class = the set of story ids in "Compressed causal flows were" + the class's depth and size from the summary), 1831 runs are the same, 29 time out on both sides, and 9 differ, all at `--none`. In the 9, every class has the same members in both tables, but some classes have a different depth (same size): the bucket table prints the first story of the class, the list table another member, and the two have different depths, so they are not isomorphic (the depth, a longest path, does not depend on transitive edges). Traces: `cflows/create` s1, `cflows/cflows_json` s1, `link_swapping_strong3` s1/s3/s4/s5 (runs/7/blackboard), `binding_type` s1/s2/s3 l1000 (runs/7/heuristics).
+- **Repro:** `KaStor --none -format dot --time-independent -d out /data/fengs/kappa-hpc/runs/7/causal/traces/tests__integration__cflows__create__create.ka_s1/t.json` (a trace of `tests/integration/cflows/create/create.ka`, seed 1): the class of stories 43 and 78 (events 338 and 498) is printed with depth 5 by the unpatched OCaml, the patched-b6 OCaml and the Rust bucket table (`out/cflow_none_2.dot`: bind → `x++` → bind → `x++` → GOAL), and with depth 4 by the list table (two independent binds, then two `x++`). PBS 370957, `/data/fengs/kappa-hpc/runs/11/wrap/ub155/`.
+- **OCaml:** `core/cflow/dag.ml` `canonicalize` (line 361: a branch-and-bound minimal depth-first encoding, with `Former i` back-references and a `to_beat` bound that cuts candidate encodings) and `graph_of_grid` (line 279). Suspected: two non-isomorphic graphs get the same canonical form (the encoding, or its pruning by `pop`/`to_beat`, loses part of the graph), so both story tables merge them.
+- **Rust:** `rust/crates/kappa-cflow/src/dag.rs` (`canonicalize`, `graph_of_grid`), the same code.
+- **Fix:** not designed. First reduce the repro to the two graphs (dump the `graph` and canonical form of stories 43 and 78), then check whether the encoding is injective; test: a story table must never merge two graphs of different depth (the ListTable cross-check in `kappa-cflow/tests/ub61_story_table.rs` can be extended with real story graphs).
+- **Status:** open (found 2026-12-25 during the wrap-up, (wrap, uncommitted)); no GitHub issue yet.
+- **Fix size:** ?. **Depends on / group:** story tables UB-61/UB-62.
 
 ## Not bugs (recorded so they are not "fixed" by mistake)
 

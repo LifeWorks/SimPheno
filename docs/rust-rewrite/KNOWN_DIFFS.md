@@ -1,6 +1,21 @@
 # Known differences: accepting the effect of fixed upstream bugs in the oracle gates
 
-Status: mechanism implemented (`dev/oracle/known_diffs.py`); registry:
+Status (end of the rewrite, 2026-12-25): the registry holds 120 entries,
+all `"fixed"`: one per fixed upstream bug that changes some output (the
+fixed bugs without an observable effect and the Rust-only ones have no
+entry; UPSTREAM_BUGS.md has all 139). 94 entries carry their own OCaml
+patch (the `PATCHES` of the final combined patched oracle
+runs/11/patched-b6/bin); 24 others name the patch that covers them
+(`"patched_oracle": {"patch_of": ...}`), and the last two are explained
+by rules alone (UB-151, UB-152: OCaml not patched). 53 entries are
+`"patched_kasa": true`; the 41 of them with a patch of their own make
+the oracle's `KASA_PATCHES`. The gates compare the Rust tools
+strictly against that patched oracle; the rules (KaDE hooks, accept rules
+for OCaml-only stack overflows, the agents' rules UB-151/UB-152) explain
+what a patch cannot. The open bugs UB-104, UB-130, UB-154 and UB-155 have
+no entry (Rust reproduces them). The history, fix by fix:
+
+Mechanism implemented (`dev/oracle/known_diffs.py`); registry:
 UB-142 (KaDE, hook on a patched OCaml KaDE; fixed in Rust, 7c8b2aa5a),
 UB-148 (KaDE DOTNET groups, same patched-oracle hook; fixed in Rust,
 60794f253). Both use the combined patched OCaml KaDE described in
@@ -151,7 +166,7 @@ masked bytes.
 | `kamoha_compare.py` | yes | session result `KNOWN(UB-n,...)` (interactive and batch both checked) |
 | `switchman_compare.py` | yes | session result `KNOWN(UB-n,...)` (`--left` is the OCaml side) |
 | `agents_cli_compare.py` | yes | line `KNOWN(UB-n) BINARY ARGS`; final line `, k known diffs` |
-| `integration_compare.sh` | yes | lines `KNOWN(UB-n) DIFF/RAWDIFF/STATUS/MISSING ...`; test line `KNOWN    KIND/TEST`; the REFFAIL check is skipped for a known file; final line `, KNOWN: k` |
+| `integration_compare.sh` | yes | lines `KNOWN(UB-n) DIFF/RAWDIFF/STATUS/MISSING ...`; test line `KNOWN    KIND/TEST`; the REFFAIL check is skipped for a known file; final line `, KNOWN: k`. No KaDE hook rerun here: the OCaml KaDE is the combined patched one, so the KaDE fixes are compared strictly (`INTEGRATION_KADE_PATCHED=0`: unpatched; TESTING.md, "Harness gaps"; (wrap, uncommitted)) |
 | `kasa_cli_compare.sh` | yes | line `KNOWN(UB-n,...) NAME: UB-n:artifact ...`; final line `, KNOWN: k` |
 | `dev/fuzz/kafuzz.py` (KaSim, kasa, kade) | yes | run verdict `known` (with `known`), `runs:` line gets `, k known (fixed UBs)`; not a divergence; KaDE mode hooks get `rerun(binary)` (the run's options on ../model.ka in a fresh `RUNDIR/rerunN`, kade_compare's masks) |
 | `agent_compare.sh` (agent/diff.py, diff_sw.py, malformed.py, astfuzz.py) | no | per-request diffs live in five helper scripts; wire with `seq_items` when a KaSimAgent-visible UB needs rules (UB-25 and UB-26 need none: strict against the patched KaSimAgent, "Patched KaSimAgent fixes") |
@@ -242,8 +257,9 @@ KaSim, `PATCHED_VERSION` overrides it). Current build (UB-142 + UB-148 +
 UB-18 + UB-1 (with UB-9) + UB-61 (with UB-62) + UB-3 (with UB-4, UB-5,
 UB-6) + UB-7 + UB-11 (with UB-12) + UB-15 + UB-14 + UB-23 + UB-27 + UB-28 +
 UB-29 + UB-25 + UB-26 + UB-32 (with UB-31), 2026-12-24):
-`/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`; gates
-export `KNOWN_DIFFS_PATCHED_BIN=/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`
+`/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`. **Superseded:** the final
+build, with all 94 patches, is `/data/fengs/kappa-hpc/runs/11/patched-b6/bin`
+and the gates export `KNOWN_DIFFS_PATCHED_BIN` with it (TESTING.md, section 1).
 (older builds: `runs/11/patched-ub25/bin` has everything but the
 environment reader fix UB-32/UB-31, `runs/11/patched-ub29/bin` has everything but the KaSimAgent
 fixes UB-25 and UB-26, `runs/11/patched-ub14/bin` has everything but the KaSim

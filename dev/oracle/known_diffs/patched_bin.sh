@@ -11,8 +11,10 @@
 # KaSaAgent (PATCHED_KASA_TOOLS) are taken from there too only when its
 # KASA_PATCHES file lists a UB (a fix whose registry entry says
 # "patched_kasa": true); otherwise they stay unpatched (their fixes are
-# explained by known-diff rules or argv substitutions). KaDE always stays
-# unpatched (its fixes are explained by known-diff rules and hooks).
+# explained by known-diff rules or argv substitutions). KaDE stays
+# unpatched (its fixes are explained by known-diff rules and hooks), except
+# in integration_compare.sh, which adds it to PATCHED_SIM_TOOLS (no hook
+# rerun there: the KaDE fixes are compared strictly).
 # Otherwise OCAMLBIN is printed unchanged. KNOWN_DIFFS=0 (strict mode)
 # disables the substitution too. A note goes to stderr either way.
 #

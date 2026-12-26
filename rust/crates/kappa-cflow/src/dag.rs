@@ -576,12 +576,30 @@ pub mod list_table {
         grid: Rc<Grid>,
         pretrace: Rc<Vec<Step>>,
         info: StoryInfo,
-        mut table: Table,
+        table: Table,
     ) -> Result<(Errors, LogInfo, Table), Exn> {
         let (error, log_info, graph) = graph_of_grid(parameter, handler, log_info, error, &grid)?;
+        let (error, table) = add_story_graph(parameter, handler, error, grid, graph, pretrace, info, table);
+        Ok((error, log_info, table))
+    }
+
+    /// The part of `add_story` after `graph_of_grid`: adds a story given its
+    /// graph (the cross-check of the bucket table against this one, in
+    /// kappa-cflow/tests/ub61_story_table.rs, builds graphs directly)
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_story_graph(
+        parameter: &Parameter,
+        handler: &Handler,
+        error: Errors,
+        grid: Rc<Grid>,
+        graph: Graph,
+        pretrace: Rc<Vec<Step>>,
+        info: StoryInfo,
+        mut table: Table,
+    ) -> (Errors, Table) {
         let (error, prehash) = prehash(parameter, handler, error, &graph);
         table.rev.push((prehash, vec![StoryEntry { grid, graph: Rc::new(graph), canonic: None, trace: pretrace, info }]));
-        Ok((error, log_info, table))
+        (error, table)
     }
 
     /// `rev_onto(last, list)` = `List.fold_left (fun l a -> a :: l) list last`

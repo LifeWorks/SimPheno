@@ -207,6 +207,12 @@ def model_cases(src, sets, matrix, backends, variants, profile=None, light=5.0, 
 
 
 CLI_MODELS = {
+    # bytes: Latin-1 labels and names (see the end of cli_cases)
+    "latin1.ka": (b"%agent: A(x{u p})\n%agent: B(y)\n%var: 'v\xe9' |A(x{p})|\n%var: 'k\xff\xfe' 0.5\n"
+                  b"'r\xe8gle' A(x{u}) -> A(x{p}) @ 1\nA(x{p}) -> A(x{u}) @ 'v\xe9'\n"
+                  b"'li\xe9n' A(x[.]), B(y[.]) -> A(x[1]), B(y[1]) @ 'k\xff\xfe'\n"
+                  b"%obs: '\xe9tat' |A(x{u})|\n%obs: 'AB\xa0' |A(x[1]), B(y[1])|\n%init: 10 A()\n%init: 5 B()\n"),
+    "latin1bad.ka": b"%agent: A(x)\n%var: 'v\xe9' |B()|\n%init: 10 A()\n",
     "synerr.ka": "%agent: A(x\n",
     "dangling.ka": "%agent: A(x)\n%init: 10 A(x[1])\nA(x[.]) -> A(x[.]) @ 1\n",
     "unknown_agent.ka": "%agent: A(x)\nA(x[.]), B(y[.]) -> A(x[1]), B(y[1]) @ 1\n",
@@ -240,8 +246,8 @@ def cli_cases(scratch):
     m = {}
     for n, t in CLI_MODELS.items():
         p = os.path.join(scratch, n)
-        with open(p, "w") as f:
-            f.write(t)
+        with open(p, "wb") as f:
+            f.write(t if isinstance(t, bytes) else t.encode())
         m[n[:-3]] = p
     s4 = ["-syntax", "4"]
     l = [
@@ -297,6 +303,21 @@ def cli_cases(scratch):
                                        ([abc, "-mode", "batch"], b""), ([abc, "--octave-output", "ode.m"], b"yes\n")]):
         cases.append({"id": "cli-%03d" % (n + k), "src": "cli", "args": args, "cwd": None, "stdin": stdin,
                       "pre": {"ode.m": b"old\n"}})
+    # Latin-1 / non-UTF-8 bytes (OCaml strings are bytes) in labels,
+    # variable and observable names, in the model's file name and in output
+    # names (os.fsdecode: the bytes reach argv unchanged), in every backend
+    lat = os.path.join(scratch, os.fsdecode(b"m\xe9\xff.ka"))
+    with open(lat, "wb") as f:
+        f.write(CLI_MODELS["latin1.ka"])
+    n = len(cases)
+    for k, args in enumerate([[m["latin1"]], [m["latin1"], "--ode-backend", "SBML"],
+                              [m["latin1"], "--ode-backend", "DOTNET"], [m["latin1"], "--ode-backend", "MATHEMATICA"],
+                              [m["latin1"], "--ode-backend", "MAPLE"], [m["latin1"], "--ode-backend", "MATLAB"],
+                              [lat], [lat, "-d", os.fsdecode(b"o\xe9ut"), "--ode-backend", "SBML",
+                                      "--sbml-output", os.fsdecode(b"s\xe9.xml")],
+                              [m["latin1"], "-o", os.fsdecode(b"p\xe9.csv"), "--octave-output", os.fsdecode(b"o\xe9.m")],
+                              [m["latin1bad"]], [os.fsdecode(b"/nonexistent/f\xe9\xff.ka")]]):
+        cases.append({"id": "cli-%03d" % (n + k), "src": "cli", "args": args, "cwd": None})
     return cases
 
 
@@ -481,7 +502,7 @@ def compare_case(job):
             for n, b in (("STDOUT", out), ("STDERR", err), ("EXIT", str(code).encode())):
                 with open(os.path.join(dd, side + "." + n), "wb") as fh:
                     fh.write(b)
-        with open(os.path.join(dd, "cmd"), "w") as fh:
+        with open(os.path.join(dd, "cmd"), "w", errors="surrogateescape") as fh:  # non-UTF-8 file names
             fh.write("cd %s && KaDE %s\n" % (case["cwd"] and "/".join(case["cwd"]) or ".",
                                              " ".join(shlex.quote(a) for a in case["args"])))
     else:
@@ -595,9 +616,11 @@ def main():
         lines.append("FAIL %s: %s" % (f["id"], f.get("why")))
     lines.append("RESULT: %s" % ("FAIL (%d)" % len(fails) if fails else "OK"))
     text = "\n".join(lines) + "\n"
-    with open(os.path.join(out, "summary.txt"), "w") as fh:
+    with open(os.path.join(out, "summary.txt"), "w", errors="surrogateescape") as fh:
         fh.write(text)
-    sys.stdout.write(text)
+    sys.stdout.flush()
+    sys.stdout.buffer.write(text.encode("utf-8", "surrogateescape"))  # non-UTF-8 file names in FAIL lines
+    sys.stdout.flush()
     return 1 if fails else 0
 
 

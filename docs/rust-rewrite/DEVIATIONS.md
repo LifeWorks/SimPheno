@@ -2,8 +2,21 @@
 
 Every difference between the Rust port and OCaml KaSim must be listed here
 with its rationale and how it is tested (PLAN.md §4, "Deviations log"). An
-unlisted difference is a bug. Upstream bugs reproduced on purpose are not
-deviations; they are in `UPSTREAM_BUGS.md`.
+unlisted difference is a bug. Upstream bugs are not deviations: the ones
+fixed in Rust are in `UPSTREAM_BUGS.md` (status) and `KNOWN_DIFFS.md` (how
+the gates check them), and the three open ones are reproduced as OCaml
+has them.
+
+State at the end of the rewrite (2026-12-25): DV-1 and DV-2 are real
+format and version differences and stay. DV-3, DV-4 and DV-5 are no
+longer emulated: the Rust tools give the result that OCaml gives once
+the bug behind each OCaml outcome is fixed (UB-116, UB-140, UB-144/145,
+UB-151, UB-152), and the gates report the unpatched OCaml's failures as
+`KNOWN` through registry rules. No emulation of an OCaml stack limit is
+left anywhere in the port: the last two, the snapshot's `STACK_LIMIT`
+(UB-19, batch b1, 0b9f0660c) and the counters compiler's `MAX_CHAIN`
+(UB-11, batch b6, 08ed64bb9), are removed too; they were never listed
+as deviations because they reproduced OCaml bugs.
 
 | # | Area | Difference | Approved |
 |---|---|---|---|

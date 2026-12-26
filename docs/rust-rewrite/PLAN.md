@@ -1,78 +1,50 @@
 # KappaTools → Rust: Rewrite Plan
 
-Status: plan v1 (2026-12-08); current status below (2026-12-22) · Baseline: OCaml commit `7f8fd869c` (KappaTools 4.1.3)
+Status: plan v1 (2026-12-08); current status below (end of the rewrite, 2026-12-25) · Baseline: OCaml commit `7f8fd869c` (KappaTools 4.1.3)
 
-## Current status (2026-12-22)
+## Current status (end of the rewrite, 2026-12-25)
+
+The rewrite is complete. Every tool is ported, every planned upstream
+bug fix is in, and the final gate is green ((wrap, uncommitted); TESTING.md,
+"Last green run"). What comes next are Phases 11–16 (§12).
 
 | Item | State |
 |---|---|
-| Phases 0–10 | **Done.** These phases cover the oracle, KaSim (Tier A), KaStor, KaSa, KaDE, and the agents `KaSimAgent`, `KaSaAgent`, `KaMoHa` and `KappaSwitchman`. Every tool is byte-identical to OCaml, except for the deviations DV-1 to DV-5 ([DEVIATIONS.md](DEVIATIONS.md)) and the upstream bugs fixed on purpose (below). kappy runs on an all-Rust stack. The per-phase gates and results are in §11. The JS/GUI front end was out of scope and is unchanged. |
-| Memory redesign | **S1–S3 done:** S1 `f390e36c0`, S2 `6f93cb5e4`, S3 slice 1 `c10451f8c`, S3 slice 2 `a65845e35`. Peak RSS, Rust against OCaml: KaSa `n_phos_sites_10` (no reachability) 52 MB vs 65 MB; KaSa `big_1` 378 MB vs 420 MB; KaDE `n_phos_sites_10` 108 MB vs 308 MB; KaMoHa `n_phos_sites_10` 115 MB vs 280 MB. **S4 is pending:** a final measurement of every tool on an idle node. S5 (an intermediate representation for KaSa) is not needed: the targets are met. |
-| Upstream bug fixes | **In progress.** The triage pass and the known-diff mechanism for the gates are done (`1d91c7d2a`; [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), [KNOWN_DIFFS.md](KNOWN_DIFFS.md)). Fixed in Rust so far: UB-142 (`7c8b2aa5a`), UB-148 (`60794f253`), UB-18 with UB-8 (`6becdf708`), UB-1 with UB-9 (`493c52bbc`), and UB-61 with UB-62 (`d025d4778`). These include all four High bugs (UB-1, UB-18, UB-61, UB-142), and their GitHub issues are closed. The gates compare the Rust tools strictly with a combined patched OCaml oracle ([TESTING.md](TESTING.md)). Next are the Medium groups, then Low and Cosmetic, in the fix order of UPSTREAM_BUGS.md. The lexer group UB-3 to UB-6 is fixed too; UB-7 (same group) is open. |
-| Documentation | User guide: [rust/README.md](../../rust/README.md). Gates and the upstream-fix workflow: [TESTING.md](TESTING.md). |
+| Phases 0–10 | **Done.** These phases cover the oracle, KaSim (Tier A), KaStor, KaSa, KaDE, and the agents `KaSimAgent`, `KaSaAgent`, `KaMoHa` and `KappaSwitchman`. Every tool is byte-identical to OCaml, except for the deviations DV-1 and DV-2 ([DEVIATIONS.md](DEVIATIONS.md)) and the fixed upstream bugs (below). kappy runs on an all-Rust stack. The per-phase gates and results are in §11. The JS/GUI front end was out of scope and is unchanged. |
+| Memory redesign | **Done.** S1 `f390e36c0`, S2 `6f93cb5e4`, S3 slice 1 `c10451f8c`, S3 slice 2 `a65845e35`; S5 (an intermediate representation for KaSa) was not needed. **S4, the final measurement** of every tool on an idle node ((wrap, uncommitted); `runs/11/AST_DESIGN.md`, section "S4"; table in [rust/README.md](../../rust/README.md)): Rust is faster than the unpatched OCaml on all 22 cases (0.92× for KaSa parsing `n_phos_sites_10`, 0.06× for KaDE `n_phos_sites_10`; KaSim 0.44–0.61×, KaStor 0.61–0.77×), and uses less peak memory on all but two small cases (KaSa `--compute-symmetries` TGF_21 +2%, KaStor `--strong` on one trace +5%). Examples: KaSa `n_phos_sites_10` 52.6 MB vs 65.0 MB, KaSa `big_1` 370.5 MB vs 410.6 MB, KaDE `n_phos_sites_10` 106 MB vs 301 MB, KaMoHa 112 MB vs 274 MB, KaSim `big` 346 MB vs 759 MB. |
+| Upstream bug fixes | **Done.** 140 entries in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md): 133 fixed in Rust, UB-30, UB-37 and UB-69 need no change, and UB-104, UB-130 and UB-154 stay open on purpose (no sound fix designed; Rust reproduces them as OCaml does; GitHub issues #89, #115, #139 open, every other issue closed). UB-155 (Medium: KaStor can merge stories of different depths into one class) was found by the wrap-up's `ListTable` cross-check and is open, cause not analysed ((wrap, uncommitted); no issue yet). Triage and known-diff mechanism `1d91c7d2a`. Fixes: UB-142 `7c8b2aa5a`; UB-148 `60794f253`; UB-18/UB-8 `6becdf708`; UB-1/UB-9 `493c52bbc`; UB-61/UB-62 `d025d4778`; UB-3..UB-6 `f0a93b017`; UB-7 `3cc11f49f`; UB-141 `c937c145c`, `315ca0d79`; UB-11/UB-12 `0b81b9cb7`; UB-15/UB-14 `4a1d874d8`; UB-23/27/28/29 `80d359c0d`; UB-25/26/31/32 `59f481abf`; UB-120/121/122/124 with the harness `ce5b96d1f`; group 13 (UB-128/126/131/116, DV-3) `75f9a2e51`; groups 14–15 (UB-117/119/135/136/137) `6f202357f`; groups 16 and 18 (UB-143, UB-140, DV-4) `876793a2a`; group 17 (UB-144..147, UB-151/152, DV-5) `fc59d8624`; batches b1 `0b9f0660c`, b2 `21b04e4a2`, b3 `8773dd929`, b4 `18b3c5336`, b5 `6aa0f8d19`, b6 `08ed64bb9` (details below). kafuzz's KaDE mode reruns with the patched KaDE (`fb5296e68`). The DV-3, DV-4 and DV-5 emulations and the last stack-limit emulations (`STACK_LIMIT`, `MAX_CHAIN`) are gone. |
+| Gates | The final split gate (build, testsA, testsB, rest1, rest2) runs the whole suite against the combined patched oracle `runs/11/patched-b6/bin` ([TESTING.md](TESTING.md), sections 1–3). Wrap-up additions ((wrap, uncommitted)): `integration_compare.sh` takes the patched OCaml KaDE, so the KaDE fixes are compared strictly there; the UB-61 fix is cross-checked against `ListTable`; KaDE's CLI cases cover Latin-1 and other non-UTF-8 names. |
+| Upstream `.ref` files | Some `tests/integration` `.ref` files record outputs of bugs that are now fixed (UB-1, UB-22, UB-75, UB-150, …). They are kept unchanged on purpose and replaced when the goldens are frozen (Phase 11); TESTING.md, "Upstream `.ref` files". |
+| Documentation | User guide: [rust/README.md](../../rust/README.md). Gates and the upstream-fix workflow: [TESTING.md](TESTING.md). Bugs: [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), [KNOWN_DIFFS.md](KNOWN_DIFFS.md). Deviations: [DEVIATIONS.md](DEVIATIONS.md). |
+| Merge | Ask the user before merging `rust-rewrite` into `main`. |
 
-Remaining wrap-up items:
+The bug-fix batches, in order (UPSTREAM_BUGS.md has every entry):
 
-- **S4:** a clean memory and time measurement of all tools against OCaml,
-  on an idle node. Record the final numbers here and in the README.
-- **Upstream fixes:** the Medium, Low and Cosmetic bugs. When UB-116,
-  UB-140 and UB-144 are fixed, remove or reword DV-3, DV-4 and DV-5
-  (all three reworded 2026-12-25: emulation removed; DV-5 with group 17,
-  UB-144/145/146/147 fixed and UB-151, UB-152 filed and fixed in Rust).
-  Batch b1 (2026-12-25, 0b9f0660c): UB-16, UB-19, UB-150, UB-20,
-  UB-21, UB-22, UB-24 fixed in Rust (patched oracle runs/11/patched-b1),
+- Batch b1 (0b9f0660c): UB-16, UB-19, UB-150, UB-20, UB-21, UB-22, UB-24;
   UB-30 not a bug any more (cause UB-18); the snapshot's `STACK_LIMIT`
-  emulation is gone. The last one, the counters compiler's `MAX_CHAIN` /
-  `stack_overflow()` (`counters_compiler.rs`, UB-11 leftover), is removed
-  in batch b6 (b6, 08ed64bb9).
-  Batch b2 (2026-12-25, 21b04e4a2): UB-33, UB-34, UB-38, UB-39, UB-63,
-  UB-64, UB-65, UB-66, UB-68, UB-72, UB-75, UB-77, UB-78, UB-79 fixed in
-  Rust (KaStor trace reader, CLI and agent; story profiling and
-  compression; the agents' `--delimiter` texts); patched oracle
-  runs/11/patched-b2 (UB-66: Rust only, output-neutral).
-  Batch b3 (b3, 8773dd929): UB-53, UB-54, UB-55, UB-56, UB-57, UB-58,
-  UB-59, UB-60, UB-67, UB-70, UB-71, UB-73, UB-74, UB-76 fixed in Rust
-  (story compression: strong pre-blackboard, event levels, pseudo-inverse
-  cut, solver counters and debug texts); patched oracle runs/11/patched-b3
-  (UB-60, UB-73, UB-74, UB-76: Rust only, output-neutral). UB-58 raised to
+  emulation is gone.
+- Batch b2 (21b04e4a2): UB-33, UB-34, UB-38, UB-39, UB-63, UB-64, UB-65,
+  UB-66, UB-68, UB-72, UB-75, UB-77, UB-78, UB-79 (KaStor trace reader,
+  CLI and agent; story profiling and compression; the agents'
+  `--delimiter` texts). `interactive_compare.sh` takes the patched KaStor.
+- Batch b3 (8773dd929): UB-53..UB-60, UB-67, UB-70, UB-71, UB-73, UB-74,
+  UB-76 (story compression: strong pre-blackboard, event levels,
+  pseudo-inverse cut, solver counters and debug texts). UB-58 raised to
   Medium (weak compression of `nasty` did not finish).
-  Batch b4 (b4, 18b3c5336): UB-83, UB-100, UB-102, UB-105, UB-106,
-  UB-107, UB-108, UB-109, UB-110, UB-118, UB-123, UB-125, UB-127, UB-129,
-  UB-149 fixed in Rust (KaSa: edit-rule prefix, dead states, composite
-  variables in the influence map, Medium-map checks, local map radius,
-  dropped error logs, octagon/debug printers, pairs of bonds); patched
-  oracle runs/11/patched-b4 (KaSa patches; UB-106 shares UB-105's patch).
-  UB-130 not fixed: its proposed fix makes the pairs-of-bonds analysis
-  unsound (UB-154, filed). UB-153 filed (stochastic classes: phantom site).
-  Batch b5 (b5, 6aa0f8d19): UB-41..UB-52, UB-80, UB-81, UB-82, UB-90,
+- Batch b4 (18b3c5336): UB-83, UB-100, UB-102, UB-105..UB-110, UB-118,
+  UB-123, UB-125, UB-127, UB-129, UB-149 (KaSa). UB-130 not fixed: its
+  proposed fix makes the pairs-of-bonds analysis unsound (UB-154, filed).
+- Batch b5 (6aa0f8d19): UB-41..UB-52, UB-80, UB-81, UB-82, UB-90,
   UB-101, UB-103, UB-111..UB-115, UB-132, UB-133, UB-134, UB-138, UB-139,
-  UB-153 fixed in Rust (toolset storages and maps, mvbdu helpers, KaSa
-  latent bugs and error logs, the counting engine, the stochastic classes'
-  phantom site); patched oracle runs/11/patched-b5 (+ `oracle_toolset`);
-  Rust only: UB-52, UB-80, UB-81, UB-90, UB-114, UB-132, UB-138. UB-51
-  verified latent; UB-46 found not latent (KaSa crashed on a site twice in
-  an agent). UB-104 not fixed: its proposed fix adds malformed
-  influence-map arcs. UB-130/UB-154 still open.
-  Batch b6 (b6, 08ed64bb9), the last batch of the triage: UB-2, UB-10,
-  UB-13, UB-17, UB-35, UB-36, UB-40 fixed in Rust (`pow64`, the AST, contact
-  map and CC JSON round trips, the cleaned circular buffer, two texts);
-  UB-37 nothing to change; patched oracle runs/11/patched-b6. The
-  `MAX_CHAIN` emulation of UB-11 is removed: Rust builds counter chains of
-  any length, UB-11.patch makes the OCaml chain builders tail recursive.
-- **Harness gaps** (TESTING.md, "Harness gaps"):
-  - pass the KaDE hooks' `rerun` to kafuzz's KaDE mode and to
-    `integration_compare.sh`;
-  - make `interactive_compare.sh` use the patched KaStor (done, batch b2,
-    21b04e4a2);
-  - cross-check the UB-61 fix against `ListTable`.
-- **Upstream `.ref` files:** three integration tests no longer match their
-  `.ref` files after UB-1 (`simulation/{distance_unary_a_bn_c,
-  mixture_and_intervention,overlapping_unaries}`). They are deliberately
-  not regenerated; decide what to do with them when the golden files are
-  frozen.
-- **Tests:** the Latin-1 test-encoding item from the coordinator's wrap-up list (`runs/11/COORD_NOTES.md`; not specified further there).
-- **Docs:** review the README and TESTING.md drafts.
-- **Merge:** ask the user before merging `rust-rewrite` into `main`.
+  UB-153 (toolset storages and maps, mvbdu helpers, KaSa latent bugs and
+  error logs, the counting engine, the stochastic classes). UB-104 not
+  fixed: its proposed fix adds malformed influence-map arcs.
+- Batch b6 (08ed64bb9), the last batch: UB-2, UB-10, UB-13, UB-17,
+  UB-35, UB-36, UB-40 (`pow64`, the AST, contact map and CC JSON round
+  trips, the cleaned circular buffer, two texts); UB-37 nothing to change.
+  The `MAX_CHAIN` emulation of UB-11 is removed.
+- Wrap-up ((wrap, uncommitted)): S4, the gate additions above, and this documentation
+  pass; one new upstream bug, UB-155 (open).
 
 ## 0. Guiding principle
 
@@ -1818,7 +1790,7 @@ agents 554 identical + 6 timeouts on both sides, `agent_compare.sh` on
 the all-Rust stack 453/453, switchman 39/39, `tests/kappy` OK,
 malformed 540/540, AST 2000/2000 × 2; no stray files.
 
-### After Phase 10: memory redesign and upstream fixes (2026-12-21 to 2026-12-22)
+### After Phase 10: memory redesign and upstream fixes (2026-12-21 to 2026-12-25)
 - **Memory redesign S1–S3** (parser and AST; KaSa, KaDE and KaMoHa had
   used more memory than OCaml on large models). The commit messages have
   the measurements and gates.
@@ -1836,7 +1808,9 @@ malformed 540/540, AST 2000/2000 × 2; no stray files.
   `--no-compute-reachability-analysis` 52 MB vs 65 MB; KaSa `big_1`
   378 MB vs 420 MB; KaDE `n_phos_sites_10` 108 MB vs 308 MB; KaMoHa
   `n_phos_sites_10` 115 MB vs 280 MB. Every gate was green on each
-  commit. S4, the clean measurement on an idle node, is pending.
+  commit. S4, the final measurement of every tool on an idle node, was
+  made at the end (wrap, uncommitted): see "Current status" and
+  `runs/11/AST_DESIGN.md`, section "S4".
 - **Upstream bugs:** triage and the known-diff mechanism in `1d91c7d2a`.
   Then these fixes, one commit each:
   - UB-142 `7c8b2aa5a`
@@ -1854,7 +1828,16 @@ malformed 540/540, AST 2000/2000 × 2; no stray files.
   `3cc11f49f`, UB-141 `c937c145c` + `315ca0d79`, UB-11/12 `0b81b9cb7`,
   UB-15/14 `4a1d874d8`, UB-23/27/28/29 `80d359c0d`, UB-25/26/31/32
   `59f481abf`, patched-KaSa harness + UB-120/121/122/124 `ce5b96d1f`.
-  UPSTREAM_BUGS.md has the fix order and the status of every entry.
+  Then groups 13–18 (`75f9a2e51`, `6f202357f`, `876793a2a`,
+  `fc59d8624`; DV-3, DV-4 and DV-5 no longer emulated), kafuzz's KaDE
+  rerun (`fb5296e68`), and batches b1–b6 (`0b9f0660c`, `21b04e4a2`,
+  `8773dd929`, `18b3c5336`, `6aa0f8d19`, `08ed64bb9`). UPSTREAM_BUGS.md
+  has the status of every entry; "Current status" lists the batches.
+- **Wrap-up** (2026-12-25, (wrap, uncommitted)): S4; `integration_compare.sh` takes the
+  patched OCaml KaDE; the `ListTable` cross-check of the UB-61 fix
+  (`kappa-cflow/tests/ub61_story_table.rs`); KaDE CLI cases with Latin-1
+  and non-UTF-8 names, and a KaSim→KaStor Latin-1 probe; documentation
+  pass; the final split gate (TESTING.md, "Last green run").
 
 ## 12. Dropping OCaml (user decision 2026-12-25)
 
@@ -1864,7 +1847,7 @@ limits, emulated overflows, the agents' non-reproducible outcomes): the
 Rust tools give the correct result, the gates report the OCaml side's
 failures as KNOWN through registry rules, and DEVIATIONS.md says where
 OCaml differs. Done with groups 13 (DV-3), 17 (DV-5) and 18 (DV-4). Order: finish the upstream fixes
-first (fix order in UPSTREAM_BUGS.md), then phases 11–16. **No OCaml file
+first (done, 2026-12-25: batch b6), then phases 11–16, which are next. **No OCaml file
 is deleted without asking the user** (phase 16).
 
 ### Phase 11: freeze the oracle (golden files)

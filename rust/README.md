@@ -10,9 +10,16 @@ commit `7f8fd869c`. The port has two goals:
   to the random draws of a simulation. The only exceptions are the
   documented deviations and the upstream bugs fixed on purpose (see
   "Differences from the OCaml tools" below).
-- **Faster and smaller.** On most benchmark models the Rust tools are
-  faster than OCaml and use less memory; parsing very large models in KaSa
-  is still slightly slower (see "Performance and memory").
+- **Faster and smaller.** In the final measurement every Rust tool is
+  faster than the OCaml one on every benchmark case, and uses less memory
+  on all but two small cases, where it uses 2% and 5% more (see
+  "Performance and memory").
+
+Status (2026-12-25, (wrap, uncommitted)): the port is complete. Every tool is ported, 133
+of the 140 recorded upstream bugs are fixed (3 needed no change, 4 are
+open), and the full
+gate suite is green against the patched OCaml oracle. Next is replacing
+OCaml in the repository (PLAN.md §12, phases 11–16).
 
 The plan, the test strategy and the full progress log are in
 [`docs/rust-rewrite/PLAN.md`](../docs/rust-rewrite/PLAN.md).
@@ -132,9 +139,13 @@ The ones a user may notice:
 
 The port first reproduced every OCaml bug on purpose, so that the
 differential tests could prove it exact. The bugs are listed in
-[`docs/rust-rewrite/UPSTREAM_BUGS.md`](../docs/rust-rewrite/UPSTREAM_BUGS.md).
-They are now being fixed in Rust. Each fix changes the output, compared
-with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
+[`docs/rust-rewrite/UPSTREAM_BUGS.md`](../docs/rust-rewrite/UPSTREAM_BUGS.md)
+(140 entries). After the port they were fixed in Rust: 133 are fixed, 4
+are open (next section), and 3 needed no change (UB-30, whose
+cause was UB-18; UB-37, already equivalent in Rust; UB-69, not a bug).
+Each fix changes the output, compared with the OCaml tools, on the inputs
+that reach the bug. Many fixes have no visible effect (latent bugs, debug
+outputs, error logs); the table lists the fixed bugs by effect:
 
 | Bug | Tool | Effect of the fix |
 |---|---|---|
@@ -193,20 +204,38 @@ with OCaml, on the inputs that reach the bug. These bugs are fixed so far:
 | UB-10 | KaSaAgent, `get_raw_ast` clients | The AST JSON lost the location of `.` (absent) agents, so errors about them had no position. It is now written as `{"absent": LOC}`; `null` still reads. Fixed (b6, 08ed64bb9). |
 | UB-2, UB-13, UB-35, UB-36, UB-40 | none observable (latent) | `^` on 64-bit integers from JSON computed the bit-reversed power; the contact map read from model JSON had its agents and sites reversed; a cleaned circular-buffer logger printed stale empty lines; an int field's decoding error said "float"; DOT edges with a label and a style had no space between them. Fixed (b6, 08ed64bb9). |
 | UB-41..UB-45, UB-47..UB-52, UB-80..UB-82, UB-90, UB-101, UB-103, UB-111..UB-115, UB-132..UB-134, UB-138 | none observable (latent; library helpers, error logs) | Storage, map and set helpers (key lost on growth, asymmetric `diff`, dropped logs), mvbdu `width`/`height`, KaSa error logs and printers. Fixed (b5, 6aa0f8d19); see docs/rust-rewrite/UPSTREAM_BUGS.md. |
+| UB-3, UB-4, UB-5, UB-6 | every reader of syntax 4 (UB-5: syntax 3) | `/* "" */` in a syntax-4 model made the readers loop forever (UB-3); an unterminated `/*` swallowed the rest of a syntax-4 file (UB-6) and crashed syntax 3 (UB-5); an integer of 2^62 or more crashed syntax 4 (UB-4). These are now located errors ("Unterminated comment", "<n> is an incorrect integer"). Fixed in f0a93b017. |
+| UB-7 | every reader of syntax 4 | A syntax error in a site's internal state was reported at a stale location. Fixed in 3cc11f49f. |
+| UB-141 | KaSa reachability (counters) | `--counters-accuracy octagons` silently selected the Mi domain. It now selects the octagons. Fixed in c937c145c and 315ca0d79. |
+| UB-116, UB-126, UB-128, UB-131 | KaSa reachability, backdoor dumps, `--debugging-mode` | Copies of the mvbdu handler that were resumed after the handler had moved on read stale memo tables, so reachability results (non-relational properties, pairs of bonds) could be wrong, and the backdoor dumps dropped the analysis state. Fixed in 75f9a2e51 (DV-3 emulation removed). |
+| UB-117, UB-119 | KaSa reachability (counters, numerical domains) | Merging two matrices did not terminate when the first ran out before a pivot-less row of the second (latent in KaSa); the first phase of `solve_inf` counted negative coefficients as positive and read a row bound on the wrong matrix, so counter bounds were less precise. Fixed in 6f202357f. |
+| UB-135, UB-136, UB-137 | KaSa `--compute-symmetries`, KaDE `--with-symmetries` and printers | Subtracting rates kept the wrong sign for terms only in the second operand, so sites could be reported symmetric and KaDE could lump species that are not equivalent (UB-135); symmetry orbits were checked again from each of their rules (UB-136, cost and trace); KaDE printed the agent of a binding type from the site id, a wrong name or an "index out of bounds" crash (UB-137). Fixed in 6f202357f. |
+| UB-143 | KaDE | The unary applications of a binary rule reused a mixture that the first application had consumed: KaDE stopped with an assertion failure (no ODE file) on some valid models. Fixed in 876793a2a. |
+| UB-140 | KaSa `--compute-symmetries`, KaDE | `List_util.smart_map` overflowed the stack on huge species (for example `big_1`). Rust computes the result at any size (DV-4 emulation removed). Fixed in 876793a2a. |
+| UB-66, UB-60, UB-73, UB-74, UB-76 | story compression internals | Dead statistics code and debug-only printers; no output change (Rust only). Fixed in 21b04e4a2 and 8773dd929. |
 
-Because UB-1 is fixed, three upstream integration tests no longer match
-their `.ref` files when you run them with the Rust KaSim:
-`tests/integration/simulation/{distance_unary_a_bn_c,mixture_and_intervention,overlapping_unaries}`.
-Those `.ref` files record the trajectories of the OCaml KaSim, which still
-has the bug. They have been left unchanged on purpose for now.
-Likewise, because of UB-22 and UB-150,
-`tests/integration/cflows/abc/output/error.log.ref` (the time of a
-warning) and the `counter_perturbation.ka.ref` snapshots of
-`tests/integration/compiler/{counters_everywhere,counters_signature_with_contact_map}`
-(counter values) hold the outputs of the unfixed OCaml. Because of UB-75,
-the `LOG.ref` files of `tests/integration/cflows/*` hold one or two
-`- alpha-conversion` lines that the fixed KaStor no longer prints
-(21b04e4a2).
+Because of these fixes, some upstream integration tests no longer match
+their `.ref` files when you run them with the Rust tools: for example the
+trajectories of `tests/integration/simulation/{distance_unary_a_bn_c,mixture_and_intervention,overlapping_unaries}`
+(UB-1), the time of a warning in `cflows/abc/output/error.log.ref`
+(UB-22), the counter values of two `counter_perturbation.ka.ref`
+snapshots (UB-150), and the `- alpha-conversion` lines of the
+`cflows/*/output/LOG.ref` files (UB-75). Those `.ref` files hold the
+outputs of the unfixed OCaml tools and are left unchanged on purpose
+until the golden files are frozen (PLAN.md, Phase 11); TESTING.md,
+"Upstream `.ref` files", has the full count.
+
+### Open upstream bugs
+
+Four bugs are open: no sound fix has been designed. The Rust tools
+reproduce them, as OCaml does; tests pin the first three.
+
+| Bug | Severity | Tool | Problem |
+|---|---|---|---|
+| UB-104 | Low | KaSa influence map | `Quark.scan_rule` drops the left-hand side's dead-agent tests, so some `site_test_bound` entries are lost. The proposed fix adds malformed influence-map arcs on six corpus models; it was withdrawn (b5). GitHub #89. |
+| UB-130 | Low | KaSa reachability, pairs of bonds | `Parallel_bonds.apply_gen` reads both other-site pre-states from one agent. The proposed fix makes the analysis unsound (UB-154); withdrawn (b4). GitHub #115. |
+| UB-154 | Medium (latent) | KaSa reachability, pairs of bonds | `apply_gen` can derive "always parallel" for a pair whose second bond a rule creates without knowing the first partner. Masked by UB-130 today. GitHub #139. |
+| UB-155 | Medium | KaStor story compression | Two stories of different depths can be merged into one class (seen at `--none`), so a `cflow_*` file counts causal flows that are not isomorphic. Found at the end of the rewrite by the `ListTable` cross-check; cause not analysed (suspected: `Dag.canonicalize`). (wrap, uncommitted) |
 
 [`docs/rust-rewrite/KNOWN_DIFFS.md`](../docs/rust-rewrite/KNOWN_DIFFS.md)
 explains how the test gates still check the fixed tools strictly. The
@@ -268,26 +297,54 @@ events and every float are unchanged.
   ported (PLAN.md, Phases 7–10).
   - KaStor is 1.1–2.4 times faster than OCaml on every trace.
   - KaDE takes 0.08–0.81 of OCaml's time.
-  - KaSa's analyses are faster, but parsing large models is still slower:
-    after the memory redesign, `n_phos_sites_10` takes 0.26 s against
-    0.19 s and `big_1` 1.84 s against 1.54 s (indicative, shared node).
   - The switchman stack is faster than OCaml's.
 - **Memory redesign** (after Phase 10; commits `f390e36c0`, `6f93cb5e4`,
   `c10451f8c` and `a65845e35`). The parser and AST originally made KaSa,
   KaDE and KaMoHa use more memory than OCaml on large models. The
   redesign removes whole-model deep copies, streams the AST JSON output,
-  and shrinks `Port`, `Site`, `Loc` and `Rule`. Peak RSS now, against
-  OCaml:
+  and shrinks `Port`, `Site`, `Loc` and `Rule`.
+- **Final measurement** (S4, 2026-12-25, (wrap, uncommitted)). Every tool, Rust at
+  c21767c1c against the unpatched OCaml tools, on one idle node taken
+  whole (n085, 64 cores), serially, sides interleaved, 3–5 runs per side;
+  median wall time and median peak RSS. Script, raw data and notes:
+  `/data/fengs/kappa-hpc/runs/11/s4/` and `runs/11/AST_DESIGN.md`, section
+  "S4".
 
-  | Tool and model | Rust | OCaml |
-  |---|---|---|
-  | KaSa `n_phos_sites_10` (`--no-compute-reachability-analysis`) | 52 MB | 65 MB |
-  | KaSa `big_1 -syntax 3` (`--no-compute-reachability-analysis`) | 378 MB | 420 MB |
-  | KaDE `n_phos_sites_10` | 108 MB | 308 MB |
-  | KaMoHa parsing `n_phos_sites_10` | 115 MB | 280 MB |
+  | Case | OCaml s | Rust s | OCaml MB | Rust MB |
+  |---|---|---|---|---|
+  | KaSa `n_phos_sites_9`, no reachability | 0.12 | 0.10 | 32.6 | 25.4 |
+  | KaSa `n_phos_sites_10`, no reachability | 0.26 | 0.24 | 65.0 | 52.6 |
+  | KaSa `big_1 -syntax 3`, no reachability | 2.30 | 2.05 | 410.6 | 370.5 |
+  | KaSa reachability, TGF_21 | 1.33 | 0.80 | 100.0 | 85.0 |
+  | KaSa `--compute-symmetries`, TGF_21 | 0.43 | 0.09 | 23.0 | **23.5** |
+  | KaSa `--compute-symmetries`, machine | 0.28 | 0.11 | 19.5 | 18.5 |
+  | KaDE `n_phos_sites_10` | 33.03 | 2.10 | 301.4 | 105.9 |
+  | KaDE `n_phos_sites_10 --with-symmetries Backward` | 30.48 | 19.48 | 2561.9 | 2022.2 |
+  | KaSim `big`, 200k events | 6.61 | 3.18 | 758.6 | 345.5 |
+  | KaSim `minikai`, 1M events | 33.52 | 20.52 | 12.7 | 6.5 |
+  | KaSim `toy_Wnt`, 400k events | 15.98 | 9.00 | 102.1 | 9.9 |
+  | KaSim `egfr_net`, 40k events | 13.50 | 5.90 | 707.0 | 463.5 |
+  | KaSim `tgf_21`, 200k events | 12.62 | 6.32 | 53.5 | 26.3 |
+  | KaStor `--none`, link_passing_strong3 trace | 2.12 | 1.63 | 74.6 | 50.4 |
+  | KaStor `--none`, link_passing_strong1 trace | 0.81 | 0.62 | 37.5 | 24.2 |
+  | KaStor `--weak`, link_passing_strong3 trace | 2.33 | 1.42 | 62.8 | 52.6 |
+  | KaStor `--weak`, link_passing_strong1 trace | 0.78 | 0.54 | 31.0 | 23.1 |
+  | KaStor `--strong`, link_passing_strong3 trace | 2.44 | 1.49 | 65.5 | 52.7 |
+  | KaStor `--strong`, link_passing_strong1 trace | 2.23 | 1.48 | 31.0 | **32.6** |
+  | KaMoHa `ProjectParse`, `n_phos_sites_10` | 0.78 | 0.38 | 273.9 | 112.4 |
+  | KaSaAgent INIT + contact map + dead rules, `n_phos_sites_10` | 27.83 | 18.68 | 2692.1 | 1924.6 |
+  | KaSimAgent session, `toy_Wnt` to 200k events (OCaml: patched) | 6.57 | 4.01 | 62.8 | ≤ 9.7 |
 
-  These are the latest measurements, from the commit messages. A final
-  measurement on an idle node is still to be done.
+  Rust is faster on every case: from about equal (KaSa parsing
+  `n_phos_sites_10`, 0.92×) to 16 times faster (KaDE `n_phos_sites_10`);
+  KaSim is 1.6–2.3 times faster, KaStor 1.3–1.6 times. Rust uses less
+  memory on every case except two small ones, where it uses slightly more
+  (in bold): KaSa `--compute-symmetries` on TGF_21 (+2%, about the size
+  difference of the binaries) and KaStor `--strong` on the
+  link_passing_strong1 trace (+5%). The KaSimAgent row uses the patched
+  OCaml agent, because the recorded load request has the fixed AST JSON of
+  UB-10, which the unpatched agent rejects; its Rust peak is bounded by
+  the Python driver that was measured with it.
 
 ## Differential testing against OCaml
 
@@ -327,8 +384,9 @@ Many tests compare with the oracle: the Layer-2 module oracles,
 silently. Set `KAPPA_SKIP_ORACLE=1` to skip them, or `KAPPA_ORACLE` to
 point at `kappa_oracle.exe`. Some tests compare with OCaml binaries
 patched for the fixed upstream bugs. They take them from
-`KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md; the gates currently use
-`/data/fengs/kappa-hpc/runs/11/patched-ub31/bin`, see TESTING.md).
+`KNOWN_DIFFS_PATCHED_BIN` (see KNOWN_DIFFS.md; the final gates use
+`/data/fengs/kappa-hpc/runs/11/patched-b6/bin`, which has every patch,
+see TESTING.md).
 
 ### Comparison scripts
 

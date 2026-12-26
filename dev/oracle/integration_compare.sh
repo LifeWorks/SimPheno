@@ -8,7 +8,11 @@
 # OCAMLBIN: directory of the OCaml binaries (_build/install/default/bin);
 #           with KNOWN_DIFFS_PATCHED_BIN set to a patched oracle holding a
 #           KaSim, the OCaml KaSim, KaStor and agents come from there
-#           (dev/oracle/known_diffs/patched_bin.sh), on both sides.
+#           (dev/oracle/known_diffs/patched_bin.sh), on both sides, and so
+#           does KaDE (the combined patched KaDE: the KaDE fixes are then
+#           compared strictly here, as the KaDE hooks' ctx["rerun"], which
+#           needs a rerun of a whole README, is not available in this
+#           script; INTEGRATION_KADE_PATCHED=0 keeps the unpatched KaDE).
 # RUSTBIN:  directory containing the Rust KaSim (rust/target/release).
 # KINDS default to the Tier-A ones: simulation compiler boolean_parameters.
 # Env: JOBS (parallel tests, default 8), TIMEOUT (seconds per README run,
@@ -41,7 +45,9 @@ shift 3
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 # patched oracle (KNOWN_DIFFS_PATCHED_BIN holding a KaSim): the OCaml
 # simulation tools come from there (docs/rust-rewrite/KNOWN_DIFFS.md)
-OCAMLBIN=$("$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
+PST=${PATCHED_SIM_TOOLS:-KaSim KaStor KaSimAgent KaMoHa KappaSwitchman}
+[ "${INTEGRATION_KADE_PATCHED:-1}" = 0 ] || PST="$PST KaDE"
+OCAMLBIN=$(PATCHED_SIM_TOOLS="$PST" "$ROOT/dev/oracle/known_diffs/patched_bin.sh" "$OCAMLBIN" "$OUTDIR/.bin-ocaml-patched") || exit 2
 JOBS=${JOBS:-8}
 TIMEOUT=${TIMEOUT:-1800}
 [ $# -gt 0 ] || set -- simulation compiler boolean_parameters
