@@ -933,7 +933,7 @@ be hashing that file for its oracle request. It now leaves a file with
 the recorded content alone and otherwise writes a temporary file and
 renames it.
 
-**Phase 12 gates** (12, uncommitted; scripts in `runs/11/p12`, copies of
+**Phase 12 gates** (12, 92d2c0eca; scripts in `runs/11/p12`, copies of
 `runs/11/p11b`'s plus `hide12.sh`, `gpair.sh`, `gcargo.sh`):
 build and clippy (0 warnings); live: `testsA` 123 binaries, 325 passed,
 0 failed, `fuzz_regressions` 20/20 under load; `testsB`
