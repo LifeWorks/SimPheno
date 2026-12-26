@@ -21,7 +21,7 @@ open), and the full
 gate suite is green against the patched OCaml oracle. Next is replacing
 OCaml in the repository (PLAN.md §12, phases 11–16). Phases 11–12 froze
 the oracle into golden files and removed every OCaml tool from the build;
-Phase 13 (13, uncommitted) adds `cargo install`, the `dist` profile,
+Phase 13 (13, a2cbf9958) adds `cargo install`, the `dist` profile,
 builds without git, the `KAPPA_ORACLE=none` test mode, Linux aarch64,
 macOS and Windows support, and the CI and release workflows.
 
@@ -73,7 +73,7 @@ binaries in `rust/target/dist/`: KaSim 3.9 MB, KaSa 8.9 MB, KaDE 8.9 MB,
 KappaSwitchman 1.3 MB); the release archives use it. Its speed is the
 release build's: on toy_Wnt (400k events), minikai (1M events), KaSa and
 KaDE on `n_phos_sites_10`, five interleaved runs each, the medians differ
-by less than 1% (13, uncommitted) (job 374588). Setting `debug = 0`
+by less than 1% (13, a2cbf9958) (job 374588). Setting `debug = 0`
 instead of stripping was measured too and dropped: it changes the code
 layout, and made minikai 4% and KaSa 9% slower (job 374583).
 
@@ -154,7 +154,7 @@ js_of_ocaml builds, and the Tk argument GUI (`superargTk`).
 
 ## Platforms
 
-Status (13, uncommitted). The CI workflow (`.github/workflows/rust.yml`)
+Status (13, a2cbf9958). The CI workflow (`.github/workflows/rust.yml`)
 builds, lints and tests every platform below; the full differential gate
 suite runs on Linux x86_64 only, where the OCaml oracle is.
 
@@ -221,7 +221,7 @@ alone (run these in `rust/`, or add `--manifest-path rust/Cargo.toml`):
 
 ## Continuous integration and releases
 
-Status (13, uncommitted).
+Status (13, a2cbf9958).
 
 - `.github/workflows/rust.yml` runs on every push and pull request that
   touches `rust/` (or the workflow): `cargo build --release --workspace`,
@@ -536,7 +536,7 @@ modes:
 With `KAPPA_ORACLE=none` and no OCaml, Python or golden set on the
 machine, `cargo test --release --workspace` passes 327 tests (2 ignored)
 in 124 test executables and 26 doc-test groups; 85 of them return at the
-`SKIP` check, so 242 run (13, uncommitted). The 35 test executables whose tests all skip are the
+`SKIP` check, so 242 run (13, a2cbf9958). The 35 test executables whose tests all skip are the
 Layer-2 oracle tests of `kappa-ds`, `kappa-grammar`, `kappa-cflow`,
 `kappa-sim`, `kappa-sitegraph`, `kappa-symmetries` and `ocaml-compat`
 (all but `oracle_collections` and `oracle_format`), `kappa-kasa`'s

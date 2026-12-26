@@ -953,7 +953,7 @@ Python-assisted replay, the same per-set DIFF counts of
 `integration_tier_a` FAIL and DIFF lines. The 11a harnesses replayed
 under `hide.sh` (`g11a-*`) give the 11b counts.
 
-## 8. Phase 13: cargo build, install, CI (13, uncommitted)
+## 8. Phase 13: cargo build, install, CI (13, a2cbf9958)
 
 **One build, every tool.** `cargo build --release` (in `rust/`) builds the
 eight binaries of the OCaml `dune build @install` (kappa-binaries +
@@ -1057,7 +1057,7 @@ binaries per target, archives with `.sha256`, `SHA256SUMS`, GitHub release
 by `gh release create --verify-tag`. Both validated with PyYAML and
 actionlint 1.7.7 + shellcheck 0.10.0 (0 findings, job 374587).
 
-**Phase 13 gates** (13, uncommitted) (scripts in `runs/11/p13`, copies of
+**Phase 13 gates** (13, a2cbf9958) (scripts in `runs/11/p13`, copies of
 `runs/11/p12`'s plus `hide13.sh`, `none.sh`, `xcheck.sh`, `install.sh`,
 `timing.sh`, `dist2.sh`, `yamlcheck.sh`): build and clippy (0 warnings,
 job 374579); live: `testsA` 123 binaries, 325 passed, 0 failed,

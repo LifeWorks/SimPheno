@@ -1928,7 +1928,7 @@ TESTING.md §7.
 - Replace the OCaml `Makefile`/dune targets users rely on with
   equivalents (or document the mapping in `rust/README.md`).
 
-Status (13, uncommitted): `cargo build --release` builds the eight tools
+Status (13, a2cbf9958): `cargo build --release` builds the eight tools
 of the OCaml install (same names; `--version` texts as OCaml's with the
 Rust build's `git describe`, DV-2); a `cargo install --path` recipe per
 binary crate (rust/README.md, "Installing"), tested into a scratch root;
